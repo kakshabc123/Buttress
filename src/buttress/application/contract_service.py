@@ -9,12 +9,13 @@ from __future__ import annotations
 import time
 from typing import Any, Optional, Sequence
 
+from buttress.contracts.analyzer import ContractAnalyzer
 from buttress.contracts.module_policy import ModulePolicyContract
 from buttress.contracts.registry import ContractRegistry
 from buttress.domain.contract import BaseContract, ContractResult, EvaluationSummary
 from buttress.domain.finding import Finding
 from buttress.domain.graph import DependencyGraph
-from buttress.domain.policy import ModulePolicy
+from buttress.domain.policy import DeprecatedDependency, ModulePolicy
 from buttress.domain.suppression import Suppression, SuppressionManager
 
 
@@ -24,10 +25,27 @@ class ContractService:
     def __init__(self, registry: Optional[ContractRegistry] = None) -> None:
         self.registry = registry or ContractRegistry()
 
+    def check_conflicts(
+        self,
+        contracts: Sequence[BaseContract],
+        module_policies: Optional[Sequence[ModulePolicy]] = None,
+    ) -> list[str]:
+        """Detect contradictory or mutually exclusive architectural rules."""
+        return ContractAnalyzer.detect_conflicts(contracts, module_policies)
+
+    def check_ineffective_contracts(
+        self,
+        contracts: Sequence[BaseContract],
+        known_modules: Sequence[str] | set[str],
+    ) -> list[str]:
+        """Detect contracts that target non-existent or unreachable modules."""
+        return ContractAnalyzer.detect_ineffective_contracts(contracts, known_modules)
+
     def build_contracts(
         self,
         contract_dicts: Sequence[dict[str, Any]],
         module_policies: Optional[Sequence[Any]] = None,
+        deprecated_dependencies: Optional[Sequence[dict[str, Any]]] = None,
         contract_filter: Optional[Sequence[str]] = None,
     ) -> list[BaseContract]:
         """Instantiate configured contracts and module policy contracts."""
@@ -42,23 +60,60 @@ class ContractService:
             contract = self.registry.create_contract(c_dict)
             contracts.append(contract)
 
-        # Build module policy contract if modules are defined
-        if module_policies:
+        # Build module policy contract if modules or deprecations are defined
+        if module_policies or deprecated_dependencies:
             if not filter_set or "TachModulePolicies" in filter_set or "modules" in filter_set:
-                policies = [
-                    ModulePolicy(
-                        path=m.path,
-                        depends_on=tuple(m.depends_on),
-                        cannot_depend_on=tuple(m.cannot_depend_on),
-                        visibility=tuple(m.visibility),
-                        is_utility=m.is_utility,
-                        is_unchecked=m.is_unchecked,
-                        public_interface=tuple(m.public_interface) if m.public_interface else None,
-                        exclusive_interface=m.exclusive_interface,
-                        domain=m.domain,
+                global_deprecations = [
+                    DeprecatedDependency(
+                        source=d.get("source", "*"),
+                        target=d.get("target", "*"),
+                        reason=d.get("reason"),
+                        remove_by=d.get("remove_by"),
+                        guidance=d.get("guidance"),
                     )
-                    for m in module_policies
+                    for d in (deprecated_dependencies or [])
                 ]
+
+                policies = []
+                for m in (module_policies or []):
+                    m_deprecations = list(global_deprecations)
+                    if hasattr(m, "deprecated_dependencies") and m.deprecated_dependencies:
+                        for d in m.deprecated_dependencies:
+                            m_deprecations.append(
+                                DeprecatedDependency(
+                                    source=d.get("source", m.path),
+                                    target=d.get("target", "*"),
+                                    reason=d.get("reason"),
+                                    remove_by=d.get("remove_by"),
+                                    guidance=d.get("guidance"),
+                                )
+                            )
+
+                    policies.append(
+                        ModulePolicy(
+                            path=m.path,
+                            depends_on=tuple(m.depends_on),
+                            cannot_depend_on=tuple(m.cannot_depend_on),
+                            visibility=tuple(m.visibility),
+                            is_utility=m.is_utility,
+                            is_unchecked=m.is_unchecked,
+                            public_interface=tuple(m.public_interface) if m.public_interface else None,
+                            exclusive_interface=m.exclusive_interface,
+                            domain=m.domain,
+                            deprecated_dependencies=tuple(m_deprecations),
+                        )
+                    )
+
+                if not policies and global_deprecations:
+                    # Synthesize wildcard policy for global deprecation directives
+                    policies.append(
+                        ModulePolicy(
+                            path="*",
+                            depends_on=("*",),
+                            deprecated_dependencies=tuple(global_deprecations),
+                        )
+                    )
+
                 contracts.append(ModulePolicyContract(policies=policies))
 
         return contracts

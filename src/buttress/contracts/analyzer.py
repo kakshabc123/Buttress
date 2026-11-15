@@ -1,0 +1,161 @@
+"""Contract conflict, overlap, and ineffectiveness detection engine.
+
+Analyzes declared contracts and modular policies to identify logical contradictions,
+redundant overlaps, and ineffective or unreachable rules targeting non-existent modules.
+Adheres strictly to CONTRACTS.md Section 20, FEATURES.md Sections 22.7 & 22.8, and EXT-15 & EXT-16.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+from typing import Optional, Sequence, Set
+
+from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
+from buttress.contracts.base import BaseContract
+from buttress.contracts.forbidden import ForbiddenContract
+from buttress.contracts.independence import IndependenceContract
+from buttress.contracts.layers import LayersContract
+from buttress.contracts.module_policy import ModulePolicyContract
+from buttress.contracts.protected import ProtectedContract
+from buttress.contracts.public_interface import PublicInterfaceContract
+from buttress.domain.policy import ModulePolicy
+
+
+class ContractAnalyzer:
+    """Detects architectural contradictions and dead/ineffective contract rules."""
+
+    @staticmethod
+    def detect_conflicts(
+        contracts: Sequence[BaseContract],
+        module_policies: Optional[Sequence[ModulePolicy]] = None,
+    ) -> list[str]:
+        """Identify logical contradictions across contracts and policies."""
+        conflicts: list[str] = []
+
+        # 1. Check conflicts within ModulePolicies (depends_on vs cannot_depend_on)
+        for contract in contracts:
+            if isinstance(contract, ModulePolicyContract):
+                for pol in contract.policies:
+                    for forbidden in pol.cannot_depend_on:
+                        for allowed in pol.depends_on:
+                            if allowed == forbidden or (allowed != "*" and fnmatch.fnmatch(allowed, forbidden)):
+                                conflicts.append(
+                                    f"Contradiction in module policy '{pol.path}': '{allowed}' is declared in both "
+                                    f"depends_on and cannot_depend_on."
+                                )
+
+        if module_policies:
+            for pol in module_policies:
+                for forbidden in pol.cannot_depend_on:
+                    for allowed in pol.depends_on:
+                        if allowed == forbidden or (allowed != "*" and fnmatch.fnmatch(allowed, forbidden)):
+                            conflicts.append(
+                                f"Contradiction in module policy '{pol.path}': '{allowed}' is declared in both "
+                                f"depends_on and cannot_depend_on."
+                            )
+
+        # 2. Check conflicts between LayersContract and ForbiddenContract
+        layers_contracts = [c for c in contracts if isinstance(c, LayersContract)]
+        forbidden_contracts = [c for c in contracts if isinstance(c, ForbiddenContract)]
+
+        for l_c in layers_contracts:
+            # In a LayersContract, an earlier layer is permitted to import subsequent layers
+            for i, upper_layer in enumerate(l_c.layers):
+                for lower_layer in l_c.layers[i + 1 :]:
+                    # Check if any ForbiddenContract simultaneously forbids this upper -> lower dependency
+                    for f_c in forbidden_contracts:
+                        upper_forbidden = any(
+                            fnmatch.fnmatch(upper_layer, src) or fnmatch.fnmatch(src, upper_layer)
+                            for src in f_c.source_modules
+                        )
+                        lower_forbidden = any(
+                            fnmatch.fnmatch(lower_layer, tgt) or fnmatch.fnmatch(tgt, lower_layer)
+                            for tgt in f_c.forbidden_modules
+                        )
+                        if upper_forbidden and lower_forbidden:
+                            conflicts.append(
+                                f"Contradiction between Layers contract '{l_c.name}' and Forbidden contract '{f_c.name}': "
+                                f"'{upper_layer}' is ordered above '{lower_layer}' in layers, but explicitly forbidden in '{f_c.name}'."
+                            )
+
+        # 3. Check duplicate forbidden contracts with conflicting severity
+        seen_forbidden: dict[tuple[tuple[str, ...], tuple[str, ...]], BaseContract] = {}
+        for f_c in forbidden_contracts:
+            key = (tuple(sorted(f_c.source_modules)), tuple(sorted(f_c.forbidden_modules)))
+            if key in seen_forbidden:
+                prev = seen_forbidden[key]
+                if prev.severity != f_c.severity:
+                    conflicts.append(
+                        f"Conflicting severity between duplicate Forbidden contracts '{prev.name}' ({prev.severity.value}) "
+                        f"and '{f_c.name}' ({f_c.severity.value}) for modules {key[0]} -> {key[1]}."
+                    )
+            else:
+                seen_forbidden[key] = f_c
+
+        return conflicts
+
+    @staticmethod
+    def detect_ineffective_contracts(
+        contracts: Sequence[BaseContract],
+        known_modules: Sequence[str] | Set[str],
+    ) -> list[str]:
+        """Identify contracts that reference non-existent modules or are unreachable."""
+        mod_set = set(known_modules)
+        ineffective_warnings: list[str] = []
+
+        def _has_matching_module(pattern: str) -> bool:
+            if pattern in mod_set:
+                return True
+            for m in mod_set:
+                if m.startswith(f"{pattern}.") or fnmatch.fnmatch(m, pattern):
+                    return True
+            return False
+
+        for contract in contracts:
+            if isinstance(contract, ForbiddenContract):
+                for src in contract.source_modules:
+                    if not _has_matching_module(src):
+                        ineffective_warnings.append(
+                            f"Ineffective contract '{contract.name}': source module '{src}' matches zero project modules."
+                        )
+                for tgt in contract.forbidden_modules:
+                    if not _has_matching_module(tgt):
+                        ineffective_warnings.append(
+                            f"Ineffective contract '{contract.name}': forbidden module '{tgt}' matches zero project modules."
+                        )
+
+            elif isinstance(contract, IndependenceContract):
+                for mod in contract.modules:
+                    if not _has_matching_module(mod):
+                        ineffective_warnings.append(
+                            f"Ineffective contract '{contract.name}': module '{mod}' matches zero project modules."
+                        )
+
+            elif isinstance(contract, LayersContract):
+                for layer in contract.layers:
+                    if not _has_matching_module(layer):
+                        ineffective_warnings.append(
+                            f"Ineffective contract '{contract.name}': layer '{layer}' matches zero project modules."
+                        )
+
+            elif isinstance(contract, AcyclicSiblingsContract):
+                if not _has_matching_module(contract.parent_package):
+                    ineffective_warnings.append(
+                        f"Ineffective contract '{contract.name}': parent package '{contract.parent_package}' matches zero project modules."
+                    )
+
+            elif isinstance(contract, PublicInterfaceContract):
+                if not _has_matching_module(contract.module_path):
+                    ineffective_warnings.append(
+                        f"Ineffective contract '{contract.name}': module path '{contract.module_path}' matches zero project modules."
+                    )
+
+            elif isinstance(contract, ModulePolicyContract):
+                for pol in contract.policies:
+                    if pol.path != "*" and pol.path != "**" and not _has_matching_module(pol.path):
+                        ineffective_warnings.append(
+                            f"Ineffective module policy: path '{pol.path}' matches zero project modules."
+                        )
+
+        return ineffective_warnings
+

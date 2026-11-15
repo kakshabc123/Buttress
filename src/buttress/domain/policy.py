@@ -11,6 +11,44 @@ from typing import Any, Optional
 
 
 @dataclass(frozen=True)
+class DeprecatedDependency:
+    """Declared deprecated dependency relationship between source and target modules."""
+
+    source: str
+    target: str
+    reason: Optional[str] = None
+    remove_by: Optional[str] = None  # Format: YYYY-MM-DD
+    guidance: Optional[str] = None
+
+    def is_expired(self, current_date: Optional[str] = None) -> bool:
+        """Check if remove_by deadline has passed."""
+        if not self.remove_by:
+            return False
+        import datetime
+        now_str = current_date or datetime.date.today().isoformat()
+        return now_str > self.remove_by
+
+    def matches(self, source_mod: str, target_mod: str) -> bool:
+        """Check if source and target match this deprecation directive."""
+        src_match = (
+            self.source == "*"
+            or self.source == source_mod
+            or source_mod.startswith(f"{self.source}.")
+            or fnmatch.fnmatch(source_mod, self.source)
+        )
+        if not src_match:
+            return False
+
+        tgt_match = (
+            self.target == "*"
+            or self.target == target_mod
+            or target_mod.startswith(f"{self.target}.")
+            or fnmatch.fnmatch(target_mod, self.target)
+        )
+        return tgt_match
+
+
+@dataclass(frozen=True)
 class ModulePolicy:
     """Explicit modular boundary configuration for a Python module or package."""
 
@@ -23,6 +61,7 @@ class ModulePolicy:
     public_interface: Optional[tuple[str, ...]] = None
     exclusive_interface: bool = False
     domain: Optional[str] = None
+    deprecated_dependencies: tuple[DeprecatedDependency, ...] = field(default_factory=tuple)
 
     def matches_source(self, module_name: str) -> bool:
         """Check if module_name is governed by this policy (exact or subpackage)."""
@@ -81,5 +120,15 @@ class ModulePolicy:
             "public_interface": list(self.public_interface) if self.public_interface else None,
             "exclusive_interface": self.exclusive_interface,
             "domain": self.domain,
+            "deprecated_dependencies": [
+                {
+                    "source": d.source,
+                    "target": d.target,
+                    "reason": d.reason,
+                    "remove_by": d.remove_by,
+                    "guidance": d.guidance,
+                }
+                for d in self.deprecated_dependencies
+            ],
         }
 

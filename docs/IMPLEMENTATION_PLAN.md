@@ -279,22 +279,22 @@ src/buttress/
 
 The project will be delivered in 14 strictly sequenced milestones (M0–M13) completing Stage 1:
 
-| Milestone | Title | Focus Areas |
-|---|---|---|
-| **M0** | Technical Foundation & Research | Architectural validation, dependency evaluation, ADR documentation. |
-| **M1** | Repository & Application Foundation | Packaging, `src/` layout, domain entities, exception hierarchy, testing setup. |
-| **M2** | Configuration & Project Discovery | `pyproject.toml`, `buttress.toml`, workspace discovery, validation, JSON schema. |
-| **M3** | Import Discovery & Analysis Engine | AST/LibCST extraction, PEP 420 resolution, `TYPE_CHECKING`, `.pyi`, stdlib/external classification. |
-| **M4** | Unified Dependency Graph Engine | Immutable graph, transitive closure, cycle detection (SCC), shortest path chains. |
-| **M5** | Import Linter Contract Parity | Forbidden, Protected, Layers, Independence, Acyclic Siblings, wildcard ignores. |
-| **M6** | Tach Module & Policy Parity | Explicit dependencies, public interfaces, module visibility, utility/unchecked modules. |
-| **M7** | Advanced Dependencies & Synchronization | External package checking, `buttress sync` config updates, suppression auditing. |
-| **M8** | Diagnostics & Multi-Format Reporting | Terminal formatting, JSON, SARIF 2.1.0, DOT, Mermaid, remediation guidance. |
-| **M9** | CLI & Public Python API | 17 Click commands, shell completion, programmatic API entry points. |
-| **M10** | Caching & Incremental Analysis | SQLite metadata cache, content hashing, atomic locking, incremental graph updates. |
-| **M11** | Baseline & Test Impact Analysis | Baselines, drift detection, Git diff analysis, pytest impact plugin. |
-| **M12** | Extensibility & Integrations | Custom contract registry, pre-commit hook, CI/CD templates (GitHub Actions, GitLab). |
-| **M13** | Performance, Security & Hardening | Large-repo benchmarks, fuzzing/malformed syntax handling, end-to-end verification. |
+| Milestone | Title | Focus Areas | Status |
+|---|---|---|---|
+| **M0** | Technical Foundation & Research | Architectural validation, dependency evaluation, ADR documentation. | `[x] Complete` |
+| **M1** | Repository & Application Foundation | Packaging, `src/` layout, domain entities, exception hierarchy, testing setup. | `[x] Complete` |
+| **M2** | Configuration & Project Discovery | `pyproject.toml`, `buttress.toml`, workspace discovery, validation, JSON schema. | `[x] Complete` |
+| **M3** | Import Discovery & Analysis Engine | AST/LibCST extraction, PEP 420 resolution, `TYPE_CHECKING`, `.pyi`, stdlib/external classification. | `[x] Complete` |
+| **M4** | Unified Dependency Graph Engine | Immutable graph, transitive closure, cycle detection (SCC), shortest path chains. | `[x] Complete` |
+| **M5** | Import Linter Contract Parity | Forbidden, Protected, Layers, Independence, Acyclic Siblings, wildcard ignores. | `[x] Complete` |
+| **M6** | Tach Module & Policy Parity | Explicit dependencies, public interfaces, module visibility, utility/unchecked modules. | `[x] Complete` |
+| **M7** | Advanced Dependencies & Synchronization | External package checking, `buttress sync` config updates, suppression auditing. | `[x] Complete` |
+| **M8** | Diagnostics & Multi-Format Reporting | Terminal formatting, JSON, SARIF 2.1.0, DOT, Mermaid, remediation guidance. | `[x] Complete` |
+| **M9** | CLI & Public Python API | 17 Click commands, shell completion, programmatic API entry points. | `[x] Complete` |
+| **M10** | Caching & Incremental Analysis | SQLite metadata cache, content hashing, atomic locking, incremental graph updates. | `[x] Complete` |
+| **M11** | Baseline & Test Impact Analysis | Baselines, drift detection, Git diff analysis, pytest impact plugin. | `[x] Complete` |
+| **M12** | Extensibility & Integrations | Custom contract registry, pre-commit hook, CI/CD templates (GitHub Actions, GitLab). | `[x] Complete` |
+| **M13** | Performance, Security & Hardening | Large-repo benchmarks, fuzzing/malformed syntax handling, end-to-end verification. | `[x] Complete` |
 
 ---
 

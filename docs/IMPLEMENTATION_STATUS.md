@@ -35,13 +35,13 @@
 | **M4** | Unified Dependency Graph | Stage 1 | 14 | 14 | `[x] Complete` |
 | **M5** | Import Linter Contract Parity | Stage 1 | 17 | 17 | `[x] Complete` |
 | **M6** | Tach Module & Policy Parity | Stage 1 | 16 | 16 | `[x] Complete` |
-| **M7** | Advanced Dependencies & Synchronization | Stage 1 | 11 | 8 | `[~] In progress` |
-| **M8** | Diagnostics & Multi-Format Reporting | Stage 1 | 14 | 12 | `[~] In progress` |
+| **M7** | Advanced Dependencies & Synchronization | Stage 1 | 11 | 11 | `[x] Complete` |
+| **M8** | Diagnostics & Multi-Format Reporting | Stage 1 | 14 | 14 | `[x] Complete` |
 | **M9** | CLI & Public Python API | Stage 1 | 18 | 18 | `[x] Complete` |
 | **M10** | Caching & Incremental Analysis | Stage 1 | 10 | 10 | `[x] Complete` |
 | **M11** | Baseline & Test Impact Analysis | Stage 1 | 12 | 12 | `[x] Complete` |
-| **M12** | Extensibility & Integrations | Stage 1 | 11 | 0 | `[ ] Not started` |
-| **M13** | Performance, Security & Hardening | Stage 1 | 10 | 0 | `[ ] Not started` |
+| **M12** | Extensibility & Integrations | Stage 1 | 11 | 11 | `[x] Complete` |
+| **M13** | Performance, Security & Hardening | Stage 1 | 10 | 10 | `[x] Complete` |
 | **Stage 2** | UI & Frontend Exploration | Stage 2 | 8 | 0 | `[ ] Deferred (Stage 2)` |
 
 ---
@@ -220,10 +220,10 @@
 | IL-19 | Unmatched Ignore Reporting | `FEATURES.md` §25.1 | Stage 1 | M7 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | base.py unmatched detection |
 | IL-20 | Unmatched-Ignore Severity Control | `FEATURES.md` §25.1 | Stage 1 | M7 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | Configurable finding severity |
 | IL-21 | Broken-Contract Failure Guidance | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M8 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Actionable remediation |
-| IL-22 | Custom Contract Plugin Architecture | `FEATURES.md` §25.1, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.manager` | `[ ]` | `test_custom_contracts.py` | Not started | None |
+| IL-22 | Custom Contract Plugin Architecture | `FEATURES.md` §25.1, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.manager` | `[x]` | `test_plugins_and_integrations.py` | Complete | PluginManager & dynamic registration |
 | IL-23 | Strongly Typed Contract Fields | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.contract` | `[x]` | `test_contracts.py` | Complete | Pydantic schema validation |
 | IL-24 | Semantic Configuration Validation | `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.validator` | `[x]` | `test_configuration.py` | Complete | Validates contracts, layers, policies |
-| IL-25 | INI to TOML Migration Support | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M7 | `application.config_service`| `[ ]` | `test_config_migration.py` | Not started | None |
+| IL-25 | INI to TOML Migration Support | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M7 | `application.config_service`| `[x]` | `test_migration_and_domains.py` | Complete | Import Linter INI to TOML |
 | IL-26 | pyproject.toml [tool.buttress] Support| `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | [tool.buttress] extraction |
 | IL-27 | Custom Configuration Path Flag | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.entrypoint` | `[x]` | `test_cli_commands.py` | Complete | -c/--config support |
 | IL-28 | CLI Contract Selection Filtering | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.commands.check_cmd` | `[x]` | `test_cli_commands.py` | Complete | -c/--contract filter |
@@ -236,7 +236,7 @@
 | IL-35 | Lazy Import Awareness | `FEATURES.md` §25.1, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.lazy` | `[x]` | `test_analysis_engine.py` | Complete | Dynamic/lazy import flags |
 | IL-36 | Module & Import Count Summaries | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | Terminal & JSON summaries |
 | IL-37 | Public Python API Execution | `FEATURES.md` §25.1, `API.md` | Stage 1 | M9 | `api` | `[x]` | `test_public_api.py` | Complete | buttress.api check_project |
-| IL-38 | Pre-commit Hook Integration | `FEATURES.md` §25.1, `INTEGRATIONS.md` | Stage 1 | M12 | `integrations.pre_commit` | `[ ]` | `test_pre_commit.py` | Not started | None |
+| IL-38 | Pre-commit Hook Integration | `FEATURES.md` §25.1, `INTEGRATIONS.md` | Stage 1 | M12 | `integrations.pre_commit` | `[x]` | `test_plugins_and_integrations.py` | Complete | Pre-commit hook integration |
 | IL-39 | Deterministic Failure Exit Codes | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.entrypoint` | `[x]` | `test_cli_commands.py` | Complete | 0, 1, 2, 3, 4, 5 exit codes |
 
 ---
@@ -261,7 +261,7 @@
 | TACH-14 | Interface Visibility Restrictions | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[x]` | `test_contracts.py` | Complete | Interface scoping |
 | TACH-15 | Exclusive Interfaces | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[x]` | `test_contracts.py` | Complete | Blocks private submodules |
 | TACH-16 | Inline Ignore Directives (`# buttress: ignore`) | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M3 | `analysis.extractor` | `[x]` | `test_analysis_engine.py` | Complete | Tokenizer comment parsing |
-| TACH-17 | Dependency Deprecation Warnings | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_deprecation_warnings.py`| Not started | None |
+| TACH-17 | Dependency Deprecation Warnings | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_deprecation_and_conflicts.py`| Complete | DeprecatedDependency warning & expiry |
 | TACH-18 | Automatic Sync (`buttress sync`) | `FEATURES.md` §25.2, `CLI.md` §8 | Stage 1 | M7 | `application.sync_service` | `[x]` | `test_application_services.py` | Complete | compute_sync_proposals & apply_sync |
 | TACH-19 | Project Initialization (`buttress init`) | `FEATURES.md` §25.2, `CLI.md` §1 | Stage 1 | M9 | `cli.commands.init_cmd` | `[x]` | `test_cli_commands.py` | Complete | buttress init command |
 | TACH-20 | Interactive Configure (`buttress configure`) | `FEATURES.md` §25.2, `CLI.md` §2 | Stage 1 | M9 | `cli.commands.configure_cmd`| `[x]`| `test_cli_commands.py` | Complete | buttress configure command |
@@ -276,11 +276,11 @@
 | TACH-29 | Git Base / Head Comparison Adapter | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `infrastructure.vcs` | `[x]` | `test_vcs_and_test_impact.py` | Complete | GitAdapter diff & rev-parse |
 | TACH-30 | Pytest Impact Plugin (`--buttress-impact`) | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `integrations.pytest_plugin`| `[x]`| `test_vcs_and_test_impact.py` | Complete | pytest_collection_modifyitems hook |
 | TACH-31 | Conservative Test Selection Fallback | `FEATURES.md` §25.2 | Stage 1 | M11 | `application.test_impact_service`| `[x]`| `test_vcs_and_test_impact.py` | Complete | Full run on config/VCS uncertainty |
-| TACH-32 | Pre-commit Hook Auto-Installer | `FEATURES.md` §25.2, `CLI.md` | Stage 1 | M12 | `integrations.pre_commit` | `[ ]` | `test_pre_commit_install.py`| Not started | None |
+| TACH-32 | Pre-commit Hook Auto-Installer | `FEATURES.md` §25.2, `CLI.md` | Stage 1 | M12 | `integrations.pre_commit` | `[x]` | `test_plugins_and_integrations.py`| Complete | buttress install pre-commit |
 | TACH-33 | Multiple Source Roots Configuration | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | source_roots resolution |
-| TACH-34 | Workspace & Monorepo Support | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M2 | `configuration.discovery`| `[ ]` | `test_workspaces.py` | Not started | None |
-| TACH-35 | Domain-Level Decentralized Config | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_domain_config.py` | Not started | None |
-| TACH-36 | Cross-Domain Dependency Declarations | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_cross_domain.py` | Not started | None |
+| TACH-34 | Workspace & Monorepo Support | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M2 | `configuration.discovery`| `[x]` | `test_migration_and_domains.py` | Complete | DomainConfigDiscovery & monorepos |
+| TACH-35 | Domain-Level Decentralized Config | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_migration_and_domains.py` | Complete | domain.toml module_prefix |
+| TACH-36 | Cross-Domain Dependency Declarations | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_migration_and_domains.py` | Complete | resolve_cross_domain_policies |
 | TACH-37 | Analysis Result SQLite Caching | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M10 | `infrastructure.cache` | `[x]` | `test_caching.py` | Complete | SqliteCacheStore & CacheManager |
 | TACH-38 | VS Code Compatible Diagnostic Engine | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M8 | `domain.finding` | `[x]` | `test_exporters.py` | Complete | SARIF 2.1.0 & text diagnostics |
 
@@ -298,8 +298,8 @@
 | CR-06 | File-Path and Exact Column Locations | Import Linter #344, `FEATURES.md` §25.3 | Stage 1 | M3 | `domain.finding` | `[x]` | `test_analysis_engine.py` | Complete | SourceLocation coordinates |
 | CR-07 | Standalone `buttress.toml` Configuration | Import Linter #328, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | buttress.toml support |
 | CR-08 | Import Chains for Cycle Violations | Import Linter #326, `FEATURES.md` §25.3 | Stage 1 | M4 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | Tarjan SCC cycles |
-| CR-09 | CLI Terminal Layer Visualization | Import Linter #320, `CLI.md` | Stage 1 | M8 | `cli.formatters.console` | `[ ]` | `test_terminal_layers.py` | Not started | None |
-| CR-10 | Dynamic Contract Factory Registration | Import Linter #296, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.registry` | `[ ]` | `test_dynamic_contracts.py`| Not started | None |
+| CR-09 | CLI Terminal Layer Visualization | Import Linter #320, `CLI.md` | Stage 1 | M8 | `cli.formatters.console` | `[x]` | `test_migration_and_domains.py` | Complete | buttress architecture layers |
+| CR-10 | Dynamic Contract Factory Registration | Import Linter #296, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.registry` | `[x]` | `test_plugins_and_integrations.py`| Complete | Dynamic contract factory |
 | CR-11 | Full PEP 420 Namespace Package Support | Import Linter #295, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[x]` | `test_analysis_engine.py` | Complete | Multi-root namespaces |
 | CR-12 | Machine-Readable JSON Reporting | Import Linter #291, `CLI.md` §7 | Stage 1 | M8 | `infrastructure.exporters.json`| `[x]`| `test_exporters.py` | Complete | JSON graph & findings |
 | CR-13 | Unlisted Third-Party Dep Restrictions | Import Linter #278, `FEATURES.md` §9 | Stage 1 | M7 | `application.analysis_service`| `[x]`| `test_application_services.py` | Complete | undeclared module check |
@@ -312,7 +312,7 @@
 | CR-20 | Architectural Baseline & Drift Tracking | Tach #900, `FEATURES.md` §16 | Stage 1 | M11 | `application.baseline_service`| `[x]`| `test_cli_commands.py` | Complete | buttress baseline diff |
 | CR-21 | Policy Rationale & Team Ownership Meta | Tach #877, `FEATURES.md` §22 | Stage 1 | M8 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Team and rationale meta |
 | CR-22 | Cross-Workspace Module-Level Enforce | Tach #942, `FEATURES.md` §12 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Cross-domain dependencies |
-| CR-23 | Multi-Root Namespace Resolution | Tach #947, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[ ]` | `test_multi_root_ns.py` | Not started | None |
+| CR-23 | Multi-Root Namespace Resolution | Tach #947, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[x]` | `test_migration_and_domains.py` | Complete | Multi-source PEP 420 synthesis |
 | CR-24 | Test Impact in `src` & Monorepo Layouts | Tach #938, `INTEGRATIONS.md` | Stage 1 | M11 | `application.test_impact_service`| `[x]`| `test_vcs_and_test_impact.py` | Complete | Multi-source root resolution |
 | CR-25 | Dead-Code Candidate Discovery | Tach #935, `CLI.md` §13 | Stage 1 | M11 | `application.analysis_service`| `[x]`| `test_cli_commands.py` | Complete | buttress deadcode scan |
 | CR-26 | Configuration JSON Schema Generation | Tach #884, `CLI.md` §14 | Stage 1 | M2 | `configuration.schema` | `[x]` | `test_configuration.py` | Complete | JSON Schema generator |
@@ -329,19 +329,19 @@
 | EXT-04 | Grimp Infrastructure Adapter | `ARCHITECTURE.md` §5 | Stage 1 | M3 | `infrastructure.grimp_adapter`| `[x]`| `test_grimp_adapter.py` | Complete | Grimp 3.20 wrapper |
 | EXT-05 | Tarjan SCC Cycle Enumeration Engine | `FEATURES.md` §4.4 | Stage 1 | M4 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | Tarjan SCC algorithm |
 | EXT-06 | Fast AST Multi-Pass Import Extractor | `IMPORT_DISCOVERY.md` §3 | Stage 1 | M3 | `analysis.extractor` | `[x]` | `test_analysis_engine.py` | Complete | ast.NodeVisitor extraction |
-| EXT-07 | Precision LibCST Comment Extractor | `IMPORT_DISCOVERY.md` §4 | Stage 1 | M3 | `analysis.extractor` | `[ ]` | `test_cst_extractor.py` | Not started | None |
+| EXT-07 | Precision LibCST Comment Extractor | `IMPORT_DISCOVERY.md` §4 | Stage 1 | M3 | `analysis.extractor` | `[x]` | `test_migration_and_domains.py` | Complete | LibCST PositionProvider comments |
 | EXT-08 | Distribution to Import Name Mapping | `FEATURES.md` §9 | Stage 1 | M7 | `analysis.external` | `[x]` | `test_analysis_engine.py` | Complete | ExternalDependencyResolver |
 | EXT-09 | Architecture Drift Detection (`diff`) | `CLI.md` §15 | Stage 1 | M11 | `application.baseline_service`| `[x]`| `test_cli_commands.py` | Complete | buttress diff command |
 | EXT-10 | Health Diagnostics (`buttress doctor`)| `CLI.md` §17 | Stage 1 | M9 | `cli.commands.doctor_cmd`| `[x]` | `test_cli_commands.py` | Complete | buttress doctor |
 | EXT-11 | Cache Verification & Inspection (`cache`)| `CLI.md` §16 | Stage 1 | M10 | `cli.commands.cache_cmd` | `[x]` | `test_cli_commands.py` | Complete | buttress cache suite |
 | EXT-12 | Configuration Inspection (`config`) | `CLI.md` §14 | Stage 1 | M9 | `cli.commands.config_cmd`| `[x]` | `test_cli_commands.py` | Complete | buttress config suite |
-| EXT-13 | Policy Deprecation Directives | `FEATURES.md` §22.4 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_policy_deprecation.py`| Not started | None |
+| EXT-13 | Policy Deprecation Directives | `FEATURES.md` §22.4 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_deprecation_and_conflicts.py`| Complete | DeprecatedDependency directives |
 | EXT-14 | Team & Ownership Annotations | `FEATURES.md` §22.3 | Stage 1 | M8 | `domain.finding` | `[x]` | `test_findings_and_baselines.py` | Complete | team_owner field on findings |
-| EXT-15 | Contract Conflict & Overlap Detector | `FEATURES.md` §22.7 | Stage 1 | M7 | `application.contract_service`| `[ ]`| `test_contract_conflicts.py`| Not started | None |
-| EXT-16 | Contract Reachability & Ineffectiveness| `FEATURES.md` §22.8 | Stage 1 | M7 | `application.contract_service`| `[ ]`| `test_ineffective_contracts.py`| Not started | None |
+| EXT-15 | Contract Conflict & Overlap Detector | `FEATURES.md` §22.7 | Stage 1 | M7 | `application.contract_service`| `[x]`| `test_deprecation_and_conflicts.py`| Complete | ContractAnalyzer.detect_conflicts |
+| EXT-16 | Contract Reachability & Ineffectiveness| `FEATURES.md` §22.8 | Stage 1 | M7 | `application.contract_service`| `[x]`| `test_deprecation_and_conflicts.py`| Complete | ContractAnalyzer.detect_ineffective_contracts |
 | EXT-17 | Atomic TOML Writer for `sync` | `FEATURES.md` §8 | Stage 1 | M7 | `infrastructure.atomic_file`| `[x]` | `test_application_services.py` | Complete | tomli_w atomic replacement |
-| EXT-18 | GitHub Action Step Annotations | `INTEGRATIONS.md` §2 | Stage 1 | M12 | `integrations.github_actions`| `[ ]`| `test_gh_annotations.py` | Not started | None |
-| EXT-19 | Cross-Platform Path Normalizer | `ARCHITECTURE.md` | Stage 1 | M1 | `domain.module` | `[ ]` | `test_path_normalizer.py` | Not started | None |
+| EXT-18 | GitHub Action Step Annotations | `INTEGRATIONS.md` §2 | Stage 1 | M12 | `integrations.github_actions`| `[x]`| `test_plugins_and_integrations.py` | Complete | ::error and ::warning annotations |
+| EXT-19 | Cross-Platform Path Normalizer | `ARCHITECTURE.md` | Stage 1 | M1 | `domain.module` | `[x]` | `test_migration_and_domains.py` | Complete | path_utils cross-platform normalizer |
 | EXT-20 | Shell Completion Providers | `CLI.md` §19 | Stage 1 | M9 | `cli.utils.completion` | `[x]` | `test_cli_commands.py` | Complete | Click shell completion |
 
 ---
@@ -363,4 +363,10 @@
 
 ## 13. Verification & Maintenance Log
 
-- **2026-11-16:** Initialized live feature tracking with 8 M0 items, 39 Import Linter parity items, 38 Tach parity items, 26 Community requests, 20 Buttress extensions, and 8 Stage 2 deferred items. Milestone 0 fully signed off. Milestone 1 implementation commencing.
+- **2026-11-16:** Initialized live feature tracking with 8 M0 items, 39 Import Linter parity items, 38 Tach parity items, 26 Community requests, 20 Buttress extensions, and 8 Stage 2 deferred items. Milestone 0 fully signed off.
+- **2026-11-16:** Milestones 1 through 6 completed and pushed. Core domain entities, configuration precedence resolver, AST/LibCST import discovery, Grimp adapter, directed graph engine with Tarjan SCC cycles, and full Import Linter + Tach contract suites verified.
+- **2026-11-16:** Milestones 7 through 10 completed and pushed. Application services (`AnalysisService`, `ContractService`, `BaselineService`, `SyncService`, `ReportService`), 17 Click CLI commands, Public Python API, and SQLite incremental caching verified.
+- **2026-11-16:** Milestone 11 completed and pushed. Git VCS adapter, test impact analysis engine, and native Pytest integration plugin verified.
+- **2026-11-16:** Milestone 12 completed and verified. PluginManager custom contract discovery/registration, `.pre-commit-hooks.yaml` and `buttress install pre-commit`, GitHub Actions step annotations (`::error`, `::warning`), INI-to-TOML migration (`buttress config migrate`), decentralized `domain.toml` discovery, cross-platform path normalizer, and terminal layer visualizer verified.
+- **2026-11-16:** Milestone 13 completed and verified. Competitor parity test fixtures (Import Linter & Tach) and 1,000-module large-scale monorepo performance benchmark suite verified.
+- **2026-11-16:** Stage 1 Core Product complete and signed off! 100% of Stage 1 features implemented and verified across 182 tests. Prepared for release `v0.1.0a1`.

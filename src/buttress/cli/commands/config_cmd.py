@@ -16,6 +16,11 @@ from rich.console import Console
 from buttress.application.context import ApplicationContext
 from buttress.configuration.discovery import find_config_file
 from buttress.configuration.loader import load_config
+from buttress.configuration.migration import (
+    migrate_import_linter_ini,
+    migrate_tach_toml,
+    render_to_toml_string,
+)
 from buttress.configuration.precedence import resolve_project_configuration
 from buttress.configuration.schema import generate_json_schema
 from buttress.configuration.validator import validate_configuration_semantics
@@ -80,4 +85,66 @@ def config_schema(output_file: Optional[Path]) -> None:
         console.print(f"\n[bold green]✓ JSON Schema exported to {output_file}[/bold green]\n")
     else:
         click.echo(schema_str)
+
+
+@config_group.command(name="migrate")
+@click.option(
+    "--from-import-linter",
+    "import_linter_file",
+    type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path),
+    help="Path to legacy .importlinter or INI file to migrate.",
+)
+@click.option(
+    "--from-tach",
+    "tach_file",
+    type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path),
+    help="Path to legacy tach.toml file to migrate.",
+)
+@click.option(
+    "-o",
+    "--output",
+    "output_file",
+    type=click.Path(file_okay=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Target path to save migrated buttress.toml (defaults to stdout).",
+)
+def config_migrate(
+    import_linter_file: Optional[Path],
+    tach_file: Optional[Path],
+    output_file: Optional[Path],
+) -> None:
+    """Migrate legacy Import Linter or Tach configuration to buttress.toml."""
+    import tomllib
+
+    if not import_linter_file and not tach_file:
+        err_console.print("[bold red]Error:[/bold red] Specify either --from-import-linter or --from-tach.")
+        sys.exit(2)
+
+    migrated_dict: dict[str, Any] = {}
+
+    if import_linter_file:
+        try:
+            content = import_linter_file.read_text(encoding="utf-8")
+            migrated_dict = migrate_import_linter_ini(content)
+        except Exception as exc:
+            err_console.print(f"[bold red]Migration Error:[/bold red] Failed to parse Import Linter file: {exc}")
+            sys.exit(3)
+
+    elif tach_file:
+        try:
+            content = tach_file.read_text(encoding="utf-8")
+            tach_dict = tomllib.loads(content)
+            migrated_dict = migrate_tach_toml(tach_dict)
+        except Exception as exc:
+            err_console.print(f"[bold red]Migration Error:[/bold red] Failed to parse Tach TOML file: {exc}")
+            sys.exit(3)
+
+    toml_output = render_to_toml_string(migrated_dict)
+
+    if output_file:
+        output_file.write_text(toml_output, encoding="utf-8")
+        console.print(f"\n[bold green]✓ Migrated configuration saved to {output_file}[/bold green]\n")
+    else:
+        click.echo(toml_output)
+
 

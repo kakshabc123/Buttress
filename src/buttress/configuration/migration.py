@@ -1,0 +1,151 @@
+"""Configuration migration engine for Import Linter and Tach configurations.
+
+Parses legacy .importlinter INI and tach.toml configurations, converting them into
+canonical buttress.toml format.
+Adheres strictly to CONFIGURATION.md Section 23 and FEATURES.md Section 25.1 (IL-25).
+"""
+
+from __future__ import annotations
+
+import configparser
+import io
+from pathlib import Path
+from typing import Any, Optional
+
+import tomli_w
+
+
+def _parse_ini_list(raw_val: str) -> list[str]:
+    """Parse newline-separated or whitespace-separated list from INI property."""
+    lines = raw_val.strip().splitlines()
+    items = []
+    for line in lines:
+        cleaned = line.strip()
+        if cleaned and not cleaned.startswith("#"):
+            items.append(cleaned)
+    return items
+
+
+def migrate_import_linter_ini(ini_content: str) -> dict[str, Any]:
+    """Convert Import Linter INI configuration into a canonical Buttress configuration dictionary."""
+    parser = configparser.ConfigParser()
+    parser.read_string(ini_content)
+
+    buttress_config: dict[str, Any] = {
+        "project_packages": [],
+        "contracts": [],
+    }
+
+    if parser.has_section("importlinter"):
+        il_sec = parser["importlinter"]
+        # root_packages or root_package
+        if "root_packages" in il_sec:
+            buttress_config["project_packages"] = _parse_ini_list(il_sec["root_packages"])
+        elif "root_package" in il_sec:
+            buttress_config["project_packages"] = [il_sec["root_package"].strip()]
+
+        if "include_external_packages" in il_sec:
+            buttress_config["include_external"] = il_sec.getboolean("include_external_packages")
+
+    # Contracts
+    for sec_name in parser.sections():
+        if not sec_name.startswith("importlinter:contract:"):
+            continue
+
+        sec = parser[sec_name]
+        contract_type = sec.get("type", "").strip().lower()
+        contract_name = sec.get("name", sec_name.split(":")[-1]).strip()
+
+        c_dict: dict[str, Any] = {
+            "name": contract_name,
+            "type": contract_type,
+        }
+
+        # Common properties
+        if "ignore_imports" in sec:
+            c_dict["ignore_imports"] = _parse_ini_list(sec["ignore_imports"])
+        if "unmatched_ignore_imports_alerting" in sec:
+            alert = sec.get("unmatched_ignore_imports_alerting", "none").strip().lower()
+            if alert in ("warn", "warning"):
+                c_dict["unmatched_ignore_imports_alerting"] = "warning"
+            elif alert in ("error", "fatal"):
+                c_dict["unmatched_ignore_imports_alerting"] = "error"
+            else:
+                c_dict["unmatched_ignore_imports_alerting"] = "none"
+
+        # Contract-specific properties
+        if contract_type == "layers":
+            if "layers" in sec:
+                c_dict["layers"] = _parse_ini_list(sec["layers"])
+            if "containers" in sec:
+                c_dict["containers"] = _parse_ini_list(sec["containers"])
+            if "optional_layers" in sec:
+                c_dict["optional_layers"] = _parse_ini_list(sec["optional_layers"])
+            if "exhaustive" in sec:
+                c_dict["exhaustive"] = sec.getboolean("exhaustive")
+            if "exhaustive_ignores" in sec:
+                c_dict["exhaustive_ignores"] = _parse_ini_list(sec["exhaustive_ignores"])
+
+        elif contract_type == "forbidden":
+            if "source_modules" in sec:
+                c_dict["source_modules"] = _parse_ini_list(sec["source_modules"])
+            if "forbidden_modules" in sec:
+                c_dict["forbidden_modules"] = _parse_ini_list(sec["forbidden_modules"])
+            if "allow_indirect" in sec:
+                c_dict["allow_indirect"] = sec.getboolean("allow_indirect")
+
+        elif contract_type == "independence":
+            if "modules" in sec:
+                c_dict["modules"] = _parse_ini_list(sec["modules"])
+
+        elif contract_type in ("acyclic_siblings", "acyclic-siblings"):
+            c_dict["type"] = "acyclic_siblings"
+            if "parent_package" in sec:
+                c_dict["parent_package"] = sec.get("parent_package", "").strip()
+
+        buttress_config["contracts"].append(c_dict)
+
+    return buttress_config
+
+
+def migrate_tach_toml(tach_dict: dict[str, Any]) -> dict[str, Any]:
+    """Convert Tach configuration dictionary to canonical Buttress configuration."""
+    buttress_config: dict[str, Any] = {
+        "modules": [],
+    }
+
+    if "source_roots" in tach_dict:
+        buttress_config["source_roots"] = list(tach_dict["source_roots"])
+
+    # Tach modules
+    modules = tach_dict.get("modules", [])
+    for m in modules:
+        mod_entry: dict[str, Any] = {
+            "path": m.get("path", ""),
+            "depends_on": list(m.get("depends_on", [])),
+            "visibility": list(m.get("visibility", ["*"])),
+            "is_utility": m.get("utility", False),
+            "is_unchecked": m.get("unchecked", False),
+        }
+        if "cannot_depend_on" in m:
+            mod_entry["cannot_depend_on"] = list(m["cannot_depend_on"])
+        buttress_config["modules"].append(mod_entry)
+
+    # Tach interfaces
+    interfaces = tach_dict.get("interfaces", [])
+    for iface in interfaces:
+        mod_path = iface.get("root", "") or iface.get("path", "")
+        expose = iface.get("expose", [])
+        for m in buttress_config["modules"]:
+            if m["path"] == mod_path:
+                m["public_interface"] = list(expose)
+                m["exclusive_interface"] = True
+
+    return buttress_config
+
+
+def render_to_toml_string(config_dict: dict[str, Any], wrap_tool_buttress: bool = True) -> str:
+    """Render configuration dictionary as valid TOML string."""
+    data = {"tool": {"buttress": config_dict}} if wrap_tool_buttress else config_dict
+    return tomli_w.dumps(data)
+

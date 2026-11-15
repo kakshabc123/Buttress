@@ -1,0 +1,261 @@
+"""Unit tests for configuration migration, decentralized domains, path normalization, and visual layer trees.
+
+Covers IL-25, TACH-34, TACH-35, TACH-36, CR-09, CR-23, EXT-07, EXT-19.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from buttress.analysis.discovery import SourceInventoryScanner
+from buttress.analysis.extractor import extract_inline_suppressions_libcst
+from buttress.cli.formatters.console import build_layer_tree, render_layer_tree_text
+from buttress.configuration.domain import DomainConfig, DomainConfigDiscovery
+from buttress.configuration.migration import (
+    migrate_import_linter_ini,
+    migrate_tach_toml,
+    render_to_toml_string,
+)
+from buttress.configuration.models import ModuleConfig
+from buttress.domain.exceptions import ConfigurationError, SecurityTraversalError
+from buttress.domain.module import ModuleId
+from buttress.utils.path_utils import (
+    is_safe_subpath,
+    module_id_to_relative_path,
+    normalize_path,
+    path_to_module_id,
+    to_posix_path,
+    validate_safe_path,
+)
+
+
+def test_migrate_import_linter_ini() -> None:
+    ini_content = """[importlinter]
+root_packages =
+    myapp
+    shared
+include_external_packages = True
+
+[importlinter:contract:layers-rule]
+name = Three-tier architecture
+type = layers
+layers =
+    myapp.presentation
+    myapp.application
+    myapp.domain
+containers =
+    myapp
+ignore_imports =
+    myapp.presentation -> myapp.domain
+
+[importlinter:contract:forbidden-rule]
+name = Prohibit database direct import
+type = forbidden
+source_modules =
+    myapp.presentation
+forbidden_modules =
+    myapp.infrastructure
+allow_indirect = True
+"""
+    migrated = migrate_import_linter_ini(ini_content)
+    assert migrated["project_packages"] == ["myapp", "shared"]
+    assert migrated["include_external"] is True
+    assert len(migrated["contracts"]) == 2
+
+    layers_c = next(c for c in migrated["contracts"] if c["type"] == "layers")
+    assert layers_c["name"] == "Three-tier architecture"
+    assert layers_c["layers"] == ["myapp.presentation", "myapp.application", "myapp.domain"]
+    assert layers_c["containers"] == ["myapp"]
+    assert layers_c["ignore_imports"] == ["myapp.presentation -> myapp.domain"]
+
+    forbidden_c = next(c for c in migrated["contracts"] if c["type"] == "forbidden")
+    assert forbidden_c["name"] == "Prohibit database direct import"
+    assert forbidden_c["source_modules"] == ["myapp.presentation"]
+    assert forbidden_c["forbidden_modules"] == ["myapp.infrastructure"]
+    assert forbidden_c["allow_indirect"] is True
+
+    toml_text = render_to_toml_string(migrated)
+    assert "[tool.buttress]" in toml_text
+    assert "project_packages" in toml_text
+
+
+def test_migrate_tach_toml() -> None:
+    tach_dict = {
+        "source_roots": ["src", "libs"],
+        "modules": [
+            {
+                "path": "app.domain",
+                "depends_on": ["app.common"],
+                "visibility": ["app.*"],
+                "utility": False,
+                "unchecked": False,
+                "cannot_depend_on": ["app.ui"],
+            }
+        ],
+        "interfaces": [
+            {
+                "root": "app.domain",
+                "expose": ["Service", "Model"],
+            }
+        ],
+    }
+    migrated = migrate_tach_toml(tach_dict)
+    assert migrated["source_roots"] == ["src", "libs"]
+    assert len(migrated["modules"]) == 1
+    mod = migrated["modules"][0]
+    assert mod["path"] == "app.domain"
+    assert mod["depends_on"] == ["app.common"]
+    assert mod["cannot_depend_on"] == ["app.ui"]
+    assert mod["public_interface"] == ["Service", "Model"]
+    assert mod["exclusive_interface"] is True
+
+
+def test_domain_config_discovery() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        pkg_dir = root / "packages" / "billing"
+        pkg_dir.mkdir(parents=True)
+
+        domain_file = pkg_dir / "domain.toml"
+        domain_file.write_text(
+            """[domain]
+name = "billing"
+module_prefix = "company.billing"
+owner = "billing-team"
+
+[[domain.modules]]
+path = "api"
+depends_on = ["services"]
+
+[[domain.modules]]
+path = "services"
+depends_on = ["company.shared"]
+""",
+            encoding="utf-8",
+        )
+
+        domains = DomainConfigDiscovery.discover_domains(root)
+        assert len(domains) == 1
+        d = domains[0]
+        assert d.name == "billing"
+        assert d.owner == "billing-team"
+        assert len(d.modules) == 2
+
+        # Check canonicalization
+        api_mod = next(m for m in d.modules if "api" in m.path)
+        assert api_mod.path == "company.billing.api"
+        assert api_mod.domain == "billing"
+
+        aggregated = DomainConfigDiscovery.resolve_cross_domain_policies(domains)
+        assert len(aggregated) == 2
+
+
+def test_domain_config_duplicate_rejection() -> None:
+    d1 = DomainConfig(name="d1", root_path=Path("."), modules=(ModuleConfig(path="common.mod"),))
+    d2 = DomainConfig(name="d2", root_path=Path("."), modules=(ModuleConfig(path="common.mod"),))
+    with pytest.raises(ConfigurationError, match="Duplicate module declaration"):
+        DomainConfigDiscovery.resolve_cross_domain_policies([d1, d2])
+
+
+def test_visual_layer_tree_builder() -> None:
+    layers = ["presentation", "application", "domain", "infrastructure"]
+    tree = build_layer_tree(layers, containers=["myapp"], rule_name="CleanArchitecture")
+    assert tree.label is not None
+    text = render_layer_tree_text(layers, containers=["myapp"], rule_name="CleanArchitecture")
+    assert "CleanArchitecture" in text
+    assert "[Layer 1]" in text
+    assert "presentation" in text
+    assert "infrastructure" in text
+    assert "(can import: application, domain, infrastructure)" in text
+    assert "(base layer: cannot import higher layers)" in text
+
+
+def test_path_utils_normalizer() -> None:
+    # to_posix_path
+    assert to_posix_path("src\\app\\main.py") == "src/app/main.py"
+    assert to_posix_path(Path("src/app/main.py")) == "src/app/main.py"
+
+    # path_to_module_id
+    src_root = Path("src")
+    assert path_to_module_id("src/app/main.py", src_root) == ModuleId("app.main")
+    assert path_to_module_id("src/app/__init__.py", src_root) == ModuleId("app")
+    assert path_to_module_id("src/app/types.pyi", src_root) == ModuleId("app.types")
+    assert path_to_module_id("src/app/__init__.pyi", src_root) == ModuleId("app")
+
+    # module_id_to_relative_path
+    assert module_id_to_relative_path("app.main") == Path("app/main.py")
+    assert module_id_to_relative_path("app", is_package=True) == Path("app/__init__.py")
+    assert module_id_to_relative_path("app.types", is_stub=True) == Path("app/types.pyi")
+
+    # safe path validation
+    with tempfile.TemporaryDirectory() as tmpdir:
+        base = Path(tmpdir)
+        safe = base / "safe" / "child.txt"
+        safe.parent.mkdir()
+        safe.touch()
+
+        assert is_safe_subpath(safe, base)
+        assert validate_safe_path(safe, base) == normalize_path(safe)
+
+        unsafe = base / ".." / "escaped.txt"
+        assert not is_safe_subpath(unsafe, base)
+        with pytest.raises(SecurityTraversalError):
+            validate_safe_path(unsafe, base)
+
+
+def test_multi_root_namespace_synthesis() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        src1 = root / "src1"
+        src2 = root / "src2"
+
+        # Create multi-root namespace pkg 'company.namespace'
+        file1 = src1 / "company" / "pkg_a" / "mod1.py"
+        file1.parent.mkdir(parents=True)
+        file1.write_text("x = 1\n", encoding="utf-8")
+
+        file2 = src2 / "company" / "pkg_b" / "mod2.py"
+        file2.parent.mkdir(parents=True)
+        file2.write_text("y = 2\n", encoding="utf-8")
+
+        scanner = SourceInventoryScanner(
+            project_root=root,
+            source_roots=[src1, src2],
+        )
+        project = scanner.scan_project()
+
+        # Both submodules discovered
+        assert project.contains_module("company.pkg_a.mod1")
+        assert project.contains_module("company.pkg_b.mod2")
+
+        # PEP 420 multi-root namespace packages synthesized
+        assert project.contains_module("company")
+        assert project.get_module("company").is_package
+        assert project.contains_module("company.pkg_a")
+        assert project.contains_module("company.pkg_b")
+
+
+def test_precision_libcst_comment_extractor() -> None:
+    code = """import os # buttress: ignore[Layers]
+from sys import argv # buttress: ignore
+x = 1
+"""
+    suppressions = extract_inline_suppressions_libcst(
+        code_text=code,
+        file_path=Path("foo.py"),
+        source_module="foo",
+    )
+    assert len(suppressions) == 2
+    assert suppressions[0].rule_name == "Layers"
+    assert suppressions[0].location.line == 1
+    assert suppressions[0].location.column == 10
+    assert suppressions[0].location.end_line == 1
+    assert suppressions[0].location.end_column == 36
+
+    assert suppressions[1].rule_name is None
+    assert suppressions[1].location.line == 2
+    assert suppressions[1].location.column == 21
+

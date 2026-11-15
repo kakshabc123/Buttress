@@ -100,6 +100,16 @@ class ReportService:
         """Generate SARIF 2.1.0 string."""
         return export_sarif(findings)
 
+    def format_github(
+        self,
+        findings: Sequence[Finding],
+        project_root: Optional[Path] = None,
+    ) -> str:
+        """Format findings into GitHub Actions workflow command annotations."""
+        from buttress.integrations.github_actions import format_github_annotations
+
+        return format_github_annotations(findings, project_root)
+
     def format_dot(self, graph: DependencyGraph) -> str:
         """Generate DOT string."""
         return export_graphviz_dot(graph)

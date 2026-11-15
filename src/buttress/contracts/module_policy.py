@@ -93,7 +93,39 @@ class ModulePolicyContract(BaseContract):
                         )
                         continue
 
-                    # 2. Check depends_on (allowed dependencies)
+                    # 2. Check deprecated dependencies
+                    for dep_dir in policy.deprecated_dependencies:
+                        if dep_dir.matches(src_node, tgt_node):
+                            is_expired = dep_dir.is_expired()
+                            dep_severity = Severity.ERROR if is_expired else Severity.WARNING
+                            status_msg = "Expired deprecated dependency" if is_expired else "Deprecated dependency"
+                            detail = f" (Deadline: {dep_dir.remove_by})" if dep_dir.remove_by else ""
+                            reason_msg = f" Reason: {dep_dir.reason}" if dep_dir.reason else ""
+
+                            fp = compute_finding_fingerprint(
+                                rule_name=self.name,
+                                contract_type=self.contract_type,
+                                source_module=src_node,
+                                target_module=tgt_node,
+                                relative_file_path=loc.file_path.as_posix() if loc else None,
+                            )
+                            findings.append(
+                                Finding(
+                                    id=f"deprecated_dep_{src_node}_{tgt_node}",
+                                    rule_name=self.name,
+                                    contract_type=self.contract_type,
+                                    severity=dep_severity,
+                                    message=f"{status_msg}: '{src_node}' depends on '{tgt_node}' which is marked deprecated{detail}.{reason_msg}",
+                                    location=loc,
+                                    import_chain=(src_node, tgt_node),
+                                    guidance=dep_dir.guidance or self.guidance or f"Migrate away from '{tgt_node}'.",
+                                    rationale=self.rationale,
+                                    team_owner=self.team_owner,
+                                    fingerprint=fp,
+                                )
+                            )
+
+                    # 3. Check depends_on (allowed dependencies)
                     if not policy.allows_dependency(tgt_node):
                         fp = compute_finding_fingerprint(
                             rule_name=self.name,

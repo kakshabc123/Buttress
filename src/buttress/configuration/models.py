@@ -167,6 +167,10 @@ class ModuleConfig(BaseModel):
         default=None,
         description="Optional domain grouping for monorepository domain architectures.",
     )
+    deprecated_dependencies: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Deprecated target dependencies with optional reason, remove_by date, and guidance.",
+    )
 
 
 class ButtressConfig(BaseModel):
@@ -224,6 +228,10 @@ class ButtressConfig(BaseModel):
     modules: list[ModuleConfig] = Field(
         default_factory=list,
         description="List of Tach-compatible explicit module boundary declarations.",
+    )
+    deprecated_dependencies: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Global deprecated dependency directives.",
     )
     profiles: dict[str, dict[str, Any]] = Field(
         default_factory=dict,

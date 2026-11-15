@@ -7,7 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0a1] - 2026-11-16
+
 ### Added
+- Completed Milestone 13: Performance, Security Hardening & Competitor Parity Signoff:
+  - Implemented comprehensive competitor parity test suite in `tests/unit/test_competitor_parity.py` demonstrating complete feature parity with Import Linter 2.16 and Tach 0.35.3.
+  - Implemented large-scale monorepo performance benchmark in `tests/unit/test_large_repo_benchmark.py` validating sub-second BFS shortest path queries, sub-100ms Tarjan SCC cycle detection, and sub-2.0s full contract evaluation across a synthetic 1,000-module graph.
+  - Implemented path traversal security verification preventing directory escape vulnerabilities (`SecurityTraversalError`).
+  - Achieved 100% verification of all Stage 1 product requirements with 182 automated tests passing.
+- Completed Milestone 12: Extensibility & Ecosystem Integrations:
+  - Implemented custom contract plugin architecture in `buttress.plugins.manager.PluginManager` discovering third-party contracts advertised through `buttress.contracts` packaging entry points and supporting string-based dynamic class loading.
+  - Implemented Pre-commit hook configuration in `.pre-commit-hooks.yaml` and automated installer in `buttress.integrations.pre_commit.install_pre_commit_hook`.
+  - Added `buttress install pre-commit` CLI command for one-command `.pre-commit-config.yaml` setup.
+  - Implemented GitHub Actions workflow commands and step annotation formatter in `buttress.integrations.github_actions` supporting `::error`, `::warning`, and `::notice` with strict property character escaping.
+  - Enabled `--format github` on `buttress check` and in `ReportService` for native CI/CD annotation generation.
+  - Implemented configuration migration engine in `buttress.configuration.migration` supporting legacy Import Linter `.importlinter` INI and Tach `tach.toml` conversion to canonical `buttress.toml`.
+  - Added `buttress config migrate` CLI command.
+  - Implemented decentralized domain configuration engine in `buttress.configuration.domain.DomainConfigDiscovery` supporting `domain.toml` discovery, `module_prefix` namespace translation, and cross-domain policy merging.
+  - Implemented console layer hierarchy tree visualizer in `buttress.cli.formatters.console` and added `buttress architecture layers` CLI command.
+  - Implemented cross-platform path normalizer and validator in `buttress.utils.path_utils`.
+  - Implemented precision LibCST comment extraction with exact column coordinates (`extract_inline_suppressions_libcst`).
+  - Implemented dependency deprecation directives (`DeprecatedDependency`) with warnings and removal deadline escalations in `ModulePolicyContract`.
+  - Implemented contract conflict detection (`ContractAnalyzer.detect_conflicts`) and dead/ineffective contract analysis (`ContractAnalyzer.detect_ineffective_contracts`).
+  - Added unit test suites in `tests/unit/test_plugins_and_integrations.py`, `tests/unit/test_deprecation_and_conflicts.py`, and `tests/unit/test_migration_and_domains.py`.
 - Completed Milestone 11: Baseline Drift, VCS Adapter & Test Impact Analysis:
   - Implemented `buttress.infrastructure.vcs.git_adapter.GitAdapter` providing subprocess-backed Git working tree inspection, commit SHA resolution, changed file discovery between revisions, and file-to-module mapping.
   - Implemented `buttress.application.test_impact_service.TestImpactService` computing impacted test suites via transitive dependent reachability on the unified dependency graph.

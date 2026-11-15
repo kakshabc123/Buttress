@@ -36,6 +36,10 @@ class LayerDefinition:
             return self.modules[0]
         return f"({', '.join(self.modules)})"
 
+    @property
+    def name(self) -> str:
+        return self.display_name
+
     def contains(self, module_name: str) -> bool:
         """Check if module_name matches any module pattern in this layer."""
         for mod in self.modules:
@@ -78,6 +82,11 @@ class LayersContract(BaseContract):
         self.exhaustive_ignores = set(exhaustive_ignores or ())
         self.ignore_rules = [IgnoreRule(r) for r in (ignore_imports or [])]
         self.unmatched_ignore_severity = unmatched_ignore_severity
+
+    @property
+    def layers(self) -> list[str]:
+        """Return list of declared layer names."""
+        return [ld.name for ld in self.layer_defs]
 
     def evaluate(self, graph: DependencyGraph, context: Any = None) -> ContractResult:
         """Evaluate layered architecture rules against the dependency graph."""

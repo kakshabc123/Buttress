@@ -68,6 +68,20 @@ class SourceInventoryScanner:
                 is_stdlib=False,
             )
 
+        # PEP 420 & Multi-Root Namespaces: Synthesize namespace packages for ancestor modules
+        for mod_name in list(project_modules.keys()):
+            parts = mod_name.split(".")
+            for i in range(1, len(parts)):
+                ancestor = ".".join(parts[:i])
+                if ancestor not in project_modules:
+                    project_modules[ancestor] = Module(
+                        id=ModuleId(ancestor),
+                        source_files=(),
+                        is_package=True,
+                        is_external=False,
+                        is_stdlib=False,
+                    )
+
         return Project(
             root_path=self.project_root,
             source_roots=tuple(self.source_roots),

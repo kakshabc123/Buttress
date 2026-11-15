@@ -196,10 +196,65 @@ def extract_inline_suppressions(
     return suppressions
 
 
+def extract_inline_suppressions_libcst(
+    code_text: str,
+    file_path: Path,
+    source_module: str,
+) -> list[Suppression]:
+    """Extract `# buttress: ignore` comments with precision source coordinates using LibCST."""
+    import libcst as cst
+    from libcst.metadata import MetadataWrapper, PositionProvider
+
+    class _LibCSTCommentCollector(cst.CSTVisitor):
+        METADATA_DEPENDENCIES = (PositionProvider,)
+
+        def __init__(self) -> None:
+            self.suppressions: list[Suppression] = []
+
+        def visit_Comment(self, node: cst.Comment) -> None:
+            comment = node.value.strip()
+            if "# buttress: ignore" in comment:
+                rule_name = None
+                if "[" in comment and "]" in comment:
+                    start = comment.find("[") + 1
+                    end = comment.find("]", start)
+                    if end > start:
+                        rule_name = comment[start:end].strip()
+
+                pos = self.get_metadata(PositionProvider, node)
+                loc = SourceLocation(
+                    file_path=file_path,
+                    line=pos.start.line,
+                    column=pos.start.column,
+                    end_line=pos.end.line,
+                    end_column=pos.end.column,
+                )
+                self.suppressions.append(
+                    Suppression(
+                        kind=SuppressionKind.INLINE_COMMENT,
+                        source_module=source_module,
+                        rule_name=rule_name,
+                        location=loc,
+                        reason=comment,
+                    )
+                )
+
+    try:
+        mod = cst.parse_module(code_text)
+        wrapper = MetadataWrapper(mod)
+        collector = _LibCSTCommentCollector()
+        wrapper.visit(collector)
+        return collector.suppressions
+    except Exception:
+        # Fallback to standard tokenizer if LibCST encounters syntax peculiarities
+        return extract_inline_suppressions(code_text, file_path, source_module)
+
+
 def extract_source_imports(
     code_text: str,
     file_path: Path,
     source_module: str,
+    use_libcst: bool = False,
 ) -> tuple[list[ImportStatement], list[Suppression]]:
     """Parse Python source and extract all import statements and inline suppressions."""
     raw_lines = code_text.splitlines()
@@ -221,11 +276,18 @@ def extract_source_imports(
     )
     visitor.visit(tree)
 
-    suppressions = extract_inline_suppressions(
-        code_text=code_text,
-        file_path=file_path,
-        source_module=source_module,
-    )
+    if use_libcst:
+        suppressions = extract_inline_suppressions_libcst(
+            code_text=code_text,
+            file_path=file_path,
+            source_module=source_module,
+        )
+    else:
+        suppressions = extract_inline_suppressions(
+            code_text=code_text,
+            file_path=file_path,
+            source_module=source_module,
+        )
 
     return visitor.imports, suppressions
 

@@ -36,6 +36,7 @@ from buttress.domain.exceptions import (
     MissingConfigurationError,
     PythonSyntaxAnalysisError,
     ResolutionError,
+    SecurityTraversalError,
     SourceAnalysisError,
     UnknownContractTypeError,
     UnreadableFileAnalysisError,
@@ -131,5 +132,6 @@ __all__ = [
     "CacheCorruptionError",
     "LockTimeoutError",
     "VcsError",
+    "SecurityTraversalError",
 ]
 

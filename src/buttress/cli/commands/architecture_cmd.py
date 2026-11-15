@@ -15,6 +15,7 @@ from rich.table import Table
 
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
+from buttress.cli.formatters.console import print_layer_tree
 from buttress.configuration.precedence import resolve_project_configuration
 from buttress.infrastructure.vcs.git_adapter import GitAdapter
 
@@ -100,6 +101,27 @@ def diff_cmd(
         console.print(f"\n[yellow]Architectural changes detected across {len(changed_modules)} module(s).[/yellow]\n")
     else:
         console.print("\n[bold green]✓ Architectural structure matches expected baseline state.[/bold green]\n")
+
+
+@architecture_group.command(name="layers")
+@click.pass_obj
+def architecture_layers_cmd(ctx: ApplicationContext) -> None:
+    """Visualize configured architectural layer hierarchies in the terminal."""
+    config, _ = resolve_project_configuration(ctx)
+    layer_contracts = [
+        c for c in config.contracts
+        if c.get("type", "").lower() == "layers"
+    ]
+
+    if not layer_contracts:
+        console.print("[yellow]No Layers contracts configured in active configuration.[/yellow]")
+        return
+
+    for c in layer_contracts:
+        layers = c.get("layers", [])
+        containers = c.get("containers")
+        rule_name = c.get("name", "Layers")
+        print_layer_tree(console, layers=layers, containers=containers, rule_name=rule_name)
 
 
 # Register diff under architecture group as well

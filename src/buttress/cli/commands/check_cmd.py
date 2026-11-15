@@ -69,9 +69,9 @@ err_console = Console(stderr=True)
     "-f",
     "--format",
     "output_format",
-    type=click.Choice(["terminal", "text", "json", "sarif"], case_sensitive=False),
+    type=click.Choice(["terminal", "text", "json", "sarif", "github"], case_sensitive=False),
     default="terminal",
-    help="Output report format (terminal, text, json, sarif).",
+    help="Output report format (terminal, text, json, sarif, github).",
 )
 @click.option(
     "-o",
@@ -116,6 +116,7 @@ def check_cmd(
     contracts = contract_service.build_contracts(
         contract_dicts=config.contracts,
         module_policies=config.modules,
+        deprecated_dependencies=config.deprecated_dependencies,
         contract_filter=list(contract_filters) if contract_filters else None,
     )
 
@@ -154,6 +155,8 @@ def check_cmd(
         rendered_output = report_service.format_json(display_findings, summary)
     elif output_format == "sarif":
         rendered_output = report_service.format_sarif(display_findings)
+    elif output_format == "github":
+        rendered_output = report_service.format_github(display_findings, ctx.project_root)
     else:
         # Terminal format
         report_service.print_terminal_report(

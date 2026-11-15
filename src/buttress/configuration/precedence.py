@@ -16,6 +16,7 @@ from buttress.configuration.discovery import (
     discover_source_roots,
     find_config_file,
 )
+from buttress.configuration.domain import DomainConfigDiscovery
 from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
 
@@ -56,6 +57,16 @@ def resolve_project_configuration(
             for r in config.source_roots
         ]
         config.project_packages = discover_project_packages(s_paths)
+
+    # Discover decentralized domain configurations if present
+    try:
+        domain_configs = DomainConfigDiscovery.discover_domains(context.project_root)
+        if domain_configs:
+            domain_modules = DomainConfigDiscovery.resolve_cross_domain_policies(domain_configs)
+            config.modules.extend(domain_modules)
+    except Exception:
+        # Ignore domain discovery errors if not running in a monorepo setup
+        pass
 
     return config, config_file
 

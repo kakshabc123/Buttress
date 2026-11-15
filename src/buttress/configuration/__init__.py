@@ -50,5 +50,18 @@ __all__ = [
     "validate_configuration_semantics",
     "generate_json_schema",
     "export_json_schema",
+    # Domain & Migration
+    "DomainConfig",
+    "DomainConfigDiscovery",
+    "migrate_import_linter_ini",
+    "migrate_tach_toml",
+    "render_to_toml_string",
 ]
+
+from buttress.configuration.domain import DomainConfig, DomainConfigDiscovery
+from buttress.configuration.migration import (
+    migrate_import_linter_ini,
+    migrate_tach_toml,
+    render_to_toml_string,
+)
 

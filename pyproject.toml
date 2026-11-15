@@ -66,6 +66,15 @@ buttress = "buttress.cli.entrypoint:cli"
 [project.entry-points.pytest11]
 buttress = "buttress.integrations.pytest_plugin"
 
+[project.entry-points."buttress.contracts"]
+forbidden = "buttress.contracts.forbidden:ForbiddenContract"
+protected = "buttress.contracts.protected:ProtectedContract"
+layers = "buttress.contracts.layers:LayersContract"
+independence = "buttress.contracts.independence:IndependenceContract"
+acyclic_siblings = "buttress.contracts.acyclic_siblings:AcyclicSiblingsContract"
+module_policy = "buttress.contracts.module_policy:ModulePolicyContract"
+public_interface = "buttress.contracts.public_interface:PublicInterfaceContract"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

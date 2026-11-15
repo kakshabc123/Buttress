@@ -1,0 +1,200 @@
+"""Unit tests for custom contract plugins, pre-commit integration, and GitHub Actions annotations.
+
+Covers IL-22, IL-38, TACH-32, CR-10, EXT-18.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+from click.testing import CliRunner
+
+from buttress.cli.entrypoint import cli
+from buttress.contracts.base import BaseContract, ContractResult
+from buttress.contracts.forbidden import ForbiddenContract
+from buttress.domain.finding import Finding, Severity, SourceLocation
+from buttress.domain.graph import DependencyGraph
+from buttress.integrations.github_actions import (
+    escape_data,
+    escape_property_value,
+    format_github_annotation,
+    format_github_annotations,
+)
+from buttress.integrations.pre_commit import (
+    DEFAULT_PRE_COMMIT_CONFIG,
+    generate_pre_commit_config,
+    install_pre_commit_hook,
+    is_pre_commit_installed,
+)
+from buttress.plugins.manager import PluginLoadError, PluginManager
+
+
+class DummyCustomContract(BaseContract):
+    """Test custom contract implementation."""
+
+    def __init__(self, name: str = "DummyCustom", **kwargs: Any) -> None:
+        super().__init__(name, contract_type="dummy_custom")
+
+    def evaluate(self, graph: DependencyGraph, context: Any = None) -> ContractResult:
+        return ContractResult(
+            contract_name=self.name,
+            contract_type=self.contract_type,
+            passed=True,
+            findings=(),
+            execution_time_seconds=0.001,
+        )
+
+
+class AbstractInvalidContract(BaseContract):
+    """Abstract contract without evaluate implementation."""
+    pass
+
+
+class NotAContract:
+    """Non-contract class."""
+    pass
+
+
+def test_plugin_manager_validate_valid_contract() -> None:
+    pm = PluginManager()
+    pm.validate_contract_class(DummyCustomContract, "test.DummyCustomContract")
+
+
+def test_plugin_manager_reject_non_subclass() -> None:
+    pm = PluginManager()
+    with pytest.raises(PluginLoadError, match="must inherit from"):
+        pm.validate_contract_class(NotAContract, "test.NotAContract")
+
+
+def test_plugin_manager_reject_abstract_class() -> None:
+    pm = PluginManager()
+    with pytest.raises(PluginLoadError, match="abstract"):
+        pm.validate_contract_class(AbstractInvalidContract, "test.AbstractInvalidContract")
+
+
+def test_plugin_manager_register_and_instantiate() -> None:
+    pm = PluginManager()
+    c_type = pm.register_contract_class(DummyCustomContract, name="dummy_custom")
+    assert c_type == "dummy_custom"
+
+    cls = pm.registry.get_contract_class("dummy_custom")
+    assert cls is DummyCustomContract
+
+    contract_instance = pm.registry.create_contract({"name": "MyRule", "type": "dummy_custom"})
+    assert isinstance(contract_instance, DummyCustomContract)
+    assert contract_instance.name == "MyRule"
+
+
+def test_plugin_manager_load_from_string() -> None:
+    pm = PluginManager()
+    cls = pm.load_from_string("buttress.contracts.forbidden:ForbiddenContract")
+    assert cls is ForbiddenContract
+
+
+def test_plugin_manager_load_from_invalid_string() -> None:
+    pm = PluginManager()
+    with pytest.raises(PluginLoadError, match="Could not import module"):
+        pm.load_from_string("nonexistent.module:SomeContract")
+
+
+def test_pre_commit_generate_config() -> None:
+    content = generate_pre_commit_config()
+    assert "id: buttress" in content
+    assert "entry: buttress check" in content
+    assert "always_run: true" in content
+
+
+def test_pre_commit_install_in_empty_dir() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        assert not is_pre_commit_installed(tmp_path)
+
+        success, msg = install_pre_commit_hook(tmp_path)
+        assert success
+        assert "Created new" in msg
+        assert is_pre_commit_installed(tmp_path)
+
+        # Re-install without force should report already configured
+        success2, msg2 = install_pre_commit_hook(tmp_path, force=False)
+        assert not success2
+        assert "already configured" in msg2
+
+        # Force re-install should succeed
+        success3, msg3 = install_pre_commit_hook(tmp_path, force=True)
+        assert success3
+
+
+def test_pre_commit_install_append_to_existing() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        existing_cfg = tmp_path / ".pre-commit-config.yaml"
+        existing_cfg.write_text("repos:\n  - repo: https://github.com/astral-sh/ruff-pre-commit\n    rev: v0.1.0\n    hooks: [{id: ruff}]\n")
+
+        assert not is_pre_commit_installed(tmp_path)
+        success, msg = install_pre_commit_hook(tmp_path)
+        assert success
+        assert is_pre_commit_installed(tmp_path)
+
+        updated_text = existing_cfg.read_text(encoding="utf-8")
+        assert "ruff" in updated_text
+        assert "id: buttress" in updated_text
+
+
+def test_cli_install_pre_commit() -> None:
+    runner = CliRunner()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        result = runner.invoke(cli, ["--root", tmpdir, "install", "pre-commit"])
+        assert result.exit_code == 0
+        assert "Success" in result.output
+
+
+def test_github_actions_escaping() -> None:
+    assert escape_property_value("foo,bar:baz%qux\n") == "foo%2Cbar%3Abaz%25qux%0A"
+    assert escape_data("hello%world\r\n") == "hello%25world%0D%0A"
+
+
+def test_github_actions_format_annotation() -> None:
+    loc = SourceLocation(file_path=Path("src/app/main.py"), line=42, column=8, end_line=42, end_column=24)
+    finding = Finding(
+        id="f1",
+        rule_name="NoDomainLeak",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Cannot import domain model into presentation",
+        location=loc,
+        import_chain=("app.pres", "app.domain"),
+    )
+
+    anno = format_github_annotation(finding)
+    assert anno.startswith("::error ")
+    assert "file=src/app/main.py" in anno
+    assert "line=42" in anno
+    assert "col=8" in anno
+    assert "title=Buttress" in anno
+    assert "::Cannot import domain model into presentation" in anno
+
+
+def test_github_actions_format_multiple() -> None:
+    f1 = Finding(
+        id="f1",
+        rule_name="R1",
+        contract_type="layers",
+        severity=Severity.ERROR,
+        message="Err msg",
+    )
+    f2 = Finding(
+        id="f2",
+        rule_name="R2",
+        contract_type="module_policy",
+        severity=Severity.WARNING,
+        message="Warn msg",
+    )
+    res = format_github_annotations([f1, f2])
+    lines = res.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("::error ")
+    assert lines[1].startswith("::warning ")
+

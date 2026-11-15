@@ -25,6 +25,7 @@ from buttress.cli.commands.doctor_cmd import doctor_cmd
 from buttress.cli.commands.explain_cmd import explain_cmd
 from buttress.cli.commands.graph_cmd import graph_cmd
 from buttress.cli.commands.init_cmd import init_cmd
+from buttress.cli.commands.install_cmd import install_group
 from buttress.cli.commands.map_cmd import map_cmd
 from buttress.cli.commands.report_cmd import report_cmd
 from buttress.cli.commands.scan_cmd import scan_cmd
@@ -115,6 +116,7 @@ def cli(
 
 # Register all subcommands
 cli.add_command(init_cmd)
+cli.add_command(install_group)
 cli.add_command(configure_cmd)
 cli.add_command(scan_cmd)
 cli.add_command(check_cmd)

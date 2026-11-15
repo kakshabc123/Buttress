@@ -131,5 +131,6 @@ class ContractRegistry:
             )
 
         # Fallback for generic/plugin contracts
-        return cls(name=name, **config_dict)
+        extra_kwargs = {k: v for k, v in config_dict.items() if k not in ("name", "type")}
+        return cls(name=name, **extra_kwargs)
 

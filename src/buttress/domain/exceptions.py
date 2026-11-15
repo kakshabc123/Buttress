@@ -533,3 +533,16 @@ class VcsError(InfrastructureError):
             remediation="Ensure git is installed and the repository has a valid git history.",
         )
 
+
+class SecurityTraversalError(InfrastructureError):
+    """Raised when a file or directory path attempts to escape the root boundary via traversal."""
+
+    def __init__(self, path: str, base_dir: str, reason: str) -> None:
+        super().__init__(
+            f"Path traversal breach: path '{path}' escapes base directory '{base_dir}': {reason}",
+            error_code="INF_SECURITY_TRAVERSAL",
+            details={"path": path, "base_dir": base_dir, "reason": reason},
+            remediation="Ensure all referenced file paths reside strictly within the project boundary.",
+        )
+
+

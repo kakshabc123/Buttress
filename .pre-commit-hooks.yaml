@@ -1,0 +1,36 @@
+- id: buttress
+  name: Buttress Architecture Check
+  description: Analyze Python architecture and enforce modular boundary contracts
+  entry: buttress check
+  language: python
+  types_or: [python, pyi, toml]
+  always_run: true
+  pass_filenames: false
+
+- id: buttress-check-external
+  name: Buttress External Dependency Check
+  description: Ensure all third-party dependencies are declared in configuration
+  entry: buttress check-external
+  language: python
+  types_or: [python, pyi, toml]
+  always_run: true
+  pass_filenames: false
+
+- id: buttress-config-validate
+  name: Buttress Configuration Validation
+  description: Validate Buttress configuration syntax and semantic rules
+  entry: buttress config validate
+  language: python
+  types_or: [toml]
+  always_run: true
+  pass_filenames: false
+
+- id: buttress-baseline-check
+  name: Buttress Architecture Baseline Check
+  description: Check architecture against baseline and alert on violation drift
+  entry: buttress baseline inspect
+  language: python
+  types_or: [python, pyi, toml, json]
+  always_run: true
+  pass_filenames: false
+
