@@ -1,0 +1,138 @@
+"""Unit tests for Buttress Public Python API."""
+
+from pathlib import Path
+
+import pytest
+
+from buttress.api import (
+    CheckResult,
+    Project,
+    build_dependency_graph,
+    check_external_dependencies,
+    check_project,
+    compare_baseline,
+    evaluate_contracts,
+    generate_baseline,
+    scan_project,
+    synchronize_dependencies,
+)
+from buttress.contracts.forbidden import ForbiddenContract
+from buttress.domain.finding import Severity
+
+
+@pytest.fixture
+def project_dir(tmp_path: Path) -> Path:
+    src = tmp_path / "src" / "myapp"
+    src.mkdir(parents=True)
+    (src / "__init__.py").write_text("", encoding="utf-8")
+    (src / "service.py").write_text("from myapp.dao import db_query\n", encoding="utf-8")
+    (src / "dao.py").write_text("def db_query(): pass\n", encoding="utf-8")
+
+    cfg = """
+source_roots = ["src"]
+
+[[modules]]
+path = "myapp.service"
+depends_on = ["myapp.dao"]
+
+[[modules]]
+path = "myapp.dao"
+depends_on = []
+
+[[contracts]]
+name = "DaoCannotImportService"
+type = "forbidden"
+source_modules = ["myapp.dao"]
+forbidden_modules = ["myapp.service"]
+"""
+    (tmp_path / "buttress.toml").write_text(cfg.strip(), encoding="utf-8")
+    return tmp_path
+
+
+class TestPublicApi:
+    def test_project_open_and_properties(self, project_dir: Path) -> None:
+        project = Project.open(project_dir)
+        assert project.name == project_dir.name
+        assert "src" in project.source_roots
+        assert "myapp.service" in project.modules
+        assert len(project.contracts) == 1
+
+    def test_scan_project_and_build_graph(self, project_dir: Path) -> None:
+        scan_res = scan_project(project_dir)
+        assert "myapp.service" in scan_res.project.modules
+        assert len(scan_res.imports) >= 1
+
+        graph = build_dependency_graph(project_dir)
+        assert graph.has_edge("myapp.service", "myapp.dao")
+        assert not graph.has_edge("myapp.dao", "myapp.service")
+
+    def test_check_project_passing(self, project_dir: Path) -> None:
+        result = check_project(project_dir)
+        assert isinstance(result, CheckResult)
+        assert result.passed
+        assert result.error_count == 0
+        assert len(result.active_findings) == 0
+
+    def test_check_project_failing(self, project_dir: Path) -> None:
+        # Cause violation
+        dao = project_dir / "src" / "myapp" / "dao.py"
+        dao.write_text("import myapp.service\n", encoding="utf-8")
+
+        result = check_project(project_dir)
+        assert not result.passed
+        assert result.error_count >= 1
+        assert any("DaoCannotImportService" in f.rule_name for f in result.active_findings)
+
+    def test_project_instance_methods(self, project_dir: Path) -> None:
+        project = Project.open(project_dir)
+        scan_res = project.scan()
+        assert scan_res is not None
+
+        active, supp, summary = project.check()
+        assert summary.passed
+
+        proposals, changed = project.sync(dry_run=True)
+        assert "myapp.service" in proposals
+
+    def test_evaluate_contracts_directly(self, project_dir: Path) -> None:
+        graph = build_dependency_graph(project_dir)
+        contract = ForbiddenContract(
+            name="ManualContract",
+            source_modules=["myapp.service"],
+            forbidden_modules=["myapp.dao"],
+        )
+        active, suppressed, summary = evaluate_contracts(graph, [contract])
+        assert len(active) == 1
+        assert active[0].rule_name == "ManualContract"
+
+    def test_baseline_api(self, project_dir: Path, tmp_path: Path) -> None:
+        # Create a finding
+        contract = ForbiddenContract(
+            name="ManualContract",
+            source_modules=["myapp.service"],
+            forbidden_modules=["myapp.dao"],
+        )
+        graph = build_dependency_graph(project_dir)
+        active, _, _ = evaluate_contracts(graph, [contract])
+
+        baseline_file = tmp_path / "baseline.json"
+        baseline = generate_baseline(active, baseline_file)
+        assert baseline_file.exists()
+        assert len(baseline.entries) == 1
+
+        cmp_res = compare_baseline(active, baseline_file)
+        assert cmp_res is not None
+        assert not cmp_res.has_new_violations
+        assert len(cmp_res.retained_findings) == 1
+
+    def test_synchronize_dependencies_api(self, project_dir: Path) -> None:
+        proposals, changed = synchronize_dependencies(project_dir, dry_run=True)
+        assert "myapp.service" in proposals
+        assert "myapp.dao" in proposals["myapp.service"]
+        assert changed is False
+
+    def test_check_external_dependencies_api(self, project_dir: Path) -> None:
+        scan_res = scan_project(project_dir)
+        ext_res = check_external_dependencies(scan_res, declared_dependencies=["pydantic"])
+        assert "pydantic" in ext_res.declared_dependencies
+

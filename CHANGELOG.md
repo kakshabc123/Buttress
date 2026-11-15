@@ -8,6 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Completed Milestone 9: CLI Commands Surface & Public Python API:
+  - Implemented the full suite of 17 Click-based commands under `buttress.cli.commands`:
+    - `buttress init`: Project initialization, automated source root and package detection, configuration templates (`default`, `layered`, `empty`).
+    - `buttress configure`: Interactive and non-interactive module boundary inspection and configuration.
+    - `buttress scan`: Source discovery, import parsing, graph construction metrics and JSON output.
+    - `buttress check`: Architectural enforcement engine across all contracts and module policies, baseline filtering, multi-format output (terminal, text, json, sarif), and failure thresholds.
+    - `buttress explain`: Precise BFS import chain diagnostics with exact file/line coordinates and incoming/outgoing relationship queries.
+    - `buttress report`: Detailed per-module dependency and usage reports with transitive closures.
+    - `buttress map`: Machine-readable structured JSON dependency maps with directional filtering (`dependencies`, `dependents`, `both`).
+    - `buttress graph`: Visual architecture diagram exports in Graphviz DOT (`--format dot`), Mermaid (`--format mermaid`), and JSON (`--format json`).
+    - `buttress sync`: Automated dependency synchronization with dry-run diff preview and atomic configuration file updates.
+    - `buttress check-external`: Third-party external package validation against declared project dependencies.
+    - `buttress baseline`: Existing violation management with `create`, `update`, `diff`, and `inspect` subcommands.
+    - `buttress test`: Test impact analysis identifying affected pytest test files with conservative dependency closures.
+    - `buttress deadcode`: Unreferenced module and dead-code candidate discovery (`deadcode scan`).
+    - `buttress config`: Configuration utilities with `validate`, `show`, and `schema` subcommands.
+    - `buttress diff` & `buttress architecture diff`: Cross-revision architectural drift analysis.
+    - `buttress cache`: Metadata cache management with `status`, `clear`, and `verify` subcommands.
+    - `buttress doctor`: Comprehensive environment diagnostics verifying Python version, runtime, Grimp backend, configuration, Git, Pytest, and cache permissions.
+  - Implemented full Public Python API facade under `buttress.api`:
+    - `Project`: Object-oriented project handle supporting `.open()`, `.scan()`, `.check()`, and `.sync()`.
+    - High-level standalone functions: `check_project()`, `scan_project()`, `build_dependency_graph()`, `evaluate_contracts()`, `generate_baseline()`, `compare_baseline()`, `synchronize_dependencies()`, `check_external_dependencies()`.
+    - Re-exported domain models, contract entities, and exception hierarchy.
+  - Standardized deterministic exit codes conforming to CLI.md Section 23 (0: pass, 1: violations, 2: usage error, 3: config error, 4: analysis error, 5: operational error).
+  - Expanded automated unit and functional test suite to 127 passing tests across `tests/unit/`.
 - Completed Milestone 7 & 8: Application Services, Synchronization & Multi-Format Diagnostics:
   - Implemented `buttress.application.analysis_service.AnalysisService` orchestrating source scanning, module graph building, and third-party external package verification (`check_external_dependencies`).
   - Implemented `buttress.application.contract_service.ContractService` orchestrating contract generation from configuration declarations, module policy contract integration, and suppression-aware evaluation (`evaluate_all`).

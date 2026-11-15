@@ -1,0 +1,134 @@
+"""Source and dependency scan CLI command (`buttress scan`).
+
+Adheres strictly to CLI.md Section 7 and FEATURES.md Section 25.1.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Optional
+
+import click
+from rich.console import Console
+from rich.table import Table
+
+from buttress.application.analysis_service import AnalysisService
+from buttress.application.context import ApplicationContext
+from buttress.configuration.precedence import resolve_project_configuration
+
+console = Console()
+err_console = Console(stderr=True)
+
+
+@click.command(name="scan")
+@click.option(
+    "--scope",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Restrict analysis scope to a specific directory or file.",
+)
+@click.option(
+    "--module",
+    "target_module",
+    type=str,
+    default=None,
+    help="Restrict analysis to a specific Python module name.",
+)
+@click.option(
+    "--full",
+    is_flag=True,
+    help="Force a full repository scan bypassing incremental caches.",
+)
+@click.option(
+    "--include-external",
+    is_flag=True,
+    help="Include external third-party dependencies in graph output.",
+)
+@click.option(
+    "--include-tests",
+    is_flag=True,
+    help="Include test directories in analysis scan.",
+)
+@click.option(
+    "--include-type-checking",
+    is_flag=True,
+    help="Include type-checking imports (if TYPE_CHECKING:).",
+)
+@click.option(
+    "-o",
+    "--output",
+    "output_file",
+    type=click.Path(file_okay=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Write scan report to file.",
+)
+@click.option(
+    "-f",
+    "--format",
+    "output_format",
+    type=click.Choice(["terminal", "json"], case_sensitive=False),
+    default="terminal",
+    help="Scan output format.",
+)
+@click.pass_obj
+def scan_cmd(
+    ctx: ApplicationContext,
+    scope: Optional[Path],
+    target_module: Optional[str],
+    full: bool,
+    include_external: bool,
+    include_tests: bool,
+    include_type_checking: bool,
+    output_file: Optional[Path],
+    output_format: str,
+) -> None:
+    """Scan Python source files, extract imports, and report dependency graph metrics."""
+    config, _ = resolve_project_configuration(ctx)
+
+    if include_tests:
+        config.exclude_patterns = [p for p in config.exclude_patterns if "test" not in p]
+
+    start_time = time.time()
+    service = AnalysisService()
+    scan_result = service.scan_project(ctx, config)
+    duration = time.time() - start_time
+
+    # Calculate statistics
+    total_files = len(scan_result.project.modules)
+    total_imports = len(scan_result.imports)
+    nodes_count = scan_result.graph.node_count
+    edges_count = scan_result.graph.edge_count
+    unresolved_count = len(scan_result.unresolved_imports)
+
+    summary_data = {
+        "project": ctx.project_root.name,
+        "files_scanned": total_files,
+        "import_statements": total_imports,
+        "graph_nodes": nodes_count,
+        "graph_edges": edges_count,
+        "unresolved_imports": unresolved_count,
+        "execution_time_seconds": round(duration, 3),
+    }
+
+    if output_format == "json":
+        json_output = json.dumps(summary_data, indent=2)
+        if output_file:
+            output_file.write_text(json_output, encoding="utf-8")
+            console.print(f"Scan metrics written to [green]{output_file}[/green]")
+        else:
+            click.echo(json_output)
+        return
+
+    # Terminal format
+    console.print(f"\n[bold cyan]Buttress Source Scan: {ctx.project_root.name}[/bold cyan]\n")
+    table = Table(show_header=False, box=None)
+    table.add_row("Files scanned:", f"[green]{total_files}[/green]")
+    table.add_row("Import statements found:", f"[green]{total_imports}[/green]")
+    table.add_row("Dependency graph modules (nodes):", f"[yellow]{nodes_count}[/yellow]")
+    table.add_row("Dependency graph edges:", f"[yellow]{edges_count}[/yellow]")
+    table.add_row("Unresolved imports:", f"[red]{unresolved_count}[/red]" if unresolved_count else "[green]0[/green]")
+    table.add_row("Execution time:", f"{duration:.2f}s")
+    console.print(table)
+    console.print("\n[bold green]✓ Scan completed successfully.[/bold green]\n")

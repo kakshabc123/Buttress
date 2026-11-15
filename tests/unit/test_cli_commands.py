@@ -1,0 +1,222 @@
+"""Comprehensive unit and functional tests for the Buttress CLI commands."""
+
+import json
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from buttress.cli.entrypoint import cli
+
+
+@pytest.fixture
+def cli_runner() -> CliRunner:
+    return CliRunner()
+
+
+@pytest.fixture
+def project_with_config(tmp_path: Path) -> Path:
+    """Create a minimal Python project with buttress.toml."""
+    src = tmp_path / "src" / "pkg"
+    src.mkdir(parents=True)
+    (src / "__init__.py").write_text("", encoding="utf-8")
+    (src / "app.py").write_text("from pkg.utils import helper\n\ndef main(): helper()\n", encoding="utf-8")
+    (src / "utils.py").write_text("def helper(): pass\n", encoding="utf-8")
+
+    config_content = """
+source_roots = ["src"]
+
+[[modules]]
+path = "pkg.app"
+depends_on = ["pkg.utils"]
+
+[[modules]]
+path = "pkg.utils"
+depends_on = []
+
+[[contracts]]
+name = "UtilsCannotImportApp"
+type = "forbidden"
+source_modules = ["pkg.utils"]
+forbidden_modules = ["pkg.app"]
+"""
+    (tmp_path / "buttress.toml").write_text(config_content.strip(), encoding="utf-8")
+    return tmp_path
+
+
+class TestCliCommands:
+    def test_cli_version(self, cli_runner: CliRunner) -> None:
+        result = cli_runner.invoke(cli, ["--version"])
+        assert result.exit_code == 0
+        assert "buttress version" in result.output
+
+    def test_cli_doctor(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "doctor"])
+        assert result.exit_code == 0
+        assert "Buttress Environment Diagnostics" in result.output
+        assert "Python Runtime" in result.output
+
+    def test_cli_init_non_interactive(self, cli_runner: CliRunner, tmp_path: Path) -> None:
+        (tmp_path / "src" / "mypackage").mkdir(parents=True)
+        (tmp_path / "src" / "mypackage" / "__init__.py").write_text("", encoding="utf-8")
+
+        result = cli_runner.invoke(cli, ["-r", str(tmp_path), "init", "--non-interactive", "--yes"])
+        assert result.exit_code == 0
+        assert "Successfully initialized" in result.output
+        assert (tmp_path / "buttress.toml").exists()
+
+    def test_cli_configure_non_interactive(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "configure", "--non-interactive"])
+        assert result.exit_code == 0
+        assert "Configured Modules" in result.output
+        assert "pkg.app" in result.output
+
+    def test_cli_scan(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "scan"])
+        assert result.exit_code == 0
+        assert "Buttress Source Scan" in result.output
+        assert "Files scanned:" in result.output
+
+    def test_cli_scan_json(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "scan", "-f", "json"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert data["files_scanned"] >= 2
+        assert data["import_statements"] >= 1
+
+    def test_cli_check_passing(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "check"])
+        assert result.exit_code == 0
+        assert "All architectural contracts passed" in result.output
+
+    def test_cli_check_failing(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        # Introduce violation: utils imports app
+        utils_file = project_with_config / "src" / "pkg" / "utils.py"
+        utils_file.write_text("import pkg.app\n", encoding="utf-8")
+
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "check"])
+        assert result.exit_code == 1
+        assert "Architectural violations detected" in result.output
+        assert "UtilsCannotImportApp" in result.output
+
+    def test_cli_explain(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "explain", "pkg.app", "pkg.utils"])
+        assert result.exit_code == 0
+        assert "Dependency Chain from 'pkg.app' to 'pkg.utils'" in result.output
+
+    def test_cli_explain_dependencies(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "explain", "pkg.app", "--dependencies"])
+        assert result.exit_code == 0
+        assert "Direct dependencies of 'pkg.app'" in result.output
+        assert "pkg.utils" in result.output
+
+    def test_cli_report(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "report", "pkg.app"])
+        assert result.exit_code == 0
+        assert "Dependency Report for 'pkg.app'" in result.output
+        assert "pkg.utils" in result.output
+
+    def test_cli_map(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "map"])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert "modules" in data
+        assert "pkg.app" in data["modules"]
+
+    def test_cli_graph_exports(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        # DOT
+        res_dot = cli_runner.invoke(cli, ["-r", str(project_with_config), "graph", "-f", "dot"])
+        assert res_dot.exit_code == 0
+        assert "digraph" in res_dot.output
+
+        # Mermaid
+        res_mmd = cli_runner.invoke(cli, ["-r", str(project_with_config), "graph", "-f", "mermaid"])
+        assert res_mmd.exit_code == 0
+        assert "flowchart" in res_mmd.output
+
+    def test_cli_sync(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "sync"])
+        assert result.exit_code == 0
+        assert "Buttress Dependency Synchronization" in result.output
+        assert "pkg.app" in result.output
+
+    def test_cli_check_external(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "check-external"])
+        assert result.exit_code == 0
+        assert "Third-Party External Dependency Check" in result.output
+
+    def test_cli_baseline_workflow(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        # Create violation
+        utils_file = project_with_config / "src" / "pkg" / "utils.py"
+        utils_file.write_text("import pkg.app\n", encoding="utf-8")
+
+        # Create baseline
+        res_create = cli_runner.invoke(cli, ["-r", str(project_with_config), "baseline", "create"])
+        assert res_create.exit_code == 0
+        assert "Successfully generated baseline" in res_create.output
+        assert (project_with_config / "buttress.baseline.json").exists()
+
+        # Check now passes because violation is in baseline
+        res_check = cli_runner.invoke(cli, ["-r", str(project_with_config), "check"])
+        assert res_check.exit_code == 0
+
+        # Diff reports no new violations
+        res_diff = cli_runner.invoke(cli, ["-r", str(project_with_config), "baseline", "diff"])
+        assert res_diff.exit_code == 0
+        assert "No new violations beyond established baseline" in res_diff.output
+
+        # Inspect
+        res_insp = cli_runner.invoke(cli, ["-r", str(project_with_config), "baseline", "inspect"])
+        assert res_insp.exit_code == 0
+        assert "UtilsCannotImport" in res_insp.output
+
+    def test_cli_test_command(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        tests_dir = project_with_config / "tests"
+        tests_dir.mkdir()
+        (tests_dir / "test_dummy.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "test"])
+        assert result.exit_code == 0
+        assert "Buttress Test Impact Analysis" in result.output
+        assert "test_dummy.py" in result.output
+
+    def test_cli_deadcode_scan(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "deadcode", "scan"])
+        assert result.exit_code == 0
+        assert "Buttress Dead-Code Candidate Scan" in result.output
+
+    def test_cli_config_commands(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        # validate
+        res_val = cli_runner.invoke(cli, ["-r", str(project_with_config), "config", "validate"])
+        assert res_val.exit_code == 0
+        assert "is valid" in res_val.output
+
+        # show
+        res_show = cli_runner.invoke(cli, ["-r", str(project_with_config), "config", "show"])
+        assert res_show.exit_code == 0
+        assert "source_roots" in res_show.output
+
+        # schema
+        res_schema = cli_runner.invoke(cli, ["config", "schema"])
+        assert res_schema.exit_code == 0
+        data = json.loads(res_schema.output)
+        assert "$schema" in data or "title" in data
+
+    def test_cli_diff(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        result = cli_runner.invoke(cli, ["-r", str(project_with_config), "diff"])
+        assert result.exit_code == 0
+        assert "Architecture Differential Analysis" in result.output
+
+    def test_cli_cache_commands(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        res_status = cli_runner.invoke(cli, ["-r", str(project_with_config), "cache", "status"])
+        assert res_status.exit_code == 0
+        assert "Cache Status" in res_status.output
+
+        res_verify = cli_runner.invoke(cli, ["-r", str(project_with_config), "cache", "verify"])
+        assert res_verify.exit_code == 0
+        assert "verified successfully" in res_verify.output
+
+        res_clear = cli_runner.invoke(cli, ["-r", str(project_with_config), "cache", "clear"])
+        assert res_clear.exit_code == 0
+        assert "cleared cache" in res_clear.output or "already clean" in res_clear.output
+

@@ -1,0 +1,138 @@
+"""Project initialization CLI command (`buttress init`).
+
+Adheres strictly to CLI.md Section 5 and FEATURES.md Section 25.2 (TACH-19).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import click
+import tomli_w
+from rich.console import Console
+
+from buttress.application.context import ApplicationContext
+from buttress.configuration.discovery import (
+    discover_project_packages,
+    discover_source_roots,
+    find_config_file,
+)
+from buttress.configuration.models import ButtressConfig, ModuleConfig
+
+console = Console()
+err_console = Console(stderr=True)
+
+
+@click.command(name="init")
+@click.option(
+    "--config-path",
+    type=click.Path(file_okay=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Target path for generated configuration file (defaults to buttress.toml).",
+)
+@click.option(
+    "--non-interactive",
+    is_flag=True,
+    help="Generate configuration without interactive prompts.",
+)
+@click.option(
+    "--template",
+    type=click.Choice(["default", "layered", "empty"], case_sensitive=False),
+    default="default",
+    help="Predefined architecture configuration template.",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Overwrite existing configuration file without prompting.",
+)
+@click.option(
+    "-y",
+    "--yes",
+    is_flag=True,
+    help="Automatically approve non-destructive generation prompts.",
+)
+@click.option(
+    "--exclude",
+    "exclude_paths",
+    multiple=True,
+    type=str,
+    help="Paths to exclude from analysis.",
+)
+@click.option(
+    "--no-detect",
+    is_flag=True,
+    help="Skip automatic source root and package detection.",
+)
+@click.pass_obj
+def init_cmd(
+    ctx: ApplicationContext,
+    config_path: Optional[Path],
+    non_interactive: bool,
+    template: str,
+    force: bool,
+    yes: bool,
+    exclude_paths: tuple[str, ...],
+    no_detect: bool,
+) -> None:
+    """Initialize Buttress in a Python project repository."""
+    target_path = config_path or (ctx.project_root / "buttress.toml")
+
+    if target_path.exists() and not force:
+        if non_interactive and not yes:
+            err_console.print(
+                f"[bold red]Error:[/bold red] Configuration file already exists at {target_path}. "
+                "Use --force to overwrite."
+            )
+            raise click.exceptions.Exit(1)
+        if not click.confirm(f"Configuration file {target_path} already exists. Overwrite?"):
+            console.print("[yellow]Initialization cancelled.[/yellow]")
+            return
+
+    console.print("\n[bold cyan]Buttress — Python Architecture Analysis Initialization[/bold cyan]\n")
+    console.print(f"Project root: [green]{ctx.project_root}[/green]")
+
+    source_roots = []
+    packages = []
+
+    if not no_detect:
+        source_roots = discover_source_roots(ctx.project_root)
+        console.print(f"Discovered source roots: [yellow]{[p.as_posix() for p in source_roots]}[/yellow]")
+
+        packages = discover_project_packages(source_roots)
+        console.print(f"Discovered Python packages: [yellow]{packages}[/yellow]\n")
+
+    # Build initial config dictionary
+    config_dict: dict[str, object] = {
+        "source_roots": [p.as_posix() for p in source_roots] if source_roots else ["src"],
+        "exclude_patterns": list(exclude_paths) if exclude_paths else ["tests/**", "build/**", "dist/**"],
+    }
+
+    if template == "layered" and len(packages) >= 2:
+        # Create sample layered contract
+        layers_list = [[pkg] for pkg in packages]
+        config_dict["contracts"] = [
+            {
+                "id": "project-layers",
+                "name": "Downward architectural layers",
+                "type": "layers",
+                "layers": layers_list,
+            }
+        ]
+    elif template != "empty" and packages:
+        # Declare discovered modules
+        config_dict["modules"] = [
+            {"path": pkg, "depends_on": []}
+            for pkg in packages
+        ]
+
+    # Write configuration
+    with open(target_path, "wb") as f:
+        tomli_w.dump(config_dict, f)
+
+    console.print(f"[bold green]✓ Successfully initialized Buttress configuration at {target_path}[/bold green]")
+    console.print("Next steps:")
+    console.print("  1. Run [cyan]buttress scan[/cyan] to inspect discovered imports and modules.")
+    console.print("  2. Run [cyan]buttress sync[/cyan] to record discovered module dependencies.")
+    console.print("  3. Run [cyan]buttress check[/cyan] to enforce architectural contracts.\n")

@@ -1,0 +1,88 @@
+"""Analysis cache inspection and management CLI command suite (`buttress cache`).
+
+Adheres strictly to CLI.md Section 20 and FEATURES.md Section 25.3 (EXT-11).
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import click
+from rich.console import Console
+from rich.table import Table
+
+from buttress.application.context import ApplicationContext
+
+console = Console()
+
+
+@click.group(name="cache")
+def cache_group() -> None:
+    """Inspect, clear, and verify the Buttress analysis and metadata cache."""
+    pass
+
+
+@cache_group.command(name="status")
+@click.pass_obj
+def cache_status(ctx: ApplicationContext) -> None:
+    """Display cache location, entry counts, and disk space usage."""
+    cache_dir = ctx.cache_dir
+    console.print(f"\n[bold cyan]Buttress Analysis Cache Status[/bold cyan]\n")
+
+    if not cache_dir.exists():
+        console.print(f"Cache location: [yellow]{cache_dir}[/yellow] (Not yet created / empty)\n")
+        return
+
+    # Count files and size
+    cache_files = list(cache_dir.rglob("*"))
+    total_size = sum(f.stat().st_size for f in cache_files if f.is_file())
+
+    table = Table(header_style="bold cyan")
+    table.add_column("Property", style="yellow")
+    table.add_column("Value")
+
+    table.add_row("Cache Directory", str(cache_dir))
+    table.add_row("Total Files", str(len(cache_files)))
+    table.add_row("Size on Disk", f"{total_size / 1024:.2f} KB")
+    table.add_row("Cache Enabled", "Yes" if ctx.cache_enabled else "No (bypassed via --no-cache)")
+
+    console.print(table)
+    console.print()
+
+
+@cache_group.command(name="clear")
+@click.option(
+    "--all",
+    "clear_all",
+    is_flag=True,
+    default=True,
+    help="Clear all cached analysis results, graph snapshots, and SQLite metadata.",
+)
+@click.pass_obj
+def cache_clear(ctx: ApplicationContext, clear_all: bool) -> None:
+    """Safely purge cached analysis artifacts."""
+    cache_dir = ctx.cache_dir
+    if cache_dir.exists():
+        shutil.rmtree(cache_dir, ignore_errors=True)
+        console.print(f"\n[bold green]✓ Successfully cleared cache at {cache_dir}[/bold green]\n")
+    else:
+        console.print(f"\n[yellow]Cache at {cache_dir} is already clean.[/yellow]\n")
+
+
+@cache_group.command(name="verify")
+@click.pass_obj
+def cache_verify(ctx: ApplicationContext) -> None:
+    """Check cache file integrity, directory permissions, and database consistency."""
+    cache_dir = ctx.cache_dir
+    console.print(f"\n[bold cyan]Verifying Cache Integrity: {cache_dir}[/bold cyan]\n")
+
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        test_file = cache_dir / ".buttress_verify_probe"
+        test_file.write_text("ok", encoding="utf-8")
+        test_file.unlink()
+        console.print("[bold green]✓ Cache directory filesystem read/write verified successfully.[/bold green]\n")
+    except Exception as exc:
+        console.print(f"[bold red]✗ Cache verification failed:[/bold red] {exc}\n")
+

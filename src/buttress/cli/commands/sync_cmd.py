@@ -1,0 +1,96 @@
+"""Dependency synchronization CLI command (`buttress sync`).
+
+Adheres strictly to CLI.md Section 13 and FEATURES.md Section 8 (TACH-18).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import click
+from rich.console import Console
+from rich.table import Table
+
+from buttress.application.analysis_service import AnalysisService
+from buttress.application.context import ApplicationContext
+from buttress.application.sync_service import SyncService
+from buttress.configuration.discovery import find_config_file
+from buttress.configuration.precedence import resolve_project_configuration
+
+console = Console()
+err_console = Console(stderr=True)
+
+
+@click.command(name="sync")
+@click.option(
+    "--add-missing",
+    is_flag=True,
+    help="Propose adding newly discovered dependency declarations.",
+)
+@click.option(
+    "--remove-unused",
+    is_flag=True,
+    help="Propose removing stale or unused dependency declarations.",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Display proposed synchronization diff without modifying configuration.",
+)
+@click.option(
+    "--apply",
+    is_flag=True,
+    help="Atomically apply proposed dependency updates to configuration file.",
+)
+@click.pass_obj
+def sync_cmd(
+    ctx: ApplicationContext,
+    add_missing: bool,
+    remove_unused: bool,
+    dry_run: bool,
+    apply: bool,
+) -> None:
+    """Synchronize declared module dependencies with actual source code imports."""
+    config_file = find_config_file(ctx.project_root, ctx.config_path)
+    if not config_file:
+        err_console.print(
+            "[bold red]Error:[/bold red] No configuration file found to sync. Run 'buttress init' first."
+        )
+        raise click.exceptions.Exit(3)
+
+    config, _ = resolve_project_configuration(ctx)
+    analysis_service = AnalysisService()
+    sync_service = SyncService()
+
+    scan_result = analysis_service.scan_project(ctx, config)
+    proposals = sync_service.compute_sync_proposals(
+        scan_result.project,
+        scan_result.graph,
+        config,
+    )
+
+    console.print(f"\n[bold cyan]Buttress Dependency Synchronization ({config_file.name})[/bold cyan]\n")
+
+    table = Table(title="Observed Source Dependencies", header_style="bold cyan")
+    table.add_column("Module Path", style="yellow")
+    table.add_column("Discovered Dependencies (depends_on)")
+
+    for mod_path, deps in sorted(proposals.items()):
+        table.add_row(mod_path, ", ".join(deps) if deps else "[dim]<none>[/dim]")
+
+    console.print(table)
+
+    should_write = apply and not dry_run
+
+    if should_write:
+        _, changed = sync_service.apply_sync(config_file, proposals, dry_run=False)
+        if changed:
+            console.print(f"\n[bold green]✓ Successfully updated {config_file.name} with synchronized dependencies.[/bold green]\n")
+        else:
+            console.print(f"\n[bold green]✓ Configuration is already perfectly synchronized with source code.[/bold green]\n")
+    else:
+        console.print("\n[yellow]No configuration changes were applied (dry run).[/yellow]")
+        console.print("[dim]Run with [bold]--apply[/bold] to update configuration file.[/dim]\n")
+

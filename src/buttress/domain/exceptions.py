@@ -409,6 +409,25 @@ class ContractEvaluationError(ContractError):
         )
 
 
+class ContractViolationError(ContractError):
+    """Raised when an architectural contract violation occurs in strict enforcement mode."""
+
+    def __init__(
+        self,
+        contract_name: str,
+        violation_count: int,
+        *,
+        details: Optional[dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(
+            f"Contract '{contract_name}' violated with {violation_count} finding(s).",
+            error_code="CTR_VIOLATION",
+            resource=contract_name,
+            details=details,
+            remediation="Review architectural findings and refactor violating imports.",
+        )
+
+
 class CustomContractError(ContractError):
     """Raised when a third-party or custom contract plugin fails."""
 
