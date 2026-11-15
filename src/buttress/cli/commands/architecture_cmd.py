@@ -16,6 +16,7 @@ from rich.table import Table
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
 from buttress.configuration.precedence import resolve_project_configuration
+from buttress.infrastructure.vcs.git_adapter import GitAdapter
 
 console = Console()
 
@@ -59,18 +60,22 @@ def diff_cmd(
     """Compare architecture and dependency relationships across revisions."""
     config, _ = resolve_project_configuration(ctx)
     analysis_service = AnalysisService()
+    git = GitAdapter()
 
     scan_result = analysis_service.scan_project(ctx, config)
     graph = scan_result.graph
+
+    changed_files = git.get_changed_files(ctx.project_root, base_ref, head_ref) if git.is_git_repository(ctx.project_root) else []
+    changed_modules = sorted(git.map_files_to_modules(changed_files, scan_result.project))
 
     diff_summary = {
         "base_ref": base_ref,
         "head_ref": head_ref,
         "current_modules": graph.node_count,
         "current_edges": graph.edge_count,
-        "new_dependencies": [],
-        "removed_dependencies": [],
-        "drift_detected": False,
+        "changed_files_count": len(changed_files),
+        "changed_modules": changed_modules,
+        "drift_detected": bool(changed_modules),
     }
 
     if output_format == "json":
@@ -86,12 +91,16 @@ def diff_cmd(
     table.add_row("Head Revision", head_ref)
     table.add_row("Modules in Active Graph", str(graph.node_count))
     table.add_row("Edges in Active Graph", str(graph.edge_count))
-    table.add_row("Architectural Drift", "[green]None detected[/green]")
+    table.add_row("Modified Source Files", str(len(changed_files)))
+    table.add_row("Affected Modules", ", ".join(changed_modules) if changed_modules else "[green]None[/green]")
+    table.add_row("Architectural Drift", "[yellow]Drift detected[/yellow]" if changed_modules else "[green]None detected[/green]")
 
     console.print(table)
-    console.print("\n[bold green]✓ Architectural structure matches expected state.[/bold green]\n")
+    if changed_modules:
+        console.print(f"\n[yellow]Architectural changes detected across {len(changed_modules)} module(s).[/yellow]\n")
+    else:
+        console.print("\n[bold green]✓ Architectural structure matches expected baseline state.[/bold green]\n")
 
 
 # Register diff under architecture group as well
 architecture_group.add_command(diff_cmd, name="diff")
-

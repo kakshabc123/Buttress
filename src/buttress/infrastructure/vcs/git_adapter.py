@@ -1,0 +1,98 @@
+"""Git version control adapter for differential and test impact analysis.
+
+Adheres strictly to INTEGRATIONS.md Section 3 and FEATURES.md Section 25.2 (TACH-29).
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+from buttress.domain.exceptions import VcsError
+from buttress.domain.module import Project
+
+
+class GitAdapter:
+    """Subprocess-backed Git adapter for querying changed files and revisions."""
+
+    def __init__(self, git_binary: Optional[str] = None) -> None:
+        self.git_binary = git_binary or shutil.which("git") or "git"
+
+    def _run_git(self, repo_dir: Path, args: list[str]) -> str:
+        """Run git command and return standard output or raise VcsError."""
+        try:
+            result = subprocess.run(
+                [self.git_binary] + args,
+                cwd=repo_dir,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return result.stdout.strip()
+        except (subprocess.CalledProcessError, FileNotFoundError, OSError) as exc:
+            msg = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+            raise VcsError(
+                command=f"git {' '.join(args)}",
+                reason=msg.strip() if msg else "Command failed",
+            ) from exc
+
+    def is_git_repository(self, repo_dir: Path) -> bool:
+        """Check if repo_dir is inside a valid git working tree."""
+        try:
+            out = self._run_git(repo_dir, ["rev-parse", "--is-inside-work-tree"])
+            return out.lower() == "true"
+        except (VcsError, Exception):
+            return False
+
+    def get_head_commit(self, repo_dir: Path) -> str:
+        """Return the current HEAD commit SHA."""
+        return self._run_git(repo_dir, ["rev-parse", "HEAD"])
+
+    def get_changed_files(
+        self,
+        repo_dir: Path,
+        base_ref: str = "HEAD~1",
+        head_ref: str = "HEAD",
+    ) -> list[Path]:
+        """Return list of modified, added, or deleted file paths between two revisions."""
+        try:
+            out = self._run_git(repo_dir, ["diff", "--name-only", f"{base_ref}...{head_ref}"])
+            lines = [line.strip() for line in out.splitlines() if line.strip()]
+            return [repo_dir / line for line in lines]
+        except VcsError:
+            # Fallback to direct two-dot diff
+            try:
+                out = self._run_git(repo_dir, ["diff", "--name-only", base_ref, head_ref])
+                lines = [line.strip() for line in out.splitlines() if line.strip()]
+                return [repo_dir / line for line in lines]
+            except VcsError:
+                return []
+
+    def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:
+        """Return list of modified files in working directory or index."""
+        try:
+            out = self._run_git(repo_dir, ["status", "--porcelain"])
+            changed: list[Path] = []
+            for line in out.splitlines():
+                if len(line) > 3:
+                    path_str = line[3:].strip()
+                    changed.append(repo_dir / path_str)
+            return changed
+        except VcsError:
+            return []
+
+    def map_files_to_modules(self, changed_files: list[Path], project: Project) -> set[str]:
+        """Map changed file paths to corresponding Python module names within project."""
+        changed_mods: set[str] = set()
+
+        for f_path in changed_files:
+            posix_path = f_path.resolve().as_posix()
+            for mod_name, module in project.modules.items():
+                for s_file in module.source_files:
+                    if s_file.path.resolve().as_posix() == posix_path:
+                        changed_mods.add(mod_name)
+                        break
+
+        return changed_mods

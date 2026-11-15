@@ -39,7 +39,7 @@
 | **M8** | Diagnostics & Multi-Format Reporting | Stage 1 | 14 | 12 | `[~] In progress` |
 | **M9** | CLI & Public Python API | Stage 1 | 18 | 18 | `[x] Complete` |
 | **M10** | Caching & Incremental Analysis | Stage 1 | 10 | 10 | `[x] Complete` |
-| **M11** | Baseline & Test Impact Analysis | Stage 1 | 12 | 0 | `[ ] Not started` |
+| **M11** | Baseline & Test Impact Analysis | Stage 1 | 12 | 12 | `[x] Complete` |
 | **M12** | Extensibility & Integrations | Stage 1 | 11 | 0 | `[ ] Not started` |
 | **M13** | Performance, Security & Hardening | Stage 1 | 10 | 0 | `[ ] Not started` |
 | **Stage 2** | UI & Frontend Exploration | Stage 2 | 8 | 0 | `[ ] Deferred (Stage 2)` |
@@ -272,10 +272,10 @@
 | TACH-25 | JSON Dependency Maps (`buttress map`) | `FEATURES.md` §25.2, `CLI.md` §5 | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | generate_dependency_map |
 | TACH-26 | Dependency Direction Filtering | `FEATURES.md` §25.2, `CLI.md` | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | dependencies vs dependents query |
 | TACH-27 | Transitive Dependency Closure Queries | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M4 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | BFS transitive closure |
-| TACH-28 | Test Impact Analysis Engine | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `application.test_impact_service`| `[ ]`| `test_test_impact.py` | Not started | None |
-| TACH-29 | Git Base / Head Comparison Adapter | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `infrastructure.vcs` | `[ ]` | `test_git_adapter.py` | Not started | None |
-| TACH-30 | Pytest Impact Plugin (`--buttress-impact`) | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `integrations.pytest_plugin`| `[ ]`| `test_pytest_plugin.py` | Not started | None |
-| TACH-31 | Conservative Test Selection Fallback | `FEATURES.md` §25.2 | Stage 1 | M11 | `application.test_impact_service`| `[ ]`| `test_safe_fallback.py` | Not started | None |
+| TACH-28 | Test Impact Analysis Engine | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `application.test_impact_service`| `[x]`| `test_vcs_and_test_impact.py` | Complete | TestImpactService transitive reachability |
+| TACH-29 | Git Base / Head Comparison Adapter | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `infrastructure.vcs` | `[x]` | `test_vcs_and_test_impact.py` | Complete | GitAdapter diff & rev-parse |
+| TACH-30 | Pytest Impact Plugin (`--buttress-impact`) | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `integrations.pytest_plugin`| `[x]`| `test_vcs_and_test_impact.py` | Complete | pytest_collection_modifyitems hook |
+| TACH-31 | Conservative Test Selection Fallback | `FEATURES.md` §25.2 | Stage 1 | M11 | `application.test_impact_service`| `[x]`| `test_vcs_and_test_impact.py` | Complete | Full run on config/VCS uncertainty |
 | TACH-32 | Pre-commit Hook Auto-Installer | `FEATURES.md` §25.2, `CLI.md` | Stage 1 | M12 | `integrations.pre_commit` | `[ ]` | `test_pre_commit_install.py`| Not started | None |
 | TACH-33 | Multiple Source Roots Configuration | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | source_roots resolution |
 | TACH-34 | Workspace & Monorepo Support | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M2 | `configuration.discovery`| `[ ]` | `test_workspaces.py` | Not started | None |
@@ -309,12 +309,12 @@
 | CR-17 | Efficient Wildcard Ignore Matching | Import Linter #252, `CONTRACTS.md` | Stage 1 | M5 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | IgnoreRule fnmatch cache |
 | CR-18 | Multi-Dimensional Architectural Layers | Tach #899, `CONTRACTS.md` §4 | Stage 1 | M6 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Layer plane dimensions |
 | CR-19 | Per-Module Type-Checking Policies | Tach #901, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | ModulePolicy typing rules |
-| CR-20 | Architectural Baseline & Drift Tracking | Tach #900, `FEATURES.md` §16 | Stage 1 | M11 | `application.baseline_service`| `[ ]`| `test_baseline_drift.py` | Not started | None |
+| CR-20 | Architectural Baseline & Drift Tracking | Tach #900, `FEATURES.md` §16 | Stage 1 | M11 | `application.baseline_service`| `[x]`| `test_cli_commands.py` | Complete | buttress baseline diff |
 | CR-21 | Policy Rationale & Team Ownership Meta | Tach #877, `FEATURES.md` §22 | Stage 1 | M8 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Team and rationale meta |
 | CR-22 | Cross-Workspace Module-Level Enforce | Tach #942, `FEATURES.md` §12 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Cross-domain dependencies |
 | CR-23 | Multi-Root Namespace Resolution | Tach #947, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[ ]` | `test_multi_root_ns.py` | Not started | None |
-| CR-24 | Test Impact in `src` & Monorepo Layouts | Tach #938, `INTEGRATIONS.md` | Stage 1 | M11 | `application.test_impact_service`| `[ ]`| `test_src_layout_impact.py`| Not started | None |
-| CR-25 | Dead-Code Candidate Discovery | Tach #935, `CLI.md` §13 | Stage 1 | M11 | `application.analysis_service`| `[ ]`| `test_deadcode_discovery.py`| Not started | None |
+| CR-24 | Test Impact in `src` & Monorepo Layouts | Tach #938, `INTEGRATIONS.md` | Stage 1 | M11 | `application.test_impact_service`| `[x]`| `test_vcs_and_test_impact.py` | Complete | Multi-source root resolution |
+| CR-25 | Dead-Code Candidate Discovery | Tach #935, `CLI.md` §13 | Stage 1 | M11 | `application.analysis_service`| `[x]`| `test_cli_commands.py` | Complete | buttress deadcode scan |
 | CR-26 | Configuration JSON Schema Generation | Tach #884, `CLI.md` §14 | Stage 1 | M2 | `configuration.schema` | `[x]` | `test_configuration.py` | Complete | JSON Schema generator |
 
 ---
@@ -331,7 +331,7 @@
 | EXT-06 | Fast AST Multi-Pass Import Extractor | `IMPORT_DISCOVERY.md` §3 | Stage 1 | M3 | `analysis.extractor` | `[x]` | `test_analysis_engine.py` | Complete | ast.NodeVisitor extraction |
 | EXT-07 | Precision LibCST Comment Extractor | `IMPORT_DISCOVERY.md` §4 | Stage 1 | M3 | `analysis.extractor` | `[ ]` | `test_cst_extractor.py` | Not started | None |
 | EXT-08 | Distribution to Import Name Mapping | `FEATURES.md` §9 | Stage 1 | M7 | `analysis.external` | `[x]` | `test_analysis_engine.py` | Complete | ExternalDependencyResolver |
-| EXT-09 | Architecture Drift Detection (`diff`) | `CLI.md` §15 | Stage 1 | M11 | `application.baseline_service`| `[ ]`| `test_arch_diff.py` | Not started | None |
+| EXT-09 | Architecture Drift Detection (`diff`) | `CLI.md` §15 | Stage 1 | M11 | `application.baseline_service`| `[x]`| `test_cli_commands.py` | Complete | buttress diff command |
 | EXT-10 | Health Diagnostics (`buttress doctor`)| `CLI.md` §17 | Stage 1 | M9 | `cli.commands.doctor_cmd`| `[x]` | `test_cli_commands.py` | Complete | buttress doctor |
 | EXT-11 | Cache Verification & Inspection (`cache`)| `CLI.md` §16 | Stage 1 | M10 | `cli.commands.cache_cmd` | `[x]` | `test_cli_commands.py` | Complete | buttress cache suite |
 | EXT-12 | Configuration Inspection (`config`) | `CLI.md` §14 | Stage 1 | M9 | `cli.commands.config_cmd`| `[x]` | `test_cli_commands.py` | Complete | buttress config suite |

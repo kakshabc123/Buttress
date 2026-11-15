@@ -13,8 +13,8 @@ from typing import Optional
 import click
 from rich.console import Console
 
-from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
+from buttress.application.test_impact_service import TestImpactService
 from buttress.configuration.precedence import resolve_project_configuration
 
 console = Console()
@@ -78,18 +78,41 @@ def test_cmd(
 
     # Discover test files
     discovered_test_files = sorted(tests_dir.rglob("test_*.py"))
-    test_paths = [p.relative_to(ctx.project_root).as_posix() for p in discovered_test_files]
+    all_test_paths = [p.relative_to(ctx.project_root).as_posix() for p in discovered_test_files]
 
     console.print("\n[bold cyan]Buttress Test Impact Analysis[/bold cyan]\n")
-    console.print(f"Discovered test files: [yellow]{len(test_paths)}[/yellow]")
+    console.print(f"Total test files discovered: [yellow]{len(all_test_paths)}[/yellow]")
 
-    selected_tests = test_paths
-    if not all_tests:
-        # Test impact selection: by default in Stage 1 conservative selection
+    if all_tests:
+        selected_tests = all_test_paths
+        console.print("[dim]Running all tests unconditionally (--all specified).[/dim]")
+    else:
+        service = TestImpactService()
+        config, _ = resolve_project_configuration(ctx)
+        impact = service.compute_affected_tests(
+            repo_dir=ctx.project_root,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            config=config,
+            include_uncommitted=True,
+        )
         console.print(f"Base ref: [dim]{base_ref}[/dim], Head ref: [dim]{head_ref}[/dim]")
-        if explain:
+        console.print(f"Impact reasoning: [yellow]{impact.reason}[/yellow]")
+
+        if impact.affected_test_files:
+            selected_tests = [p.relative_to(ctx.project_root).as_posix() for p in impact.affected_test_files]
+        elif impact.is_full_run_required:
+            selected_tests = all_test_paths
+        else:
+            selected_tests = []
+
+        if explain and selected_tests:
             for t in selected_tests:
-                console.print(f"  • [green]{t}[/green] (Selected via conservative dependency closure)")
+                console.print(f"  • [green]{t}[/green] (Impacted via dependency reachability)")
+
+    if not selected_tests:
+        console.print("\n[bold green]✓ Zero test files affected by current changes. Nothing to run.[/bold green]\n")
+        return
 
     if execute_tests:
         console.print(f"\n[bold green]Executing {len(selected_tests)} test file(s) with pytest...[/bold green]\n")
@@ -99,10 +122,9 @@ def test_cmd(
         result = subprocess.run(cmd, cwd=ctx.project_root)
         sys.exit(result.returncode)
     else:
-        console.print("\n[yellow]Affected test files (dry-run):[/yellow]")
+        console.print(f"\n[yellow]Affected test files ({len(selected_tests)}):[/yellow]")
         for t in selected_tests[:10]:
             console.print(f"  {t}")
         if len(selected_tests) > 10:
             console.print(f"  ... and {len(selected_tests) - 10} more.")
         console.print("\n[dim]Run with [bold]--run[/bold] to execute these tests.[/dim]\n")
-

@@ -9,6 +9,7 @@ from buttress.application.context import ApplicationContext
 from buttress.application.contract_service import ContractService
 from buttress.application.report_service import ReportService
 from buttress.application.sync_service import SyncService
+from buttress.application.test_impact_service import TestImpactResult, TestImpactService
 
 __all__ = [
     "ApplicationContext",
@@ -18,4 +19,6 @@ __all__ = [
     "BaselineService",
     "SyncService",
     "ReportService",
+    "TestImpactService",
+    "TestImpactResult",
 ]

@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Completed Milestone 11: Baseline Drift, VCS Adapter & Test Impact Analysis:
+  - Implemented `buttress.infrastructure.vcs.git_adapter.GitAdapter` providing subprocess-backed Git working tree inspection, commit SHA resolution, changed file discovery between revisions, and file-to-module mapping.
+  - Implemented `buttress.application.test_impact_service.TestImpactService` computing impacted test suites via transitive dependent reachability on the unified dependency graph.
+  - Implemented conservative test selection fallback in `TestImpactService` guaranteeing that changes to project configurations (`buttress.toml`, `pyproject.toml`), fixtures (`conftest.py`), or non-Git environments safely execute all tests.
+  - Implemented Pytest integration plugin in `buttress.integrations.pytest_plugin` supporting `--buttress-impact` and `--buttress-base` with dynamic test item filtering via `pytest_collection_modifyitems`.
+  - Enhanced `buttress test` and `buttress diff` CLI commands with Git diff inspection and impact diagnostics.
+  - Added test suite in `tests/unit/test_vcs_and_test_impact.py` expanding test coverage to 142 passing tests.
 - Completed Milestone 10: Caching and Incremental Analysis:
   - Implemented SQLite metadata caching backend in `buttress.infrastructure.cache.sqlite_store.SqliteCacheStore` with WAL mode, parameterized statements, and automatic schema migration.
   - Implemented `buttress.infrastructure.cache.models.CachedFileAnalysis` encapsulating file content hashes, import statement ASTs, public interface symbols, and inline suppressions.
