@@ -42,6 +42,17 @@ class SourceLocation:
             "end_column": self.end_column,
         }
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SourceLocation:
+        """Construct SourceLocation from serialized dictionary."""
+        return cls(
+            file_path=Path(data["file_path"]),
+            line=data["line"],
+            column=data["column"],
+            end_line=data.get("end_line"),
+            end_column=data.get("end_column"),
+        )
+
 
 @dataclass(frozen=True)
 class ModuleId:

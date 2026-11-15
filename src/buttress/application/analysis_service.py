@@ -43,6 +43,12 @@ class AnalysisService:
         config: ButtressConfig,
     ) -> ScanResult:
         """Scan project repository and return complete ScanResult domain container."""
+        if self.scanner.cache_manager is None and context.cache_enabled:
+            from buttress.infrastructure.cache.manager import CacheManager
+            self.scanner.cache_manager = CacheManager(
+                cache_dir=context.cache_dir,
+                enabled=context.cache_enabled,
+            )
         return self.scanner.scan(context.project_root, config)
 
     def check_external_dependencies(

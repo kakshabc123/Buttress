@@ -19,6 +19,7 @@ from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportStatement
 from buttress.domain.module import Project
 from buttress.domain.suppression import Suppression
+from buttress.infrastructure.cache.manager import CacheManager
 
 
 @dataclass
@@ -37,8 +38,13 @@ class ScanResult:
 class ProjectScanner:
     """High-level static analysis orchestrator for Python repositories."""
 
-    def __init__(self, external_resolver: Optional[ExternalDependencyResolver] = None) -> None:
+    def __init__(
+        self,
+        external_resolver: Optional[ExternalDependencyResolver] = None,
+        cache_manager: Optional[CacheManager] = None,
+    ) -> None:
         self.external_resolver = external_resolver or ExternalDependencyResolver()
+        self.cache_manager = cache_manager
 
     def scan(self, project_root: Path, config: ButtressConfig) -> ScanResult:
         """Execute complete static analysis scan across configured source roots."""
@@ -72,25 +78,44 @@ class ProjectScanner:
         for mod_name, module in project.modules.items():
             for s_file in module.source_files:
                 scanned_files += 1
-                try:
-                    code_text = s_file.path.read_text(encoding="utf-8")
-                except UnicodeDecodeError as exc:
-                    raise FileEncodingAnalysisError(
-                        file_path=str(s_file.path),
-                        encoding="utf-8",
-                        reason=str(exc),
-                    ) from exc
-                except OSError as exc:
-                    raise UnreadableFileAnalysisError(
-                        file_path=str(s_file.path),
-                        reason=str(exc),
-                    ) from exc
 
-                raw_stmts, suppressions = extract_source_imports(
-                    code_text=code_text,
-                    file_path=s_file.path,
-                    source_module=mod_name,
-                )
+                # Query cache first
+                cached = self.cache_manager.get_cached_file(s_file.path, s_file.content_hash) if self.cache_manager else None
+
+                if cached is not None:
+                    raw_stmts = cached.to_import_statements()
+                    suppressions = cached.to_suppressions()
+                else:
+                    try:
+                        code_text = s_file.path.read_text(encoding="utf-8")
+                    except UnicodeDecodeError as exc:
+                        raise FileEncodingAnalysisError(
+                            file_path=str(s_file.path),
+                            encoding="utf-8",
+                            reason=str(exc),
+                        ) from exc
+                    except OSError as exc:
+                        raise UnreadableFileAnalysisError(
+                            file_path=str(s_file.path),
+                            reason=str(exc),
+                        ) from exc
+
+                    raw_stmts, suppressions = extract_source_imports(
+                        code_text=code_text,
+                        file_path=s_file.path,
+                        source_module=mod_name,
+                    )
+
+                    if self.cache_manager:
+                        self.cache_manager.put_cached_file(
+                            file_path=s_file.path,
+                            content_hash=s_file.content_hash,
+                            mtime=s_file.mtime,
+                            size_bytes=s_file.size_bytes,
+                            raw_imports=raw_stmts,
+                            suppressions=suppressions,
+                        )
+
                 all_suppressions.extend(suppressions)
 
                 for raw_stmt in raw_stmts:

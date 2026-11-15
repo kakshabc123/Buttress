@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Completed Milestone 10: Caching and Incremental Analysis:
+  - Implemented SQLite metadata caching backend in `buttress.infrastructure.cache.sqlite_store.SqliteCacheStore` with WAL mode, parameterized statements, and automatic schema migration.
+  - Implemented `buttress.infrastructure.cache.models.CachedFileAnalysis` encapsulating file content hashes, import statement ASTs, public interface symbols, and inline suppressions.
+  - Implemented high-level `buttress.infrastructure.cache.manager.CacheManager` coordinating cache hits and invalidations across project analysis passes.
+  - Integrated incremental caching into `buttress.analysis.scanner.ProjectScanner` allowing unchanged files to bypass AST parsing and file I/O completely.
+  - Connected `buttress cache status`, `buttress cache clear`, and `buttress cache verify` to `CacheManager` inspection primitives.
+  - Added unit test suite in `tests/unit/test_caching.py` bringing the automated test suite to 133 passing tests.
 - Completed Milestone 9: CLI Commands Surface & Public Python API:
   - Implemented the full suite of 17 Click-based commands under `buttress.cli.commands`:
     - `buttress init`: Project initialization, automated source root and package detection, configuration templates (`default`, `layered`, `empty`).

@@ -1,0 +1,93 @@
+"""High-level cache orchestration manager.
+
+Coordinates cache retrieval and storage during static analysis workflows.
+Adheres strictly to ARCHITECTURE.md Section 9 and FEATURES.md Section 13.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Optional
+
+from buttress.domain.import_statement import ImportStatement
+from buttress.domain.suppression import Suppression
+from buttress.infrastructure.cache.models import CachedFileAnalysis
+from buttress.infrastructure.cache.sqlite_store import SqliteCacheStore
+
+
+class CacheManager:
+    """Manages metadata cache querying, storage, and invalidation."""
+
+    def __init__(self, cache_dir: Path, enabled: bool = True) -> None:
+        self.cache_dir = cache_dir
+        self.enabled = enabled
+        self._store: Optional[SqliteCacheStore] = None
+
+    @property
+    def store(self) -> SqliteCacheStore:
+        if self._store is None:
+            db_path = self.cache_dir / "metadata.sqlite3"
+            self._store = SqliteCacheStore(db_path)
+        return self._store
+
+    def get_cached_file(self, file_path: Path, content_hash: str) -> Optional[CachedFileAnalysis]:
+        """Query cache for previously extracted file AST metadata."""
+        if not self.enabled:
+            return None
+        return self.store.get_file(file_path.as_posix(), content_hash)
+
+    def put_cached_file(
+        self,
+        file_path: Path,
+        content_hash: str,
+        mtime: float,
+        size_bytes: int,
+        raw_imports: list[ImportStatement],
+        suppressions: list[Suppression],
+        public_symbols: Optional[list[str]] = None,
+    ) -> None:
+        """Store extracted file metadata in SQLite cache."""
+        if not self.enabled:
+            return
+        analysis = CachedFileAnalysis.from_analysis(
+            file_path=file_path,
+            content_hash=content_hash,
+            mtime=mtime,
+            size_bytes=size_bytes,
+            raw_imports=raw_imports,
+            suppressions=suppressions,
+            public_symbols=public_symbols,
+        )
+        self.store.put_file(analysis)
+
+    def get_cached_graph(self, key: str) -> Optional[str]:
+        """Retrieve serialized dependency graph JSON if valid."""
+        if not self.enabled:
+            return None
+        return self.store.get_graph(key)
+
+    def put_cached_graph(self, key: str, graph_json: str, node_count: int, edge_count: int) -> None:
+        """Cache serialized dependency graph JSON."""
+        if not self.enabled:
+            return
+        self.store.put_graph(key, graph_json, node_count, edge_count)
+
+    def clear(self) -> None:
+        """Purge all stored cache entries."""
+        if self.enabled:
+            self.store.clear()
+
+    def get_stats(self) -> dict[str, Any]:
+        """Return cache volume metrics."""
+        if not self.enabled:
+            return {"enabled": False, "file_count": 0, "graph_snapshot_count": 0, "db_size_bytes": 0}
+        stats = self.store.get_stats()
+        stats["enabled"] = True
+        return stats
+
+    def verify(self) -> bool:
+        """Verify cache integrity."""
+        if not self.enabled:
+            return True
+        return self.store.verify()
+

@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.table import Table
 
 from buttress.application.context import ApplicationContext
+from buttress.infrastructure.cache.manager import CacheManager
 
 console = Console()
 
@@ -34,7 +35,10 @@ def cache_status(ctx: ApplicationContext) -> None:
         console.print(f"Cache location: [yellow]{cache_dir}[/yellow] (Not yet created / empty)\n")
         return
 
-    # Count files and size
+    # Get cache metrics from manager
+    mgr = CacheManager(cache_dir, enabled=ctx.cache_enabled)
+    stats = mgr.get_stats()
+
     cache_files = list(cache_dir.rglob("*"))
     total_size = sum(f.stat().st_size for f in cache_files if f.is_file())
 
@@ -43,6 +47,8 @@ def cache_status(ctx: ApplicationContext) -> None:
     table.add_column("Value")
 
     table.add_row("Cache Directory", str(cache_dir))
+    table.add_row("Cached Source Files (SQLite)", str(stats.get("file_count", 0)))
+    table.add_row("Cached Graph Snapshots", str(stats.get("graph_snapshot_count", 0)))
     table.add_row("Total Files", str(len(cache_files)))
     table.add_row("Size on Disk", f"{total_size / 1024:.2f} KB")
     table.add_row("Cache Enabled", "Yes" if ctx.cache_enabled else "No (bypassed via --no-cache)")

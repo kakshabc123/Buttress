@@ -38,7 +38,7 @@
 | **M7** | Advanced Dependencies & Synchronization | Stage 1 | 11 | 8 | `[~] In progress` |
 | **M8** | Diagnostics & Multi-Format Reporting | Stage 1 | 14 | 12 | `[~] In progress` |
 | **M9** | CLI & Public Python API | Stage 1 | 18 | 18 | `[x] Complete` |
-| **M10** | Caching & Incremental Analysis | Stage 1 | 10 | 0 | `[ ] Not started` |
+| **M10** | Caching & Incremental Analysis | Stage 1 | 10 | 10 | `[x] Complete` |
 | **M11** | Baseline & Test Impact Analysis | Stage 1 | 12 | 0 | `[ ] Not started` |
 | **M12** | Extensibility & Integrations | Stage 1 | 11 | 0 | `[ ] Not started` |
 | **M13** | Performance, Security & Hardening | Stage 1 | 10 | 0 | `[ ] Not started` |
@@ -228,10 +228,10 @@
 | IL-27 | Custom Configuration Path Flag | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.entrypoint` | `[x]` | `test_cli_commands.py` | Complete | -c/--config support |
 | IL-28 | CLI Contract Selection Filtering | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.commands.check_cmd` | `[x]` | `test_cli_commands.py` | Complete | -c/--contract filter |
 | IL-29 | Cache Bypass Control (--no-cache) | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.commands.check_cmd` | `[x]` | `test_cli_commands.py` | Complete | --no-cache option |
-| IL-30 | Configurable Cache Directory | `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M10 | `infrastructure.cache` | `[ ]` | `test_cache_dir.py` | Not started | None |
+| IL-30 | Configurable Cache Directory | `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M10 | `infrastructure.cache` | `[x]` | `test_cli_commands.py` | Complete | --cache-dir support |
 | IL-31 | Execution Timing and Metrics Output | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `domain.contract` | `[x]` | `test_application_services.py` | Complete | EvaluationSummary execution_time |
 | IL-32 | Verbose & Debugging Logging | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.utils` | `[x]` | `test_cli_commands.py` | Complete | -v/--verbose, -q/--quiet |
-| IL-33 | Import Graph Serialization & Cache | `FEATURES.md` §25.1, `ARCHITECTURE.md`| Stage 1 | M10 | `infrastructure.cache` | `[ ]` | `test_graph_cache.py` | Not started | None |
+| IL-33 | Import Graph Serialization & Cache | `FEATURES.md` §25.1, `ARCHITECTURE.md`| Stage 1 | M10 | `infrastructure.cache` | `[x]` | `test_caching.py` | Complete | SqliteCacheStore graph snapshot |
 | IL-34 | Graphviz DOT Export | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `infrastructure.exporters.dot`| `[x]` | `test_exporters.py` | Complete | DOT digraph exporter |
 | IL-35 | Lazy Import Awareness | `FEATURES.md` §25.1, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.lazy` | `[x]` | `test_analysis_engine.py` | Complete | Dynamic/lazy import flags |
 | IL-36 | Module & Import Count Summaries | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | Terminal & JSON summaries |
@@ -281,7 +281,7 @@
 | TACH-34 | Workspace & Monorepo Support | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M2 | `configuration.discovery`| `[ ]` | `test_workspaces.py` | Not started | None |
 | TACH-35 | Domain-Level Decentralized Config | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_domain_config.py` | Not started | None |
 | TACH-36 | Cross-Domain Dependency Declarations | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_cross_domain.py` | Not started | None |
-| TACH-37 | Analysis Result SQLite Caching | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M10 | `infrastructure.cache` | `[ ]` | `test_analysis_cache.py` | Not started | None |
+| TACH-37 | Analysis Result SQLite Caching | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M10 | `infrastructure.cache` | `[x]` | `test_caching.py` | Complete | SqliteCacheStore & CacheManager |
 | TACH-38 | VS Code Compatible Diagnostic Engine | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M8 | `domain.finding` | `[x]` | `test_exporters.py` | Complete | SARIF 2.1.0 & text diagnostics |
 
 ---
@@ -333,7 +333,7 @@
 | EXT-08 | Distribution to Import Name Mapping | `FEATURES.md` §9 | Stage 1 | M7 | `analysis.external` | `[x]` | `test_analysis_engine.py` | Complete | ExternalDependencyResolver |
 | EXT-09 | Architecture Drift Detection (`diff`) | `CLI.md` §15 | Stage 1 | M11 | `application.baseline_service`| `[ ]`| `test_arch_diff.py` | Not started | None |
 | EXT-10 | Health Diagnostics (`buttress doctor`)| `CLI.md` §17 | Stage 1 | M9 | `cli.commands.doctor_cmd`| `[x]` | `test_cli_commands.py` | Complete | buttress doctor |
-| EXT-11 | Cache Verification & Inspection (`cache`)| `CLI.md` §16 | Stage 1 | M10 | `cli.commands.cache_cmd` | `[ ]` | `test_cache_commands.py` | Not started | None |
+| EXT-11 | Cache Verification & Inspection (`cache`)| `CLI.md` §16 | Stage 1 | M10 | `cli.commands.cache_cmd` | `[x]` | `test_cli_commands.py` | Complete | buttress cache suite |
 | EXT-12 | Configuration Inspection (`config`) | `CLI.md` §14 | Stage 1 | M9 | `cli.commands.config_cmd`| `[x]` | `test_cli_commands.py` | Complete | buttress config suite |
 | EXT-13 | Policy Deprecation Directives | `FEATURES.md` §22.4 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_policy_deprecation.py`| Not started | None |
 | EXT-14 | Team & Ownership Annotations | `FEATURES.md` §22.3 | Stage 1 | M8 | `domain.finding` | `[x]` | `test_findings_and_baselines.py` | Complete | team_owner field on findings |
