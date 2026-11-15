@@ -1,0 +1,231 @@
+"""Pydantic configuration models for Buttress.
+
+Adheres strictly to CONFIGURATION.md and ARCHITECTURE.md.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from pathlib import Path
+from typing import Any, Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from buttress.domain.finding import Severity
+
+
+class ContractType(str, Enum):
+    """Supported built-in contract types."""
+
+    FORBIDDEN = "forbidden"
+    PROTECTED = "protected"
+    LAYERS = "layers"
+    INDEPENDENCE = "independence"
+    ACYCLIC_SIBLINGS = "acyclic_siblings"
+    MODULE_POLICY = "module_policy"
+    CUSTOM = "custom"
+
+
+class BaseContractConfig(BaseModel):
+    """Base schema for any architectural contract configuration."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    name: str = Field(..., description="Unique human-readable identifier for the contract.")
+    type: str = Field(..., description="Contract type identifier.")
+    severity: Severity = Field(default=Severity.ERROR, description="Finding severity on violation.")
+    guidance: Optional[str] = Field(default=None, description="Actionable failure remediation guidance.")
+    rationale: Optional[str] = Field(default=None, description="Architectural reasoning or policy rationale.")
+    team_owner: Optional[str] = Field(default=None, description="Responsible team or owner.")
+    ignore_imports: list[str] = Field(
+        default_factory=list,
+        description="List of import expressions to ignore within this contract (e.g. 'pkg.a -> pkg.b').",
+    )
+    unmatched_ignore_severity: Severity = Field(
+        default=Severity.WARNING,
+        description="Severity when an ignore expression does not match any actual imports.",
+    )
+
+
+class ForbiddenContractConfig(BaseContractConfig):
+    """Forbidden dependencies contract configuration."""
+
+    type: str = Field(default=ContractType.FORBIDDEN.value)
+    source_modules: list[str] = Field(
+        ...,
+        description="List of modules or glob patterns that are forbidden from importing target_modules.",
+    )
+    forbidden_modules: list[str] = Field(
+        ...,
+        description="List of forbidden target modules or glob patterns.",
+    )
+    allow_indirect: bool = Field(
+        default=False,
+        description="If True, only direct imports are forbidden; indirect dependencies are permitted.",
+    )
+
+
+class ProtectedContractConfig(BaseContractConfig):
+    """Protected modules contract configuration."""
+
+    type: str = Field(default=ContractType.PROTECTED.value)
+    packages: list[str] = Field(
+        ...,
+        description="List of protected package roots.",
+    )
+    allowed_importers: list[str] = Field(
+        ...,
+        description="List of modules permitted to import from the protected packages.",
+    )
+
+
+class LayersContractConfig(BaseContractConfig):
+    """Layered architecture contract configuration."""
+
+    type: str = Field(default=ContractType.LAYERS.value)
+    layers: list[Union[str, list[str]]] = Field(
+        ...,
+        description="Ordered list of layers (top to bottom). Each entry is a layer name or a list of sibling submodules.",
+    )
+    containers: list[str] = Field(
+        default_factory=list,
+        description="Package containers within which the layer hierarchy applies.",
+    )
+    optional_layers: list[str] = Field(
+        default_factory=list,
+        description="Layers that are allowed to be absent in one or more containers.",
+    )
+    exhaustive: bool = Field(
+        default=False,
+        description="If True, all submodules within containers must belong to a defined layer.",
+    )
+    exhaustive_ignores: list[str] = Field(
+        default_factory=list,
+        description="Modules exempted from exhaustive layer checking.",
+    )
+    dimensions: Optional[dict[str, list[str]]] = Field(
+        default=None,
+        description="Multi-dimensional layer planes (e.g. horizontal layers and vertical slices).",
+    )
+
+
+class IndependenceContractConfig(BaseContractConfig):
+    """Independence contract asserting zero dependencies between a set of modules."""
+
+    type: str = Field(default=ContractType.INDEPENDENCE.value)
+    modules: list[str] = Field(
+        ...,
+        description="List of modules that must not depend on each other directly or indirectly.",
+    )
+
+
+class AcyclicSiblingsContractConfig(BaseContractConfig):
+    """Acyclic siblings contract asserting no cycles among sibling packages."""
+
+    type: str = Field(default=ContractType.ACYCLIC_SIBLINGS.value)
+    parent_package: str = Field(
+        ...,
+        description="Parent package whose direct subpackages must not form dependency cycles.",
+    )
+
+
+class ModuleConfig(BaseModel):
+    """Tach-compatible explicit module boundary policy."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    path: str = Field(..., description="Target module or package path (e.g. 'myapp.domain').")
+    depends_on: list[str] = Field(
+        default_factory=list,
+        description="Explicit list of modules this module is permitted to import.",
+    )
+    cannot_depend_on: list[str] = Field(
+        default_factory=list,
+        description="Explicit list of modules this module is forbidden from importing.",
+    )
+    visibility: list[str] = Field(
+        default_factory=lambda: ["*"],
+        description="List of modules permitted to depend on this module.",
+    )
+    is_utility: bool = Field(
+        default=False,
+        description="Utility module flag: can be imported by any module, but cannot depend on project modules.",
+    )
+    is_unchecked: bool = Field(
+        default=False,
+        description="Unchecked module flag: exempt from architectural boundary checks.",
+    )
+    public_interface: Optional[list[str]] = Field(
+        default=None,
+        description="List of exposed symbols or submodules. If specified, other modules may only import these.",
+    )
+    exclusive_interface: bool = Field(
+        default=False,
+        description="If True, only symbols explicitly in public_interface may be imported from outside.",
+    )
+    domain: Optional[str] = Field(
+        default=None,
+        description="Optional domain grouping for monorepository domain architectures.",
+    )
+
+
+class ButtressConfig(BaseModel):
+    """Complete root configuration schema for Buttress."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    source_roots: list[str] = Field(
+        default_factory=list,
+        description="List of directory paths to treat as Python source roots (e.g. ['src']).",
+    )
+    project_packages: list[str] = Field(
+        default_factory=list,
+        description="List of top-level package names that belong to the project.",
+    )
+    exclude_patterns: list[str] = Field(
+        default_factory=lambda: [
+            "tests/**",
+            ".*/**",
+            "build/**",
+            "dist/**",
+            "__pycache__/**",
+            "*.egg-info/**",
+        ],
+        description="Glob patterns of files and directories to exclude from analysis.",
+    )
+    include_type_checking: bool = Field(
+        default=True,
+        description="Whether to analyze imports wrapped in 'if TYPE_CHECKING:' blocks.",
+    )
+    include_external: bool = Field(
+        default=False,
+        description="Whether to include third-party external dependencies in contracts and graph.",
+    )
+    strict: bool = Field(
+        default=True,
+        description="Whether incomplete analysis or unresolvable imports fail the run.",
+    )
+    treat_warnings_as_errors: bool = Field(
+        default=False,
+        description="Whether WARNING severity findings should result in a non-zero exit code.",
+    )
+    cache_dir: Optional[str] = Field(
+        default=None,
+        description="Custom directory path for cache storage (defaults to '.buttress/cache').",
+    )
+    includes: list[str] = Field(
+        default_factory=list,
+        description="Paths to additional configuration files to merge.",
+    )
+    contracts: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="List of architectural contracts to enforce.",
+    )
+    modules: list[ModuleConfig] = Field(
+        default_factory=list,
+        description="List of Tach-compatible explicit module boundary declarations.",
+    )
+    profiles: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description="Environment-specific configuration profiles (e.g. ci, dev).",
+    )

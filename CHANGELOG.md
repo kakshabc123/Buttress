@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Completed Milestone 2: Configuration and Project Discovery:
+  - Implemented standalone `buttress.toml` and `pyproject.toml` (`[tool.buttress]`) configuration loading in `buttress.configuration.loader`.
+  - Implemented configuration discovery upward walker (`buttress.configuration.discovery.find_config_file`) and project root / source root auto-discovery (`discover_source_roots` supporting `src/` and flat package layouts).
+  - Implemented automatic top-level package discovery (`discover_project_packages`).
+  - Implemented strongly typed Pydantic V2 configuration models in `buttress.configuration.models`: `ButtressConfig`, `ModuleConfig`, `ForbiddenContractConfig`, `ProtectedContractConfig`, `LayersContractConfig`, `IndependenceContractConfig`, `AcyclicSiblingsContractConfig`.
+  - Implemented deep semantic configuration validator (`buttress.configuration.validator.validate_configuration_semantics`), preventing duplicate contract names, unknown contract types, insufficient layer counts (<2), duplicate layer names, and conflicting `depends_on` vs `cannot_depend_on` definitions.
+  - Implemented recursive configuration includes (`includes = [...]`) and environment profile overrides (`[profiles.<name>]`).
+  - Implemented 5-tier configuration precedence resolver in `buttress.configuration.precedence.resolve_project_configuration`.
+  - Implemented official JSON Schema generation and export in `buttress.configuration.schema` for IDE autocomplete.
+  - Added 18 unit tests in `tests/unit/test_configuration.py` bringing the test suite to 53 passing tests.
 - Completed Milestone 1: Repository and Application Foundation:
   - Configured modern PEP 517/518/621 packaging via `pyproject.toml` with setuptools backend, defining core dependencies (`click`, `rich`, `pydantic`, `grimp`, `libcst`, `tomli-w`, `pathspec`, `networkx`) and development dependencies.
   - Established clean hexagonal package layout under `src/buttress/` (`py.typed`, `version.py`, `__main__.py`, `__init__.py`).

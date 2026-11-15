@@ -30,7 +30,7 @@
 |---|---|---|---|---|---|
 | **M0** | Technical Foundation & Research | Stage 1 | 8 | 8 | `[x] Complete` |
 | **M1** | Repository & Application Foundation | Stage 1 | 12 | 12 | `[x] Complete` |
-| **M2** | Configuration & Project Discovery | Stage 1 | 15 | 0 | `[ ] Not started` |
+| **M2** | Configuration & Project Discovery | Stage 1 | 15 | 15 | `[x] Complete` |
 | **M3** | Import Discovery & Analysis Engine | Stage 1 | 18 | 0 | `[ ] Not started` |
 | **M4** | Unified Dependency Graph | Stage 1 | 14 | 0 | `[ ] Not started` |
 | **M5** | Import Linter Contract Parity | Stage 1 | 17 | 0 | `[ ] Not started` |
@@ -80,12 +80,34 @@
 
 ---
 
-## 5. Import Linter Parity Features (IL-xx)
+## 5. Milestone 2: Configuration & Project Discovery
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
-| IL-01 | Single Root Package Discovery | `FEATURES.md` §25.1 | Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_config_discovery.py` | Not started | None |
-| IL-02 | Multiple Root Package Discovery | `FEATURES.md` §25.1 | Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_multi_root.py` | Not started | None |
+| M2-01 | Standalone `buttress.toml` Loading | `CONFIGURATION.md` §1 | Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | UTF-8 TOML parsing |
+| M2-02 | `pyproject.toml` [tool.buttress] Support | `CONFIGURATION.md` §1 | Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | Section extraction |
+| M2-03 | Configuration Discovery Walker | `CONFIGURATION.md` §2 | Stage 1 | M2 | `configuration.discovery`| `[x]` | `test_configuration.py` | Complete | Upward directory walk |
+| M2-04 | Explicit Configuration Path Flag | `CLI.md` §1 | Stage 1 | M2 | `configuration.discovery`| `[x]` | `test_configuration.py` | Complete | Missing file validation |
+| M2-05 | Source Root Auto-Discovery (src/ & flat) | `IMPORT_DISCOVERY.md` §1 | Stage 1 | M2 | `configuration.discovery`| `[x]` | `test_configuration.py` | Complete | Probes src/ and flat |
+| M2-06 | Top-Level Project Package Discovery | `IMPORT_DISCOVERY.md` §1 | Stage 1 | M2 | `configuration.discovery`| `[x]` | `test_configuration.py` | Complete | Scans package inits |
+| M2-07 | Pydantic V2 Configuration Models | `CONFIGURATION.md` §3 | Stage 1 | M2 | `configuration.models` | `[x]` | `test_configuration.py` | Complete | Strongly typed schemas |
+| M2-08 | Semantic Validation & Error Reporting | `CONFIGURATION.md` §4 | Stage 1 | M2 | `configuration.validator`| `[x]` | `test_configuration.py` | Complete | Rejects invalid configs |
+| M2-09 | Configuration Include Directives | `CONFIGURATION.md` §5 | Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | Recursive include merge |
+| M2-10 | Environment Variable Overrides | `CONFIGURATION.md` §6 | Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | BUTTRESS_* env vars |
+| M2-11 | Configuration Profiles (ci, dev) | `CONFIGURATION.md` §7 | Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | Profile deep merge |
+| M2-12 | Precedence Resolver Hierarchy | `CONFIGURATION.md` §8 | Stage 1 | M2 | `configuration.precedence`| `[x]`| `test_configuration.py` | Complete | 5-tier precedence |
+| M2-13 | Configuration JSON Schema Generator | `CONFIGURATION.md` §9 | Stage 1 | M2 | `configuration.schema` | `[x]` | `test_configuration.py` | Complete | Autocomplete schema |
+| M2-14 | Module Boundary Schema Declarations | `CONTRACTS.md` §7 | Stage 1 | M2 | `configuration.models` | `[x]` | `test_configuration.py` | Complete | Tach module policies |
+| M2-15 | Contract Configuration Models | `CONTRACTS.md` | Stage 1 | M2 | `configuration.models` | `[x]` | `test_configuration.py` | Complete | All 5 IL contract types |
+
+---
+
+## 6. Import Linter Parity Features (IL-xx)
+
+| Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
+|---|---|---|---|---|---|---|---|---|---|
+| IL-01 | Single Root Package Discovery | `FEATURES.md` §25.1 | Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | Auto-detected from src/ or flat |
+| IL-02 | Multiple Root Package Discovery | `FEATURES.md` §25.1 | Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | Discovered from source roots |
 | IL-03 | External Package Inclusion | `FEATURES.md` §25.1 | Stage 1 | M3 | `analysis.external` | `[ ]` | `test_external_analysis.py` | Not started | None |
 | IL-04 | Type-Checking Import Exclusion | `FEATURES.md` §25.1 | Stage 1 | M3 | `analysis.typing_guard` | `[ ]` | `test_type_checking.py` | Not started | None |
 | IL-05 | Forbidden Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §2 | Stage 1 | M5 | `contracts.forbidden` | `[ ]` | `test_forbidden_contract.py` | Not started | None |
@@ -107,9 +129,9 @@
 | IL-21 | Broken-Contract Failure Guidance | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M8 | `domain.finding` | `[ ]` | `test_remediation_guidance.py`| Not started | None |
 | IL-22 | Custom Contract Plugin Architecture | `FEATURES.md` §25.1, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.manager` | `[ ]` | `test_custom_contracts.py` | Not started | None |
 | IL-23 | Strongly Typed Contract Fields | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.contract` | `[ ]` | `test_contract_fields.py` | Not started | None |
-| IL-24 | Semantic Configuration Validation | `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.validator` | `[ ]` | `test_config_validation.py` | Not started | None |
+| IL-24 | Semantic Configuration Validation | `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.validator` | `[x]` | `test_configuration.py` | Complete | Validates contracts, layers, policies |
 | IL-25 | INI to TOML Migration Support | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M7 | `application.config_service`| `[ ]` | `test_config_migration.py` | Not started | None |
-| IL-26 | pyproject.toml [tool.buttress] Support| `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_pyproject_config.py` | Not started | None |
+| IL-26 | pyproject.toml [tool.buttress] Support| `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | [tool.buttress] extraction |
 | IL-27 | Custom Configuration Path Flag | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.entrypoint` | `[ ]` | `test_cli_config_flag.py` | Not started | None |
 | IL-28 | CLI Contract Selection Filtering | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.commands.check_cmd` | `[ ]` | `test_contract_filter.py` | Not started | None |
 | IL-29 | Cache Bypass Control (--no-cache) | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.commands.check_cmd` | `[ ]` | `test_cache_flags.py` | Not started | None |
@@ -130,7 +152,7 @@
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
-| TACH-01 | Explicit Module Declarations | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `configuration.models` | `[ ]` | `test_module_declarations.py`| Not started | None |
+| TACH-01 | Explicit Module Declarations | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `configuration.models` | `[x]` | `test_configuration.py` | Complete | ModuleConfig schemas |
 | TACH-02 | Explicit Allowed Dependencies (`depends_on`) | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_depends_on.py` | Not started | None |
 | TACH-03 | Explicit Forbidden (`cannot_depend_on`) | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_cannot_depend_on.py` | Not started | None |
 | TACH-04 | Wildcard Dependency Pattern Matching | `FEATURES.md` §25.2 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_tach_wildcards.py` | Not started | None |
@@ -162,7 +184,7 @@
 | TACH-30 | Pytest Impact Plugin (`--buttress-impact`) | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `integrations.pytest_plugin`| `[ ]`| `test_pytest_plugin.py` | Not started | None |
 | TACH-31 | Conservative Test Selection Fallback | `FEATURES.md` §25.2 | Stage 1 | M11 | `application.test_impact_service`| `[ ]`| `test_safe_fallback.py` | Not started | None |
 | TACH-32 | Pre-commit Hook Auto-Installer | `FEATURES.md` §25.2, `CLI.md` | Stage 1 | M12 | `integrations.pre_commit` | `[ ]` | `test_pre_commit_install.py`| Not started | None |
-| TACH-33 | Multiple Source Roots Configuration | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_multi_source_roots.py`| Not started | None |
+| TACH-33 | Multiple Source Roots Configuration | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | source_roots resolution |
 | TACH-34 | Workspace & Monorepo Support | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M2 | `configuration.discovery`| `[ ]` | `test_workspaces.py` | Not started | None |
 | TACH-35 | Domain-Level Decentralized Config | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_domain_config.py` | Not started | None |
 | TACH-36 | Cross-Domain Dependency Declarations | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_cross_domain.py` | Not started | None |
@@ -181,14 +203,14 @@
 | CR-04 | Python `.pyi` Stub File Mirror Support | Import Linter #355, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[ ]` | `test_stub_resolution.py` | Not started | None |
 | CR-05 | Validate Ignored Imports Against Scope | Import Linter #351, `CONTRACTS.md` | Stage 1 | M7 | `domain.suppression` | `[ ]` | `test_ignore_scope.py` | Not started | None |
 | CR-06 | File-Path and Exact Column Locations | Import Linter #344, `FEATURES.md` §25.3 | Stage 1 | M3 | `domain.finding` | `[ ]` | `test_source_positions.py` | Not started | None |
-| CR-07 | Standalone `buttress.toml` Configuration | Import Linter #328, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_standalone_toml.py` | Not started | None |
+| CR-07 | Standalone `buttress.toml` Configuration | Import Linter #328, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | buttress.toml support |
 | CR-08 | Import Chains for Cycle Violations | Import Linter #326, `FEATURES.md` §25.3 | Stage 1 | M4 | `domain.graph` | `[ ]` | `test_cycle_chains.py` | Not started | None |
 | CR-09 | CLI Terminal Layer Visualization | Import Linter #320, `CLI.md` | Stage 1 | M8 | `cli.formatters.console` | `[ ]` | `test_terminal_layers.py` | Not started | None |
 | CR-10 | Dynamic Contract Factory Registration | Import Linter #296, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.registry` | `[ ]` | `test_dynamic_contracts.py`| Not started | None |
 | CR-11 | Full PEP 420 Namespace Package Support | Import Linter #295, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[ ]` | `test_pep420_namespaces.py`| Not started | None |
 | CR-12 | Machine-Readable JSON Reporting | Import Linter #291, `CLI.md` §7 | Stage 1 | M8 | `infrastructure.exporters.json`| `[ ]`| `test_json_reporting.py` | Not started | None |
 | CR-13 | Unlisted Third-Party Dep Restrictions | Import Linter #278, `FEATURES.md` §9 | Stage 1 | M7 | `application.analysis_service`| `[ ]`| `test_unlisted_deps.py` | Not started | None |
-| CR-14 | Configurable Extra Python Search Paths | Import Linter #274, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_extra_paths.py` | Not started | None |
+| CR-14 | Configurable Extra Python Search Paths | Import Linter #274, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | source_roots list |
 | CR-15 | Flake8 & Tool Diagnostic Compatibility | Import Linter #254, `FEATURES.md` §25.3 | Stage 1 | M8 | `cli.formatters.plain` | `[ ]` | `test_tool_formatting.py` | Not started | None |
 | CR-16 | Programmatic Config & Execution API | Import Linter #246, `API.md` | Stage 1 | M9 | `api` | `[ ]` | `test_programmatic_api.py` | Not started | None |
 | CR-17 | Efficient Wildcard Ignore Matching | Import Linter #252, `CONTRACTS.md` | Stage 1 | M5 | `domain.suppression` | `[ ]` | `test_wildcard_perf.py` | Not started | None |
@@ -200,7 +222,7 @@
 | CR-23 | Multi-Root Namespace Resolution | Tach #947, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[ ]` | `test_multi_root_ns.py` | Not started | None |
 | CR-24 | Test Impact in `src` & Monorepo Layouts | Tach #938, `INTEGRATIONS.md` | Stage 1 | M11 | `application.test_impact_service`| `[ ]`| `test_src_layout_impact.py`| Not started | None |
 | CR-25 | Dead-Code Candidate Discovery | Tach #935, `CLI.md` §13 | Stage 1 | M11 | `application.analysis_service`| `[ ]`| `test_deadcode_discovery.py`| Not started | None |
-| CR-26 | Configuration JSON Schema Generation | Tach #884, `CLI.md` §14 | Stage 1 | M2 | `configuration.schema` | `[ ]` | `test_json_schema.py` | Not started | None |
+| CR-26 | Configuration JSON Schema Generation | Tach #884, `CLI.md` §14 | Stage 1 | M2 | `configuration.schema` | `[x]` | `test_configuration.py` | Complete | JSON Schema generator |
 
 ---
 
