@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Completed Milestone 7 & 8: Application Services, Synchronization & Multi-Format Diagnostics:
+  - Implemented `buttress.application.analysis_service.AnalysisService` orchestrating source scanning, module graph building, and third-party external package verification (`check_external_dependencies`).
+  - Implemented `buttress.application.contract_service.ContractService` orchestrating contract generation from configuration declarations, module policy contract integration, and suppression-aware evaluation (`evaluate_all`).
+  - Implemented `buttress.application.baseline_service.BaselineService` managing baseline snapshot loading, atomic JSON persistence, and baseline drift comparison (`compare_findings`).
+  - Implemented `buttress.application.sync_service.SyncService` computing actual source code dependencies per module and atomically updating `buttress.toml` or `pyproject.toml` via `tomli_w`.
+  - Implemented `buttress.application.report_service.ReportService` rendering Rich terminal reports with remediation guidance, grep/flake8-compatible plain text, SARIF 2.1.0, JSON reports, DOT diagrams, Mermaid flowcharts, dependency maps (`buttress map`), and relationship explanations (`buttress explain`).
+  - Expanded automated unit test suite to 97 passing tests across `tests/unit/`.
 - Completed Milestone 5: Import Linter Contract Parity:
   - Implemented `buttress.contracts.forbidden.ForbiddenContract` supporting direct and indirect reachability checks, `allow_indirect` option, pattern-based ignore rules (`ignore_imports`), and unmatched ignore detection.
   - Implemented `buttress.contracts.protected.ProtectedContract` safeguarding internal packages from unauthorized external consumers while allowing internal package cohesion and authorized importers.

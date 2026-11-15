@@ -7,9 +7,10 @@ CLI Options > Environment Variables > Local/Domain Config > Project Root Config 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from buttress.application.context import ApplicationContext
+if TYPE_CHECKING:
+    from buttress.application.context import ApplicationContext
 from buttress.configuration.discovery import (
     discover_project_packages,
     discover_source_roots,

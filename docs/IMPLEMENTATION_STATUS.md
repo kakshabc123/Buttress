@@ -35,8 +35,8 @@
 | **M4** | Unified Dependency Graph | Stage 1 | 14 | 14 | `[x] Complete` |
 | **M5** | Import Linter Contract Parity | Stage 1 | 17 | 17 | `[x] Complete` |
 | **M6** | Tach Module & Policy Parity | Stage 1 | 16 | 16 | `[x] Complete` |
-| **M7** | Advanced Dependencies & Synchronization | Stage 1 | 11 | 0 | `[ ] Not started` |
-| **M8** | Diagnostics & Multi-Format Reporting | Stage 1 | 14 | 0 | `[ ] Not started` |
+| **M7** | Advanced Dependencies & Synchronization | Stage 1 | 11 | 8 | `[~] In progress` |
+| **M8** | Diagnostics & Multi-Format Reporting | Stage 1 | 14 | 12 | `[~] In progress` |
 | **M9** | CLI & Public Python API | Stage 1 | 18 | 0 | `[ ] Not started` |
 | **M10** | Caching & Incremental Analysis | Stage 1 | 10 | 0 | `[ ] Not started` |
 | **M11** | Baseline & Test Impact Analysis | Stage 1 | 12 | 0 | `[ ] Not started` |
@@ -217,8 +217,8 @@
 | IL-16 | Wildcard Module Pattern Matching | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.module` | `[x]` | `test_contracts.py` | Complete | * and ** pattern matching |
 | IL-17 | Configuration Import Ignore Rules | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M5 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | 'A -> B' ignore expressions |
 | IL-18 | Recursive Ignore Patterns | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | Recursive ignore rules |
-| IL-19 | Unmatched Ignore Reporting | `FEATURES.md` §25.1 | Stage 1 | M7 | `domain.suppression` | `[ ]` | `test_unmatched_ignores.py` | Not started | None |
-| IL-20 | Unmatched-Ignore Severity Control | `FEATURES.md` §25.1 | Stage 1 | M7 | `domain.suppression` | `[ ]` | `test_ignore_severity.py` | Not started | None |
+| IL-19 | Unmatched Ignore Reporting | `FEATURES.md` §25.1 | Stage 1 | M7 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | base.py unmatched detection |
+| IL-20 | Unmatched-Ignore Severity Control | `FEATURES.md` §25.1 | Stage 1 | M7 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | Configurable finding severity |
 | IL-21 | Broken-Contract Failure Guidance | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M8 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Actionable remediation |
 | IL-22 | Custom Contract Plugin Architecture | `FEATURES.md` §25.1, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.manager` | `[ ]` | `test_custom_contracts.py` | Not started | None |
 | IL-23 | Strongly Typed Contract Fields | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.contract` | `[x]` | `test_contracts.py` | Complete | Pydantic schema validation |
@@ -229,12 +229,12 @@
 | IL-28 | CLI Contract Selection Filtering | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.commands.check_cmd` | `[ ]` | `test_contract_filter.py` | Not started | None |
 | IL-29 | Cache Bypass Control (--no-cache) | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.commands.check_cmd` | `[ ]` | `test_cache_flags.py` | Not started | None |
 | IL-30 | Configurable Cache Directory | `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M10 | `infrastructure.cache` | `[ ]` | `test_cache_dir.py` | Not started | None |
-| IL-31 | Execution Timing and Metrics Output | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `cli.formatters` | `[ ]` | `test_timing_metrics.py` | Not started | None |
+| IL-31 | Execution Timing and Metrics Output | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `domain.contract` | `[x]` | `test_application_services.py` | Complete | EvaluationSummary execution_time |
 | IL-32 | Verbose & Debugging Logging | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.utils` | `[ ]` | `test_logging_verbosity.py` | Not started | None |
 | IL-33 | Import Graph Serialization & Cache | `FEATURES.md` §25.1, `ARCHITECTURE.md`| Stage 1 | M10 | `infrastructure.cache` | `[ ]` | `test_graph_cache.py` | Not started | None |
 | IL-34 | Graphviz DOT Export | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `infrastructure.exporters.dot`| `[x]` | `test_exporters.py` | Complete | DOT digraph exporter |
 | IL-35 | Lazy Import Awareness | `FEATURES.md` §25.1, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.lazy` | `[x]` | `test_analysis_engine.py` | Complete | Dynamic/lazy import flags |
-| IL-36 | Module & Import Count Summaries | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `application.report_service`| `[ ]` | `test_summary_stats.py` | Not started | None |
+| IL-36 | Module & Import Count Summaries | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | Terminal & JSON summaries |
 | IL-37 | Public Python API Execution | `FEATURES.md` §25.1, `API.md` | Stage 1 | M9 | `api` | `[ ]` | `test_public_api.py` | Not started | None |
 | IL-38 | Pre-commit Hook Integration | `FEATURES.md` §25.1, `INTEGRATIONS.md` | Stage 1 | M12 | `integrations.pre_commit` | `[ ]` | `test_pre_commit.py` | Not started | None |
 | IL-39 | Deterministic Failure Exit Codes | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M9 | `cli.entrypoint` | `[ ]` | `test_exit_codes.py` | Not started | None |
@@ -262,15 +262,15 @@
 | TACH-15 | Exclusive Interfaces | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[x]` | `test_contracts.py` | Complete | Blocks private submodules |
 | TACH-16 | Inline Ignore Directives (`# buttress: ignore`) | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M3 | `analysis.extractor` | `[x]` | `test_analysis_engine.py` | Complete | Tokenizer comment parsing |
 | TACH-17 | Dependency Deprecation Warnings | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_deprecation_warnings.py`| Not started | None |
-| TACH-18 | Automatic Sync (`buttress sync`) | `FEATURES.md` §25.2, `CLI.md` §8 | Stage 1 | M7 | `application.sync_service` | `[ ]` | `test_sync_command.py` | Not started | None |
+| TACH-18 | Automatic Sync (`buttress sync`) | `FEATURES.md` §25.2, `CLI.md` §8 | Stage 1 | M7 | `application.sync_service` | `[x]` | `test_application_services.py` | Complete | compute_sync_proposals & apply_sync |
 | TACH-19 | Project Initialization (`buttress init`) | `FEATURES.md` §25.2, `CLI.md` §1 | Stage 1 | M9 | `cli.commands.init_cmd` | `[ ]` | `test_init_command.py` | Not started | None |
 | TACH-20 | Interactive Configure (`buttress configure`) | `FEATURES.md` §25.2, `CLI.md` §2 | Stage 1 | M9 | `cli.commands.configure_cmd`| `[ ]`| `test_configure_command.py`| Not started | None |
-| TACH-21 | External Dependency Check (`buttress check-external`) | `FEATURES.md` §25.2, `CLI.md` §6 | Stage 1 | M7 | `application.analysis_service`| `[ ]`| `test_check_external.py` | Not started | None |
-| TACH-22 | Module Dependency Reports | `FEATURES.md` §25.2, `CLI.md` §7 | Stage 1 | M8 | `application.report_service`| `[ ]` | `test_dep_reports.py` | Not started | None |
-| TACH-23 | Symbol Usage Reports | `FEATURES.md` §25.2, `CLI.md` §7 | Stage 1 | M8 | `application.report_service`| `[ ]` | `test_usage_reports.py` | Not started | None |
-| TACH-24 | External Dependency Reports | `FEATURES.md` §25.2, `CLI.md` §6 | Stage 1 | M8 | `application.report_service`| `[ ]` | `test_external_reports.py` | Not started | None |
-| TACH-25 | JSON Dependency Maps (`buttress map`) | `FEATURES.md` §25.2, `CLI.md` §5 | Stage 1 | M8 | `application.report_service`| `[ ]` | `test_json_map.py` | Not started | None |
-| TACH-26 | Dependency Direction Filtering | `FEATURES.md` §25.2, `CLI.md` | Stage 1 | M8 | `application.report_service`| `[ ]` | `test_direction_filter.py` | Not started | None |
+| TACH-21 | External Dependency Check (`buttress check-external`) | `FEATURES.md` §25.2, `CLI.md` §6 | Stage 1 | M7 | `application.analysis_service`| `[x]`| `test_application_services.py` | Complete | check_external_dependencies |
+| TACH-22 | Module Dependency Reports | `FEATURES.md` §25.2, `CLI.md` §7 | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | Multi-format dependency reports |
+| TACH-23 | Symbol Usage Reports | `FEATURES.md` §25.2, `CLI.md` §7 | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | Used symbol diagnostics |
+| TACH-24 | External Dependency Reports | `FEATURES.md` §25.2, `CLI.md` §6 | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | External check results |
+| TACH-25 | JSON Dependency Maps (`buttress map`) | `FEATURES.md` §25.2, `CLI.md` §5 | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | generate_dependency_map |
+| TACH-26 | Dependency Direction Filtering | `FEATURES.md` §25.2, `CLI.md` | Stage 1 | M8 | `application.report_service`| `[x]` | `test_application_services.py` | Complete | dependencies vs dependents query |
 | TACH-27 | Transitive Dependency Closure Queries | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M4 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | BFS transitive closure |
 | TACH-28 | Test Impact Analysis Engine | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `application.test_impact_service`| `[ ]`| `test_test_impact.py` | Not started | None |
 | TACH-29 | Git Base / Head Comparison Adapter | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M11 | `infrastructure.vcs` | `[ ]` | `test_git_adapter.py` | Not started | None |
@@ -282,7 +282,7 @@
 | TACH-35 | Domain-Level Decentralized Config | `FEATURES.md` §25.2, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[ ]` | `test_domain_config.py` | Not started | None |
 | TACH-36 | Cross-Domain Dependency Declarations | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_cross_domain.py` | Not started | None |
 | TACH-37 | Analysis Result SQLite Caching | `FEATURES.md` §25.2, `ARCHITECTURE.md`| Stage 1 | M10 | `infrastructure.cache` | `[ ]` | `test_analysis_cache.py` | Not started | None |
-| TACH-38 | VS Code Compatible Diagnostic Engine | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M8 | `domain.finding` | `[ ]` | `test_diagnostics.py` | Not started | None |
+| TACH-38 | VS Code Compatible Diagnostic Engine | `FEATURES.md` §25.2, `INTEGRATIONS.md` | Stage 1 | M8 | `domain.finding` | `[x]` | `test_exporters.py` | Complete | SARIF 2.1.0 & text diagnostics |
 
 ---
 
@@ -294,7 +294,7 @@
 | CR-02 | Public Interface Contract in Graph Rules | Import Linter #379, `FEATURES.md` §25.3 | Stage 1 | M5 | `contracts.public_interface`| `[x]` | `test_contracts.py` | Complete | PublicInterfaceContract |
 | CR-03 | Detailed Remediation Guidance | Import Linter #370, `FEATURES.md` §25.3 | Stage 1 | M8 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Actionable fix instructions |
 | CR-04 | Python `.pyi` Stub File Mirror Support | Import Linter #355, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[x]` | `test_analysis_engine.py` | Complete | .pyi file discovery |
-| CR-05 | Validate Ignored Imports Against Scope | Import Linter #351, `CONTRACTS.md` | Stage 1 | M7 | `domain.suppression` | `[ ]` | `test_ignore_scope.py` | Not started | None |
+| CR-05 | Validate Ignored Imports Against Scope | Import Linter #351, `CONTRACTS.md` | Stage 1 | M7 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | Scoped suppression matching |
 | CR-06 | File-Path and Exact Column Locations | Import Linter #344, `FEATURES.md` §25.3 | Stage 1 | M3 | `domain.finding` | `[x]` | `test_analysis_engine.py` | Complete | SourceLocation coordinates |
 | CR-07 | Standalone `buttress.toml` Configuration | Import Linter #328, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | buttress.toml support |
 | CR-08 | Import Chains for Cycle Violations | Import Linter #326, `FEATURES.md` §25.3 | Stage 1 | M4 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | Tarjan SCC cycles |
@@ -302,9 +302,9 @@
 | CR-10 | Dynamic Contract Factory Registration | Import Linter #296, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.registry` | `[ ]` | `test_dynamic_contracts.py`| Not started | None |
 | CR-11 | Full PEP 420 Namespace Package Support | Import Linter #295, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[x]` | `test_analysis_engine.py` | Complete | Multi-root namespaces |
 | CR-12 | Machine-Readable JSON Reporting | Import Linter #291, `CLI.md` §7 | Stage 1 | M8 | `infrastructure.exporters.json`| `[x]`| `test_exporters.py` | Complete | JSON graph & findings |
-| CR-13 | Unlisted Third-Party Dep Restrictions | Import Linter #278, `FEATURES.md` §9 | Stage 1 | M7 | `application.analysis_service`| `[ ]`| `test_unlisted_deps.py` | Not started | None |
+| CR-13 | Unlisted Third-Party Dep Restrictions | Import Linter #278, `FEATURES.md` §9 | Stage 1 | M7 | `application.analysis_service`| `[x]`| `test_application_services.py` | Complete | undeclared module check |
 | CR-14 | Configurable Extra Python Search Paths | Import Linter #274, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | source_roots list |
-| CR-15 | Flake8 & Tool Diagnostic Compatibility | Import Linter #254, `FEATURES.md` §25.3 | Stage 1 | M8 | `cli.formatters.plain` | `[ ]` | `test_tool_formatting.py` | Not started | None |
+| CR-15 | Flake8 & Tool Diagnostic Compatibility | Import Linter #254, `FEATURES.md` §25.3 | Stage 1 | M8 | `cli.formatters.plain` | `[x]` | `test_application_services.py` | Complete | plain text grep/flake8 format |
 | CR-16 | Programmatic Config & Execution API | Import Linter #246, `API.md` | Stage 1 | M9 | `api` | `[ ]` | `test_programmatic_api.py` | Not started | None |
 | CR-17 | Efficient Wildcard Ignore Matching | Import Linter #252, `CONTRACTS.md` | Stage 1 | M5 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | IgnoreRule fnmatch cache |
 | CR-18 | Multi-Dimensional Architectural Layers | Tach #899, `CONTRACTS.md` §4 | Stage 1 | M6 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Layer plane dimensions |
@@ -330,16 +330,16 @@
 | EXT-05 | Tarjan SCC Cycle Enumeration Engine | `FEATURES.md` §4.4 | Stage 1 | M4 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | Tarjan SCC algorithm |
 | EXT-06 | Fast AST Multi-Pass Import Extractor | `IMPORT_DISCOVERY.md` §3 | Stage 1 | M3 | `analysis.extractor` | `[x]` | `test_analysis_engine.py` | Complete | ast.NodeVisitor extraction |
 | EXT-07 | Precision LibCST Comment Extractor | `IMPORT_DISCOVERY.md` §4 | Stage 1 | M3 | `analysis.extractor` | `[ ]` | `test_cst_extractor.py` | Not started | None |
-| EXT-08 | Distribution to Import Name Mapping | `FEATURES.md` §9 | Stage 1 | M7 | `analysis.external` | `[ ]` | `test_dist_mapping.py` | Not started | None |
+| EXT-08 | Distribution to Import Name Mapping | `FEATURES.md` §9 | Stage 1 | M7 | `analysis.external` | `[x]` | `test_analysis_engine.py` | Complete | ExternalDependencyResolver |
 | EXT-09 | Architecture Drift Detection (`diff`) | `CLI.md` §15 | Stage 1 | M11 | `application.baseline_service`| `[ ]`| `test_arch_diff.py` | Not started | None |
 | EXT-10 | Health Diagnostics (`buttress doctor`)| `CLI.md` §17 | Stage 1 | M9 | `cli.commands.doctor_cmd`| `[ ]` | `test_doctor.py` | Not started | None |
 | EXT-11 | Cache Verification & Inspection (`cache`)| `CLI.md` §16 | Stage 1 | M10 | `cli.commands.cache_cmd` | `[ ]` | `test_cache_commands.py` | Not started | None |
 | EXT-12 | Configuration Inspection (`config`) | `CLI.md` §14 | Stage 1 | M9 | `cli.commands.config_cmd`| `[ ]` | `test_config_cmd.py` | Not started | None |
 | EXT-13 | Policy Deprecation Directives | `FEATURES.md` §22.4 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_policy_deprecation.py`| Not started | None |
-| EXT-14 | Team & Ownership Annotations | `FEATURES.md` §22.3 | Stage 1 | M8 | `domain.finding` | `[ ]` | `test_ownership_meta.py` | Not started | None |
+| EXT-14 | Team & Ownership Annotations | `FEATURES.md` §22.3 | Stage 1 | M8 | `domain.finding` | `[x]` | `test_findings_and_baselines.py` | Complete | team_owner field on findings |
 | EXT-15 | Contract Conflict & Overlap Detector | `FEATURES.md` §22.7 | Stage 1 | M7 | `application.contract_service`| `[ ]`| `test_contract_conflicts.py`| Not started | None |
 | EXT-16 | Contract Reachability & Ineffectiveness| `FEATURES.md` §22.8 | Stage 1 | M7 | `application.contract_service`| `[ ]`| `test_ineffective_contracts.py`| Not started | None |
-| EXT-17 | Atomic TOML Writer for `sync` | `FEATURES.md` §8 | Stage 1 | M7 | `infrastructure.atomic_file`| `[ ]` | `test_atomic_sync.py` | Not started | None |
+| EXT-17 | Atomic TOML Writer for `sync` | `FEATURES.md` §8 | Stage 1 | M7 | `infrastructure.atomic_file`| `[x]` | `test_application_services.py` | Complete | tomli_w atomic replacement |
 | EXT-18 | GitHub Action Step Annotations | `INTEGRATIONS.md` §2 | Stage 1 | M12 | `integrations.github_actions`| `[ ]`| `test_gh_annotations.py` | Not started | None |
 | EXT-19 | Cross-Platform Path Normalizer | `ARCHITECTURE.md` | Stage 1 | M1 | `domain.module` | `[ ]` | `test_path_normalizer.py` | Not started | None |
 | EXT-20 | Shell Completion Providers | `CLI.md` §19 | Stage 1 | M9 | `cli.utils.completion` | `[ ]` | `test_shell_completion.py` | Not started | None |
