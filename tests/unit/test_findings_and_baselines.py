@@ -1,0 +1,104 @@
+"""Unit tests for Findings, Fingerprints, and Baselines."""
+
+from pathlib import Path
+
+from buttress.domain.baseline import Baseline, BaselineEntry
+from buttress.domain.finding import (
+    Finding,
+    Severity,
+    compute_finding_fingerprint,
+)
+from buttress.domain.module import SourceLocation
+
+
+class TestFindingsAndFingerprints:
+    def test_fingerprint_deterministic_and_line_independent(self) -> None:
+        fp1 = compute_finding_fingerprint(
+            rule_name="LayerEnforcement",
+            contract_type="layers",
+            source_module="myapp.domain",
+            target_module="myapp.infrastructure",
+            relative_file_path="src/myapp/domain/model.py",
+        )
+        fp2 = compute_finding_fingerprint(
+            rule_name="LayerEnforcement",
+            contract_type="layers",
+            source_module="myapp.domain",
+            target_module="myapp.infrastructure",
+            relative_file_path="src/myapp/domain/model.py",
+        )
+        assert fp1 == fp2
+        assert len(fp1) == 64  # SHA-256 hex string
+
+    def test_finding_auto_fingerprint(self) -> None:
+        loc = SourceLocation(Path("src/app.py"), 10, 5)
+        finding = Finding(
+            id="viol_1",
+            rule_name="ForbiddenRule",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="Forbidden import",
+            location=loc,
+            import_chain=("pkg.a", "pkg.b"),
+        )
+        assert finding.fingerprint != ""
+        assert len(finding.fingerprint) == 64
+        assert finding.formatted_location == "src/app.py:10:5"
+
+    def test_baseline_creation_and_comparison(self) -> None:
+        f1 = Finding(
+            id="f1",
+            rule_name="rule1",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="msg1",
+            import_chain=("a", "b"),
+        )
+        f2 = Finding(
+            id="f2",
+            rule_name="rule2",
+            contract_type="layers",
+            severity=Severity.ERROR,
+            message="msg2",
+            import_chain=("c", "d"),
+        )
+
+        baseline = Baseline.from_findings([f1, f2])
+        assert baseline.contains(f1.fingerprint)
+        assert baseline.contains(f2.fingerprint)
+
+        # Introduce a new finding f3, keep f1, resolve f2 (omit f2)
+        f3 = Finding(
+            id="f3",
+            rule_name="rule3",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="msg3",
+            import_chain=("e", "f"),
+        )
+
+        comparison = baseline.compare_with_findings([f1, f3])
+        assert comparison.has_new_violations
+        assert comparison.has_drift
+        assert len(comparison.new_findings) == 1
+        assert comparison.new_findings[0].id == "f3"
+        assert len(comparison.retained_findings) == 1
+        assert comparison.retained_findings[0].id == "f1"
+        assert len(comparison.resolved_entries) == 1
+        assert comparison.resolved_entries[0].fingerprint == f2.fingerprint
+
+    def test_baseline_serialization(self) -> None:
+        f = Finding(
+            id="f1",
+            rule_name="rule1",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="msg1",
+            import_chain=("a", "b"),
+        )
+        baseline = Baseline.from_findings([f])
+        data = baseline.to_dict()
+
+        restored = Baseline.from_dict(data)
+        assert restored.version == baseline.version
+        assert restored.contains(f.fingerprint)

@@ -29,7 +29,7 @@
 | Milestone | Title | Target Stage | Features Count | Completed | Status |
 |---|---|---|---|---|---|
 | **M0** | Technical Foundation & Research | Stage 1 | 8 | 8 | `[x] Complete` |
-| **M1** | Repository & Application Foundation | Stage 1 | 12 | 0 | `[~] In progress` |
+| **M1** | Repository & Application Foundation | Stage 1 | 12 | 12 | `[x] Complete` |
 | **M2** | Configuration & Project Discovery | Stage 1 | 15 | 0 | `[ ] Not started` |
 | **M3** | Import Discovery & Analysis Engine | Stage 1 | 18 | 0 | `[ ] Not started` |
 | **M4** | Unified Dependency Graph | Stage 1 | 14 | 0 | `[ ] Not started` |
@@ -61,7 +61,26 @@
 
 ---
 
-## 4. Import Linter Parity Features (IL-xx)
+## 4. Milestone 1: Repository & Application Foundation
+
+| Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
+|---|---|---|---|---|---|---|---|---|---|
+| M1-01 | Python Package & src/ Layout | `ROADMAP_&_RELEASES.md` M1 | Stage 1 | M1 | `packaging` | `[x]` | `test_cli_entrypoint.py` | Complete | `pyproject.toml`, PEP 517 |
+| M1-02 | Exception Hierarchy Implementation | `ARCHITECTURE.md` §18 | Stage 1 | M1 | `domain.exceptions` | `[x]` | `test_exceptions.py` | Complete | Categorized error codes |
+| M1-03 | Application Execution Context | `ARCHITECTURE.md` Layer 2 | Stage 1 | M1 | `application.context` | `[x]` | `test_cli_entrypoint.py` | Complete | Timing, root, paths |
+| M1-04 | Core Module & Project Domain Models | `ARCHITECTURE.md` §4 | Stage 1 | M1 | `domain.module` | `[x]` | `test_domain_models.py` | Complete | ModuleId, SourceFile, Project |
+| M1-05 | Source Location Precision Models | `FEATURES.md` §3.3 | Stage 1 | M1 | `domain.module` | `[x]` | `test_domain_models.py` | Complete | File, line, col coordinates |
+| M1-06 | Import Statement Representations | `IMPORT_DISCOVERY.md` §2 | Stage 1 | M1 | `domain.import_statement`| `[x]`| `test_domain_models.py` | Complete | Direct, relative, typing |
+| M1-07 | Normalized Finding & Fingerprint | `ARCHITECTURE.md` §11 | Stage 1 | M1 | `domain.finding` | `[x]` | `test_findings_and_baselines.py`| Complete | Deterministic SHA-256 |
+| M1-08 | Contract & Policy Base Abstractions | `CONTRACTS.md`, `ARCHITECTURE.md`| Stage 1 | M1 | `domain.contract` | `[x]` | `test_domain_models.py` | Complete | BaseContract, ContractResult |
+| M1-09 | Modular Policy Models (Tach parity) | `CONTRACTS.md` §7 | Stage 1 | M1 | `domain.policy` | `[x]` | `test_domain_models.py` | Complete | depends_on, visibility |
+| M1-10 | Suppression & Baseline Models | `FEATURES.md` §10, §16 | Stage 1 | M1 | `domain.suppression` | `[x]` | `test_findings_and_baselines.py`| Complete | SuppressionManager, Baseline |
+| M1-11 | Unified Graph Model Implementation | `ARCHITECTURE.md` §7 | Stage 1 | M1 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | BFS, Tarjan SCC cycle engine |
+| M1-12 | Internal Architecture Enforcement | `TESTING_&_QUALITY.md` | Stage 1 | M1 | `tests` | `[x]` | `test_internal_architecture.py` | Complete | Decoupled domain purity |
+
+---
+
+## 5. Import Linter Parity Features (IL-xx)
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
@@ -107,7 +126,7 @@
 
 ---
 
-## 5. Tach Parity Features (TACH-xx)
+## 6. Tach Parity Features (TACH-xx)
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
@@ -152,7 +171,7 @@
 
 ---
 
-## 6. Community-Requested Features (CR-xx)
+## 7. Community-Requested Features (CR-xx)
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
@@ -185,7 +204,7 @@
 
 ---
 
-## 7. Buttress Advanced Extensions (EXT-xx)
+## 8. Buttress Advanced Extensions (EXT-xx)
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
@@ -212,7 +231,7 @@
 
 ---
 
-## 8. Stage 2 Visual UI Features (Deferred)
+## 9. Stage 2 Visual UI Features (Deferred)
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
@@ -227,6 +246,6 @@
 
 ---
 
-## 9. Verification & Maintenance Log
+## 10. Verification & Maintenance Log
 
 - **2026-11-16:** Initialized live feature tracking with 8 M0 items, 39 Import Linter parity items, 38 Tach parity items, 26 Community requests, 20 Buttress extensions, and 8 Stage 2 deferred items. Milestone 0 fully signed off. Milestone 1 implementation commencing.

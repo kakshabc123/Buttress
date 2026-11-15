@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Completed Milestone 1: Repository and Application Foundation:
+  - Configured modern PEP 517/518/621 packaging via `pyproject.toml` with setuptools backend, defining core dependencies (`click`, `rich`, `pydantic`, `grimp`, `libcst`, `tomli-w`, `pathspec`, `networkx`) and development dependencies.
+  - Established clean hexagonal package layout under `src/buttress/` (`py.typed`, `version.py`, `__main__.py`, `__init__.py`).
+  - Implemented domain exception hierarchy in `buttress.domain.exceptions` categorized by error codes (`CFG_xxx`, `SRC_xxx`, `RES_xxx`, `GRP_xxx`, `CTR_xxx`, `INF_xxx`) with resource context and actionable remediation advice.
+  - Implemented core domain models in `buttress.domain.module`: `SourceLocation`, `ModuleId` (with parent/root navigation, subpackage checking, and glob/wildcard pattern matching), `SourceFile`, `Module`, `SourceRoot`, `WorkspaceId`, and `Project`.
+  - Implemented import extraction domain representations in `buttress.domain.import_statement`: `ImportKind` (DIRECT, FROM, RELATIVE, DYNAMIC, TYPE_CHECKING, LAZY, CONDITIONAL) and `ImportStatement`.
+  - Implemented normalized finding and deterministic SHA-256 fingerprinting in `buttress.domain.finding`: `Severity` and `Finding`.
+  - Implemented contract and modular policy domain abstractions: `BaseContract`, `ContractResult`, `EvaluationSummary` in `buttress.domain.contract`, and `ModulePolicy` (Tach `depends_on`, `cannot_depend_on`, and `visibility`) in `buttress.domain.policy`.
+  - Implemented suppression and baseline models in `buttress.domain.suppression` (`SuppressionManager`, `Suppression`) and `buttress.domain.baseline` (`Baseline`, `BaselineEntry`, `BaselineComparisonResult` for gradual adoption and drift detection).
+  - Implemented pure in-memory unified dependency graph engine in `buttress.domain.graph`: `DependencyGraph`, `DependencyEdge`, `ImportSite` supporting bidirectional adjacency, transitive closures, BFS shortest-path import chains, and Tarjan's Strongly Connected Components (SCC) elementary cycle detection.
+  - Implemented application execution context in `buttress.application.context` (`ApplicationContext`).
+  - Implemented root Click CLI entrypoint in `buttress.cli.entrypoint` with global options (`--config`, `--root`, `--verbose`, `--quiet`, `--no-cache`, `--cache-dir`, `--version`) and structured console error formatting.
+  - Implemented initial Pytest integration plugin in `buttress.integrations.pytest_plugin` registering `--buttress-impact`.
+  - Created GitHub Actions CI matrix workflow in `.github/workflows/ci.yml` testing against Python 3.10–3.13 on Linux and Windows.
+  - Created 35 unit tests across `tests/unit/` verifying all models, graph algorithms, exception formatting, CLI flags, and internal architectural boundary decoupling.
 - Completed comprehensive architectural and product documentation review covering 13 specifications in `docs/`:
   - Product rules and engineering discipline (`docs/RULES.MD`).
   - High-level system overview and two-stage roadmap (`docs/OVERVIEW.md`).

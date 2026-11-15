@@ -1,0 +1,131 @@
+"""Suppression management for inline comments, configuration ignore rules, and baselines.
+
+Adheres strictly to CONTRACTS.md Section 10 and FEATURES.md Section 10.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+from dataclasses import dataclass
+from datetime import date
+from enum import Enum
+from typing import Any, Optional
+
+from buttress.domain.finding import Finding
+from buttress.domain.module import SourceLocation
+
+
+class SuppressionKind(str, Enum):
+    """Origin of the suppression directive."""
+
+    INLINE_COMMENT = "inline_comment"  # # buttress: ignore
+    CONFIG_RULE = "config_rule"        # ignore_imports in contract
+    BASELINE = "baseline"              # buttress.baseline.json
+
+
+@dataclass
+class Suppression:
+    """A single registered architectural violation suppression."""
+
+    kind: SuppressionKind
+    source_module: str
+    target_module: Optional[str] = None
+    rule_name: Optional[str] = None
+    location: Optional[SourceLocation] = None
+    reason: Optional[str] = None
+    expires: Optional[str] = None
+    is_used: bool = False
+
+    def is_expired(self, current_date: Optional[date] = None) -> bool:
+        """Check if suppression has passed its expiration date."""
+        if not self.expires:
+            return False
+        today = current_date or date.today()
+        try:
+            exp_date = date.fromisoformat(self.expires)
+            return today > exp_date
+        except ValueError:
+            return False
+
+    def matches(self, finding: Finding) -> bool:
+        """Check if this suppression applies to the given finding."""
+        if self.is_expired():
+            return False
+
+        # If rule_name is specified on suppression, it must match
+        if self.rule_name and self.rule_name != finding.rule_name:
+            return False
+
+        # Check inline location match
+        if self.kind == SuppressionKind.INLINE_COMMENT:
+            if not (self.location and finding.location):
+                return False
+            same_file = self.location.file_path == finding.location.file_path
+            same_line = self.location.line == finding.location.line
+            return same_file and same_line
+
+        # Check source module match (exact or glob pattern)
+        source = finding.import_chain[0] if finding.import_chain else finding.id
+        if not (self.source_module == source or fnmatch.fnmatch(source, self.source_module)):
+            return False
+
+        # Check target module match if target is constrained
+        if self.target_module:
+            target = finding.import_chain[-1] if len(finding.import_chain) > 1 else None
+            if not target:
+                return False
+            if not (self.target_module == target or fnmatch.fnmatch(target, self.target_module)):
+                return False
+
+        return True
+
+
+class SuppressionManager:
+    """Tracks and evaluates all active suppressions across analysis execution."""
+
+    def __init__(self, suppressions: Optional[list[Suppression]] = None) -> None:
+        self.suppressions: list[Suppression] = suppressions or []
+
+    def add(self, suppression: Suppression) -> None:
+        """Register a new suppression."""
+        self.suppressions.append(suppression)
+
+    def filter_findings(self, findings: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+        """Separate findings into active (unsuppressed) and suppressed collections.
+
+        Marks matching suppressions as is_used=True.
+        """
+        active: list[Finding] = []
+        suppressed: list[Finding] = []
+
+        for finding in findings:
+            matched = False
+            for supp in self.suppressions:
+                if supp.matches(finding):
+                    supp.is_used = True
+                    matched = True
+                    break
+            if matched:
+                suppressed.append(finding)
+            else:
+                active.append(finding)
+
+        return active, suppressed
+
+    def get_unmatched_suppressions(self) -> list[Suppression]:
+        """Return all suppressions that were never triggered during analysis."""
+        return [s for s in self.suppressions if not s.is_used]
+
+    def audit_summary(self) -> dict[str, Any]:
+        """Return audit summary of suppression usage."""
+        total = len(self.suppressions)
+        used = sum(1 for s in self.suppressions if s.is_used)
+        unmatched = total - used
+        expired = sum(1 for s in self.suppressions if s.is_expired())
+
+        return {
+            "total_suppressions": total,
+            "used_suppressions": used,
+            "unmatched_suppressions": unmatched,
+            "expired_suppressions": expired,
+        }

@@ -1,0 +1,218 @@
+"""Unit tests for core domain models."""
+
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from buttress.domain.finding import Finding, Severity
+from buttress.domain.import_statement import ImportKind, ImportStatement
+from buttress.domain.module import (
+    Module,
+    ModuleId,
+    Project,
+    SourceFile,
+    SourceLocation,
+    SourceRoot,
+)
+from buttress.domain.policy import ModulePolicy
+from buttress.domain.suppression import (
+    Suppression,
+    SuppressionKind,
+    SuppressionManager,
+)
+
+
+class TestSourceLocation:
+    def test_valid_location(self) -> None:
+        loc = SourceLocation(Path("foo/bar.py"), 10, 4, 10, 20)
+        assert loc.file_path == Path("foo/bar.py")
+        assert loc.line == 10
+        assert loc.column == 4
+        assert loc.format_coordinates() == "foo/bar.py:10:4"
+
+    def test_invalid_line_or_column(self) -> None:
+        with pytest.raises(ValueError, match="Line number must be >= 1"):
+            SourceLocation(Path("foo.py"), 0, 0)
+
+        with pytest.raises(ValueError, match="Column number must be >= 0"):
+            SourceLocation(Path("foo.py"), 1, -1)
+
+
+class TestModuleId:
+    def test_module_id_properties(self) -> None:
+        mod = ModuleId("myapp.domain.entities.user")
+        assert mod.name == "myapp.domain.entities.user"
+        assert mod.parts == ("myapp", "domain", "entities", "user")
+        assert not mod.is_root
+        assert mod.parent == ModuleId("myapp.domain.entities")
+        assert mod.root() == ModuleId("myapp")
+
+    def test_root_module(self) -> None:
+        mod = ModuleId("myapp")
+        assert mod.is_root
+        assert mod.parent is None
+        assert mod.root() == mod
+
+    def test_is_submodule_of(self) -> None:
+        user_mod = ModuleId("myapp.domain.user")
+        domain_mod = ModuleId("myapp.domain")
+        root_mod = ModuleId("myapp")
+        other_mod = ModuleId("other.pkg")
+
+        assert user_mod.is_submodule_of(domain_mod)
+        assert user_mod.is_submodule_of(root_mod)
+        assert not domain_mod.is_submodule_of(user_mod)
+        assert not user_mod.is_submodule_of(user_mod)
+        assert not user_mod.is_submodule_of(other_mod)
+
+    def test_is_sibling_of(self) -> None:
+        user_mod = ModuleId("myapp.domain.user")
+        order_mod = ModuleId("myapp.domain.order")
+        service_mod = ModuleId("myapp.services.user_service")
+
+        assert user_mod.is_sibling_of(order_mod)
+        assert order_mod.is_sibling_of(user_mod)
+        assert not user_mod.is_sibling_of(service_mod)
+        assert not user_mod.is_sibling_of(user_mod)
+
+    def test_matches_pattern(self) -> None:
+        mod = ModuleId("myapp.services.auth.jwt")
+
+        assert mod.matches_pattern("*")
+        assert mod.matches_pattern("myapp.services.auth.jwt")
+        assert mod.matches_pattern("myapp.services.auth.*")
+        assert mod.matches_pattern("myapp.**")
+        assert mod.matches_pattern("myapp.services.**")
+        assert not mod.matches_pattern("myapp.domain.*")
+        assert not mod.matches_pattern("other.**")
+
+
+class TestProjectAndModule:
+    def test_project_module_lookup(self) -> None:
+        root = Path("/repo")
+        src_file = SourceFile(
+            path=Path("/repo/src/pkg/mod.py"),
+            relative_path=Path("pkg/mod.py"),
+            module_id=ModuleId("pkg.mod"),
+            source_root=Path("/repo/src"),
+            is_package_init=False,
+        )
+        mod = Module(id=ModuleId("pkg.mod"), source_files=(src_file,))
+        project = Project(
+            root_path=root,
+            source_roots=(Path("/repo/src"),),
+            modules={"pkg.mod": mod},
+        )
+
+        assert project.contains_module("pkg.mod")
+        assert not project.contains_module("pkg.other")
+        assert project.get_module("pkg.mod") == mod
+        assert project.matching_modules("pkg.*") == [mod]
+        assert project.matching_modules("other.*") == []
+
+
+class TestModulePolicy:
+    def test_module_policy_semantics(self) -> None:
+        policy = ModulePolicy(
+            path="myapp.domain",
+            depends_on=("myapp.utils",),
+            cannot_depend_on=("myapp.infrastructure",),
+            visibility=("myapp.*",),
+        )
+
+        assert policy.matches_source("myapp.domain")
+        assert policy.matches_source("myapp.domain.models")
+        assert not policy.matches_source("myapp.services")
+
+        assert policy.allows_dependency("myapp.utils")
+        assert policy.allows_dependency("myapp.utils.helpers")
+        assert not policy.allows_dependency("myapp.infrastructure")
+        assert not policy.allows_dependency("myapp.services")
+
+        assert policy.allows_dependent("myapp.services")
+        assert not policy.allows_dependent("external.lib")
+
+
+class TestSuppression:
+    def test_inline_suppression_matching(self) -> None:
+        loc = SourceLocation(Path("src/a.py"), 15, 0)
+        supp = Suppression(
+            kind=SuppressionKind.INLINE_COMMENT,
+            source_module="pkg.a",
+            location=loc,
+            rule_name="LayerRule",
+        )
+
+        finding_matching = Finding(
+            id="f1",
+            rule_name="LayerRule",
+            contract_type="layers",
+            severity=Severity.ERROR,
+            message="Violation",
+            location=loc,
+            import_chain=("pkg.a", "pkg.b"),
+        )
+        finding_different_line = Finding(
+            id="f2",
+            rule_name="LayerRule",
+            contract_type="layers",
+            severity=Severity.ERROR,
+            message="Violation",
+            location=SourceLocation(Path("src/a.py"), 20, 0),
+            import_chain=("pkg.a", "pkg.b"),
+        )
+
+        assert supp.matches(finding_matching)
+        assert not supp.matches(finding_different_line)
+
+    def test_expiration(self) -> None:
+        past_date = (date.today() - timedelta(days=1)).isoformat()
+        future_date = (date.today() + timedelta(days=10)).isoformat()
+
+        expired_supp = Suppression(
+            kind=SuppressionKind.CONFIG_RULE,
+            source_module="pkg.a",
+            expires=past_date,
+        )
+        valid_supp = Suppression(
+            kind=SuppressionKind.CONFIG_RULE,
+            source_module="pkg.a",
+            expires=future_date,
+        )
+
+        assert expired_supp.is_expired()
+        assert not valid_supp.is_expired()
+
+    def test_suppression_manager(self) -> None:
+        supp = Suppression(
+            kind=SuppressionKind.CONFIG_RULE,
+            source_module="pkg.a",
+            target_module="pkg.b",
+        )
+        mgr = SuppressionManager([supp])
+
+        f1 = Finding(
+            id="f1",
+            rule_name="forbidden",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="err",
+            import_chain=("pkg.a", "pkg.b"),
+        )
+        f2 = Finding(
+            id="f2",
+            rule_name="forbidden",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="err",
+            import_chain=("pkg.a", "pkg.c"),
+        )
+
+        active, suppressed = mgr.filter_findings([f1, f2])
+        assert len(active) == 1
+        assert active[0].id == "f2"
+        assert len(suppressed) == 1
+        assert suppressed[0].id == "f1"
+        assert supp.is_used
+        assert len(mgr.get_unmatched_suppressions()) == 0
