@@ -22,3 +22,4 @@ class TestCliEntrypoint:
         assert "--root" in result.output
         assert "--no-cache" in result.output
         assert "--verbose" in result.output
+

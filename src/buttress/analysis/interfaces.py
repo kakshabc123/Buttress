@@ -50,3 +50,4 @@ def _extract_strings_from_sequence(value_node: ast.AST) -> list[str]:
             if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
                 symbols.append(elt.value)
     return sorted(set(symbols))
+

@@ -49,3 +49,4 @@ class TestInternalArchitectureBoundaries:
         assert __version__
         parts = __version__.split(".")
         assert len(parts) >= 3
+

@@ -78,3 +78,4 @@ class GrimpAdapter:
                 )
 
         return DependencyGraph(nodes=nodes, edges=forward_edges)
+

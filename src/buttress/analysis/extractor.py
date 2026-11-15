@@ -228,3 +228,4 @@ def extract_source_imports(
     )
 
     return visitor.imports, suppressions
+

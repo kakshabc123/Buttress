@@ -216,3 +216,4 @@ class TestSuppression:
         assert suppressed[0].id == "f1"
         assert supp.is_used
         assert len(mgr.get_unmatched_suppressions()) == 0
+

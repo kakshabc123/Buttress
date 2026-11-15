@@ -96,3 +96,4 @@ class TestDependencyGraph:
         assert data["node_count"] == 4
         assert data["edge_count"] == 3
         assert len(data["edges"]) == 3
+

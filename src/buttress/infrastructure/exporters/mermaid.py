@@ -47,3 +47,4 @@ def export_mermaid(
                 lines.append(f"    {src_id} --> {tgt_id}")
 
     return "\n".join(lines) + "\n"
+

@@ -229,3 +229,4 @@ class ButtressConfig(BaseModel):
         default_factory=dict,
         description="Environment-specific configuration profiles (e.g. ci, dev).",
     )
+

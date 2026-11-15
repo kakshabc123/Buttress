@@ -141,3 +141,4 @@ def validate_configuration_semantics(
                 resource=res_str,
                 details={"conflicting_modules": list(conflict)},
             )
+

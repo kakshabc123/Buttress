@@ -420,3 +420,4 @@ class DependencyGraph:
             "nodes": nodes_list,
             "edges": edges_list,
         }
+

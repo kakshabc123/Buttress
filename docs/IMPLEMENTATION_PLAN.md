@@ -528,3 +528,4 @@ A rigorous test pyramid following `docs/TESTING_&_QUALITY.md`:
 - **M11:** Baselines track architectural drift; pytest impact analysis selects exactly the affected test subset.
 - **M12:** Custom plugins load cleanly; pre-commit and CI/CD workflows run successfully in simulated environments.
 - **M13:** Full benchmark suite passes on 10,000+ file mock repo; zero security vulnerabilities; Stage 1 Definition of Done signed off.
+

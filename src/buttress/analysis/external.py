@@ -45,3 +45,4 @@ class ExternalDependencyResolver:
         if dists:
             return dists[0]
         return None
+

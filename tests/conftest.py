@@ -89,3 +89,4 @@ def cyclic_graph() -> DependencyGraph:
         ),
     ]
     return DependencyGraph.from_import_statements(stmts)
+

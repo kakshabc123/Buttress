@@ -69,3 +69,4 @@ class TestExporters:
         assert res["level"] == "error"
         assert res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "src/app/core.py"
         assert res["locations"][0]["physicalLocation"]["region"]["startLine"] == 42
+

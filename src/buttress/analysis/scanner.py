@@ -131,3 +131,4 @@ class ProjectScanner:
             dynamic_imports=dynamic,
             scanned_files_count=scanned_files,
         )
+

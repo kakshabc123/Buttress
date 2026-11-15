@@ -219,3 +219,4 @@ class Project:
             mod for mod in self.modules.values()
             if mod.id.matches_pattern(pattern)
         ]
+

@@ -110,3 +110,4 @@ def main() -> None:
     except Exception as exc:
         err_console.print(f"[bold red]Unexpected Internal Failure:[/bold red] {exc}")
         sys.exit(3)
+

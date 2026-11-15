@@ -67,3 +67,4 @@ class ImportStatement:
             "location": self.location.to_dict(),
             "raw_statement": self.raw_statement,
         }
+

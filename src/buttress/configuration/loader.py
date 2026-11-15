@@ -164,3 +164,4 @@ def load_config(
     validate_configuration_semantics(config, config_path=canonical_path)
 
     return config
+

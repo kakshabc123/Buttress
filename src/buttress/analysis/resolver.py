@@ -133,3 +133,4 @@ class ImportResolver:
     def is_external(self, module_name: str) -> bool:
         """Return True if module belongs to third-party distribution."""
         return self.external_resolver.is_installed_external(module_name)
+

@@ -22,3 +22,4 @@ def export_json_schema(output_path: Path) -> None:
     schema = generate_json_schema()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(schema, indent=2), encoding="utf-8")
+

@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Completed Milestone 5: Import Linter Contract Parity:
+  - Implemented `buttress.contracts.forbidden.ForbiddenContract` supporting direct and indirect reachability checks, `allow_indirect` option, pattern-based ignore rules (`ignore_imports`), and unmatched ignore detection.
+  - Implemented `buttress.contracts.protected.ProtectedContract` safeguarding internal packages from unauthorized external consumers while allowing internal package cohesion and authorized importers.
+  - Implemented `buttress.contracts.layers.LayersContract` enforcing downward-only architectural dependency flow with support for package containers, optional layers, exhaustive layer validation, composite sibling layers, upward import violations, and sibling import violations.
+  - Implemented `buttress.contracts.independence.IndependenceContract` ensuring zero direct or indirect coupling between pairwise distinct modules or module groups.
+  - Implemented `buttress.contracts.acyclic_siblings.AcyclicSiblingsContract` detecting circular dependencies between direct subpackages of a parent package using collapsed Tarjan SCC cycle detection.
+  - Implemented shared contract evaluator base infrastructure and ignore rule matching in `buttress.contracts.base` (`IgnoreRule`, `expand_module_patterns`, `create_unmatched_ignore_findings`).
+- Completed Milestone 6: Tach Module and Policy Parity:
+  - Implemented `buttress.contracts.module_policy.ModulePolicyContract` enforcing explicit module boundary declarations (`depends_on`), explicitly prohibited dependencies (`cannot_depend_on`), prohibition precedence, module visibility rules (`visibility`), and utility / unchecked module semantics.
+  - Implemented `buttress.contracts.public_interface.PublicInterfaceContract` enforcing encapsulation boundaries and restricting external consumers to declared public interface symbols and package roots (`exclusive` interfaces).
+  - Implemented central contract evaluator registry and dynamic factory in `buttress.contracts.registry.ContractRegistry`.
+  - Expanded automated unit test suite to 83 passing tests across `tests/unit/`.
 - Completed Milestone 3: Import Discovery and Analysis Engine:
   - Implemented Python source file inventory discovery in `buttress.analysis.discovery.SourceInventoryScanner` with gitignore pathspec filtering, `.py` and `.pyi` detection, and chunked SHA-256 file hashing.
   - Implemented multi-pass AST-based import extractor in `buttress.analysis.extractor.ImportExtractorVisitor` capturing direct imports, from-imports, relative imports, aliases, `if TYPE_CHECKING:` guards, dynamic imports (`importlib.import_module`, `__import__`), and conditional environment guards.

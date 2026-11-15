@@ -248,3 +248,4 @@ class TestJsonSchemaAndPrecedence:
         config, path = resolve_project_configuration(ctx)
         assert config.source_roots == ["src"]
         assert config.project_packages == ["demo"]
+

@@ -106,3 +106,4 @@ class Finding:
             "team_owner": self.team_owner,
             "fingerprint": self.fingerprint,
         }
+

@@ -57,3 +57,4 @@ def is_stdlib_module(module_name: str) -> bool:
         return False
     root_pkg = module_name.split(".")[0]
     return root_pkg in _STDLIB_MODULES or root_pkg in _BUILTIN_MODULES
+

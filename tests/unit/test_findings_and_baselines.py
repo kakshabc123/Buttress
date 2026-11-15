@@ -102,3 +102,4 @@ class TestFindingsAndFingerprints:
         restored = Baseline.from_dict(data)
         assert restored.version == baseline.version
         assert restored.contains(f.fingerprint)
+

@@ -114,3 +114,4 @@ class EvaluationSummary:
         for f in self.all_findings:
             counts[f.severity] = counts.get(f.severity, 0) + 1
         return counts
+

@@ -270,3 +270,4 @@ def helper():
         assert scan_result.graph.has_edge("demo.domain", "demo.utils")
         assert not scan_result.graph.has_edge("demo.utils", "demo.domain")
         assert scan_result.graph.direct_dependencies("demo.domain") == {"demo.utils"}
+

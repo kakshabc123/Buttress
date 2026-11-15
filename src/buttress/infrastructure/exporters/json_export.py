@@ -36,3 +36,4 @@ def export_report_json(
         "findings": [f.to_dict() for f in findings],
     }
     return json.dumps(payload, indent=indent)
+

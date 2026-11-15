@@ -109,3 +109,4 @@ def export_sarif(findings: Sequence[Finding], *, indent: int = 2) -> str:
     }
 
     return json.dumps(sarif_payload, indent=indent)
+

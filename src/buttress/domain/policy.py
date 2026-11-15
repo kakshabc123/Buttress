@@ -82,3 +82,4 @@ class ModulePolicy:
             "exclusive_interface": self.exclusive_interface,
             "domain": self.domain,
         }
+

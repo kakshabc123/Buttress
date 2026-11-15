@@ -57,3 +57,4 @@ def resolve_project_configuration(
         config.project_packages = discover_project_packages(s_paths)
 
     return config, config_file
+

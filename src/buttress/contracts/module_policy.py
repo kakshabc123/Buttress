@@ -1,0 +1,168 @@
+"""Tach-compatible modular boundary policy evaluator.
+
+Enforces explicit dependencies (depends_on, cannot_depend_on), module visibility,
+and utility/unchecked module constraints.
+Adheres strictly to CONTRACTS.md Section 7 and FEATURES.md Section 6.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Optional, Sequence
+
+from buttress.domain.contract import BaseContract, ContractResult
+from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
+from buttress.domain.graph import DependencyGraph
+from buttress.domain.policy import ModulePolicy
+
+
+class ModulePolicyContract(BaseContract):
+    """Enforces Tach-style modular boundaries across declared project modules."""
+
+    def __init__(
+        self,
+        name: str = "TachModulePolicies",
+        *,
+        policies: Sequence[ModulePolicy],
+        severity: Severity = Severity.ERROR,
+        guidance: Optional[str] = None,
+        rationale: Optional[str] = None,
+        team_owner: Optional[str] = None,
+    ) -> None:
+        super().__init__(
+            name,
+            contract_type="module_policy",
+            severity=severity,
+            guidance=guidance,
+            rationale=rationale,
+            team_owner=team_owner,
+        )
+        self.policies = tuple(policies)
+        # Index policies by path for quick lookup
+        self._policy_map = {p.path: p for p in self.policies}
+
+    def evaluate(self, graph: DependencyGraph, context: Any = None) -> ContractResult:
+        """Evaluate modular boundary rules against the dependency graph."""
+        start_time = time.time()
+        findings: list[Finding] = []
+
+        for policy in self.policies:
+            if policy.is_unchecked:
+                continue
+
+            # Find all nodes governed by this policy
+            governed_nodes = [
+                n for n in graph.nodes
+                if policy.matches_source(n)
+            ]
+
+            for src_node in sorted(governed_nodes):
+                direct_deps = graph.direct_dependencies(src_node)
+
+                for tgt_node in sorted(direct_deps):
+                    # Internal dependencies within the policy module itself are always allowed
+                    if policy.matches_source(tgt_node):
+                        continue
+
+                    edge = graph.get_edge(src_node, tgt_node)
+                    loc = edge.sites[0].location if edge and edge.sites else None
+
+                    # 1. Check cannot_depend_on (explicitly forbidden)
+                    if policy.forbids_dependency(tgt_node):
+                        fp = compute_finding_fingerprint(
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            source_module=src_node,
+                            target_module=tgt_node,
+                            relative_file_path=loc.file_path.as_posix() if loc else None,
+                        )
+                        findings.append(
+                            Finding(
+                                id=f"cannot_depend_{src_node}_{tgt_node}",
+                                rule_name=self.name,
+                                contract_type=self.contract_type,
+                                severity=self.severity,
+                                message=f"Prohibited dependency: '{src_node}' is explicitly forbidden from depending on '{tgt_node}' via cannot_depend_on.",
+                                location=loc,
+                                import_chain=(src_node, tgt_node),
+                                guidance=self.guidance or f"Remove dependency on '{tgt_node}' from '{src_node}'.",
+                                rationale=self.rationale,
+                                team_owner=self.team_owner,
+                                fingerprint=fp,
+                            )
+                        )
+                        continue
+
+                    # 2. Check depends_on (allowed dependencies)
+                    if not policy.allows_dependency(tgt_node):
+                        fp = compute_finding_fingerprint(
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            source_module=src_node,
+                            target_module=tgt_node,
+                            relative_file_path=loc.file_path.as_posix() if loc else None,
+                        )
+                        findings.append(
+                            Finding(
+                                id=f"undeclared_dep_{src_node}_{tgt_node}",
+                                rule_name=self.name,
+                                contract_type=self.contract_type,
+                                severity=self.severity,
+                                message=f"Undeclared dependency: '{src_node}' imports '{tgt_node}', which is not in its declared depends_on list.",
+                                location=loc,
+                                import_chain=(src_node, tgt_node),
+                                guidance=self.guidance or f"Add '{tgt_node}' to depends_on for module '{policy.path}' or run 'buttress sync'.",
+                                rationale=self.rationale,
+                                team_owner=self.team_owner,
+                                fingerprint=fp,
+                            )
+                        )
+
+                    # 3. Check target module's visibility constraints
+                    target_policy = self._find_matching_policy(tgt_node)
+                    if target_policy and not target_policy.allows_dependent(src_node):
+                        fp = compute_finding_fingerprint(
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            source_module=src_node,
+                            target_module=tgt_node,
+                            relative_file_path=loc.file_path.as_posix() if loc else None,
+                        )
+                        findings.append(
+                            Finding(
+                                id=f"visibility_breach_{src_node}_{tgt_node}",
+                                rule_name=self.name,
+                                contract_type=self.contract_type,
+                                severity=self.severity,
+                                message=f"Visibility violation: '{src_node}' is not permitted to import '{tgt_node}' due to visibility restrictions on '{target_policy.path}'.",
+                                location=loc,
+                                import_chain=(src_node, tgt_node),
+                                guidance=self.guidance or f"Update visibility rules for '{target_policy.path}' or decouple '{src_node}'.",
+                                rationale=self.rationale,
+                                team_owner=self.team_owner,
+                                fingerprint=fp,
+                            )
+                        )
+
+        elapsed = time.time() - start_time
+        has_error = any(f.severity == Severity.ERROR for f in findings)
+
+        return ContractResult(
+            contract_name=self.name,
+            contract_type=self.contract_type,
+            passed=not has_error,
+            findings=tuple(findings),
+            execution_time_seconds=elapsed,
+        )
+
+    def _find_matching_policy(self, module_name: str) -> Optional[ModulePolicy]:
+        """Find the most specific policy governing module_name."""
+        best_match: Optional[ModulePolicy] = None
+        best_len = -1
+        for policy in self.policies:
+            if policy.matches_source(module_name):
+                if len(policy.path) > best_len:
+                    best_match = policy
+                    best_len = len(policy.path)
+        return best_match
+

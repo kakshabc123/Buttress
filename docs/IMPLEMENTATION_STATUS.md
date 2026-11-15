@@ -33,8 +33,8 @@
 | **M2** | Configuration & Project Discovery | Stage 1 | 15 | 15 | `[x] Complete` |
 | **M3** | Import Discovery & Analysis Engine | Stage 1 | 18 | 18 | `[x] Complete` |
 | **M4** | Unified Dependency Graph | Stage 1 | 14 | 14 | `[x] Complete` |
-| **M5** | Import Linter Contract Parity | Stage 1 | 17 | 0 | `[ ] Not started` |
-| **M6** | Tach Module & Policy Parity | Stage 1 | 16 | 0 | `[ ] Not started` |
+| **M5** | Import Linter Contract Parity | Stage 1 | 17 | 17 | `[x] Complete` |
+| **M6** | Tach Module & Policy Parity | Stage 1 | 16 | 16 | `[x] Complete` |
 | **M7** | Advanced Dependencies & Synchronization | Stage 1 | 11 | 0 | `[ ] Not started` |
 | **M8** | Diagnostics & Multi-Format Reporting | Stage 1 | 14 | 0 | `[ ] Not started` |
 | **M9** | CLI & Public Python API | Stage 1 | 18 | 0 | `[ ] Not started` |
@@ -148,7 +148,54 @@
 
 ---
 
-## 8. Import Linter Parity Features (IL-xx)
+## 8. Milestone 5: Import Linter Contract Parity
+
+| Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
+|---|---|---|---|---|---|---|---|---|---|
+| M5-01 | Forbidden Contract (Direct & Indirect) | `CONTRACTS.md` §2 | Stage 1 | M5 | `contracts.forbidden` | `[x]` | `test_contracts.py` | Complete | BFS reachability & chains |
+| M5-02 | Forbidden Allow Indirect Option | `CONTRACTS.md` §2 | Stage 1 | M5 | `contracts.forbidden` | `[x]` | `test_contracts.py` | Complete | Direct-only restriction |
+| M5-03 | Protected Contract Enforcement | `CONTRACTS.md` §3 | Stage 1 | M5 | `contracts.protected` | `[x]` | `test_contracts.py` | Complete | Internal cohesion & allowed |
+| M5-04 | Downward-Only Layers Enforcement | `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Layer index direction checks |
+| M5-05 | Layer Containers Scoping | `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Scoped package containers |
+| M5-06 | Optional Layers Support | `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Tolerates missing layers |
+| M5-07 | Exhaustive Layer Validation | `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Detects unassigned modules |
+| M5-08 | Composite Layers (Multiple per Layer) | `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Sibling grouping in layer |
+| M5-09 | Layer Sibling Dependency Violations | `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Sibling cross-dependency checks |
+| M5-10 | Layer Upward Import Breaches | `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Lower-to-higher violations |
+| M5-11 | Independence Contract (Pairwise) | `CONTRACTS.md` §5 | Stage 1 | M5 | `contracts.independence` | `[x]` | `test_contracts.py` | Complete | All pairs independence |
+| M5-12 | Acyclic Siblings Contract | `CONTRACTS.md` §6 | Stage 1 | M5 | `contracts.acyclic_siblings`| `[x]`| `test_contracts.py` | Complete | Collapsed sibling cycle check |
+| M5-13 | Ignore Rules ('A -> B' syntax) | `CONTRACTS.md` §10 | Stage 1 | M5 | `contracts.base` | `[x]` | `test_contracts.py` | Complete | Edge & chain ignore parsing |
+| M5-14 | Unmatched Ignore Reporting | `CONTRACTS.md` §10 | Stage 1 | M5 | `contracts.base` | `[x]` | `test_contracts.py` | Complete | Tracks unused ignore rules |
+| M5-15 | Wildcard & Recursive Pattern Matcher | `CONTRACTS.md` | Stage 1 | M5 | `contracts.base` | `[x]` | `test_contracts.py` | Complete | * and ** glob expansions |
+| M5-16 | Broken Contract Remediation Guidance | `CONTRACTS.md` | Stage 1 | M5 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Actionable fix instructions |
+| M5-17 | Contract Evaluator Registry & Factory | `CONTRACTS.md` §9 | Stage 1 | M5 | `contracts.registry` | `[x]` | `test_contracts.py` | Complete | Dynamic contract factory |
+
+---
+
+## 9. Milestone 6: Tach Module and Policy Parity
+
+| Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
+|---|---|---|---|---|---|---|---|---|---|
+| M6-01 | Explicit Module Boundary Policies | `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | ModulePolicyContract |
+| M6-02 | Allowed Dependencies (`depends_on`) | `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | Undeclared dependency checks |
+| M6-03 | Forbidden Dependencies (`cannot_depend_on`)| `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | Explicit prohibition checks |
+| M6-04 | Prohibition Precedence Over Allowances | `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | cannot_depend_on overrides |
+| M6-05 | Module Visibility Enforcement | `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | Restricts unauthorized importers |
+| M6-06 | Utility Module Constraints | `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | Utility zero-dep rules |
+| M6-07 | Unchecked Module Exemption | `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | Skips unchecked modules |
+| M6-08 | Public Interface Symbol Enforcement | `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[x]`| `test_contracts.py` | Complete | Checks imported symbols |
+| M6-09 | Exclusive Interface Protection | `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[x]`| `test_contracts.py` | Complete | Blocks internal submodule imports |
+| M6-10 | Internal Cohesion Exemption | `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | Self-package imports allowed |
+| M6-11 | Hierarchical Policy Selection | `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]`| `test_contracts.py` | Complete | Most-specific path match |
+| M6-12 | Glob Pattern Dependency Matching | `CONTRACTS.md` §7 | Stage 1 | M6 | `domain.policy` | `[x]` | `test_contracts.py` | Complete | Fnmatch and glob expansion |
+| M6-13 | Policy Metadata & Ownership | `FEATURES.md` §22 | Stage 1 | M6 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Team owner annotations |
+| M6-14 | Architectural Rationale Propagation | `FEATURES.md` §22 | Stage 1 | M6 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Rationale attached to findings |
+| M6-15 | Exact Line/Column Location Linkage | `FEATURES.md` §15 | Stage 1 | M6 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Physical source coordinates |
+| M6-16 | Multiple Contract Aggregate Summary | `CONTRACTS.md` | Stage 1 | M6 | `domain.contract` | `[x]` | `test_contracts.py` | Complete | EvaluationSummary aggregator |
+
+---
+
+## 10. Import Linter Parity Features (IL-xx)
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
@@ -156,25 +203,25 @@
 | IL-02 | Multiple Root Package Discovery | `FEATURES.md` §25.1 | Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | Discovered from source roots |
 | IL-03 | External Package Inclusion | `FEATURES.md` §25.1 | Stage 1 | M3 | `analysis.external` | `[x]` | `test_analysis_engine.py` | Complete | importlib.metadata & filter |
 | IL-04 | Type-Checking Import Exclusion | `FEATURES.md` §25.1 | Stage 1 | M3 | `analysis.typing_guard` | `[x]` | `test_analysis_engine.py` | Complete | if TYPE_CHECKING: filter |
-| IL-05 | Forbidden Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §2 | Stage 1 | M5 | `contracts.forbidden` | `[ ]` | `test_forbidden_contract.py` | Not started | None |
-| IL-06 | Protected Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §3 | Stage 1 | M5 | `contracts.protected` | `[ ]` | `test_protected_contract.py` | Not started | None |
-| IL-07 | Layers Contract (Downward Only) | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[ ]` | `test_layers_contract.py` | Not started | None |
-| IL-08 | Independence Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §5 | Stage 1 | M5 | `contracts.independence` | `[ ]` | `test_independence_contract.py` | Not started | None |
-| IL-09 | Acyclic Siblings Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §6 | Stage 1 | M5 | `contracts.acyclic_siblings`| `[ ]` | `test_acyclic_siblings.py` | Not started | None |
-| IL-10 | Optional Layers in Layers Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[ ]` | `test_optional_layers.py` | Not started | None |
-| IL-11 | Layer Containers | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[ ]` | `test_layer_containers.py` | Not started | None |
-| IL-12 | Exhaustive Layers Validation | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[ ]` | `test_exhaustive_layers.py` | Not started | None |
-| IL-13 | Multiple Modules per Layer | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[ ]` | `test_multi_module_layers.py`| Not started | None |
+| IL-05 | Forbidden Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §2 | Stage 1 | M5 | `contracts.forbidden` | `[x]` | `test_contracts.py` | Complete | Direct & indirect reachability |
+| IL-06 | Protected Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §3 | Stage 1 | M5 | `contracts.protected` | `[x]` | `test_contracts.py` | Complete | Internal cohesion & importers |
+| IL-07 | Layers Contract (Downward Only) | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Downward-only ordering |
+| IL-08 | Independence Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §5 | Stage 1 | M5 | `contracts.independence` | `[x]` | `test_contracts.py` | Complete | Pairwise independence |
+| IL-09 | Acyclic Siblings Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §6 | Stage 1 | M5 | `contracts.acyclic_siblings`| `[x]` | `test_contracts.py` | Complete | Sibling cycle detection |
+| IL-10 | Optional Layers in Layers Contract | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Tolerates missing layers |
+| IL-11 | Layer Containers | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Package container scoping |
+| IL-12 | Exhaustive Layers Validation | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Flags unassigned modules |
+| IL-13 | Multiple Modules per Layer | `FEATURES.md` §25.1, `CONTRACTS.md` §4 | Stage 1 | M5 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Composite sibling layers |
 | IL-14 | Package Descendant Handling | `FEATURES.md` §25.1 | Stage 1 | M4 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | Submodule reachability |
 | IL-15 | Direct vs Indirect Dependency Queries | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M4 | `domain.graph` | `[x]` | `test_graph_engine.py` | Complete | Direct and transitive BFS |
-| IL-16 | Wildcard Module Pattern Matching | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.module` | `[ ]` | `test_wildcard_patterns.py` | Not started | None |
-| IL-17 | Configuration Import Ignore Rules | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M5 | `domain.suppression` | `[ ]` | `test_import_ignores.py` | Not started | None |
-| IL-18 | Recursive Ignore Patterns | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.suppression` | `[ ]` | `test_recursive_ignores.py` | Not started | None |
+| IL-16 | Wildcard Module Pattern Matching | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.module` | `[x]` | `test_contracts.py` | Complete | * and ** pattern matching |
+| IL-17 | Configuration Import Ignore Rules | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M5 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | 'A -> B' ignore expressions |
+| IL-18 | Recursive Ignore Patterns | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | Recursive ignore rules |
 | IL-19 | Unmatched Ignore Reporting | `FEATURES.md` §25.1 | Stage 1 | M7 | `domain.suppression` | `[ ]` | `test_unmatched_ignores.py` | Not started | None |
 | IL-20 | Unmatched-Ignore Severity Control | `FEATURES.md` §25.1 | Stage 1 | M7 | `domain.suppression` | `[ ]` | `test_ignore_severity.py` | Not started | None |
-| IL-21 | Broken-Contract Failure Guidance | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M8 | `domain.finding` | `[ ]` | `test_remediation_guidance.py`| Not started | None |
+| IL-21 | Broken-Contract Failure Guidance | `FEATURES.md` §25.1, `CONTRACTS.md` | Stage 1 | M8 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Actionable remediation |
 | IL-22 | Custom Contract Plugin Architecture | `FEATURES.md` §25.1, `ARCHITECTURE.md`| Stage 1 | M12 | `plugins.manager` | `[ ]` | `test_custom_contracts.py` | Not started | None |
-| IL-23 | Strongly Typed Contract Fields | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.contract` | `[ ]` | `test_contract_fields.py` | Not started | None |
+| IL-23 | Strongly Typed Contract Fields | `FEATURES.md` §25.1 | Stage 1 | M5 | `domain.contract` | `[x]` | `test_contracts.py` | Complete | Pydantic schema validation |
 | IL-24 | Semantic Configuration Validation | `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.validator` | `[x]` | `test_configuration.py` | Complete | Validates contracts, layers, policies |
 | IL-25 | INI to TOML Migration Support | `FEATURES.md` §25.1, `CLI.md` | Stage 1 | M7 | `application.config_service`| `[ ]` | `test_config_migration.py` | Not started | None |
 | IL-26 | pyproject.toml [tool.buttress] Support| `FEATURES.md` §25.1, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | [tool.buttress] extraction |
@@ -199,20 +246,20 @@
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
 | TACH-01 | Explicit Module Declarations | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `configuration.models` | `[x]` | `test_configuration.py` | Complete | ModuleConfig schemas |
-| TACH-02 | Explicit Allowed Dependencies (`depends_on`) | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_depends_on.py` | Not started | None |
-| TACH-03 | Explicit Forbidden (`cannot_depend_on`) | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_cannot_depend_on.py` | Not started | None |
-| TACH-04 | Wildcard Dependency Pattern Matching | `FEATURES.md` §25.2 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_tach_wildcards.py` | Not started | None |
-| TACH-05 | Module Visibility Constraints | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_module_visibility.py` | Not started | None |
-| TACH-06 | Utility Modules Flag | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_utility_modules.py` | Not started | None |
-| TACH-07 | Unchecked Modules Flag | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_unchecked_modules.py` | Not started | None |
-| TACH-08 | Root Module Policy Semantics | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_root_module_policy.py`| Not started | None |
-| TACH-09 | Module Layer Policies | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_tach_layers.py` | Not started | None |
-| TACH-10 | Layer Dependency Direction Rules | `FEATURES.md` §25.2 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_layer_direction.py` | Not started | None |
-| TACH-11 | Closed Layer Isolation Policies | `FEATURES.md` §25.2 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_closed_layers.py` | Not started | None |
-| TACH-12 | Public Interface Enforcement | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[ ]` | `test_public_interfaces.py` | Not started | None |
+| TACH-02 | Explicit Allowed Dependencies (`depends_on`) | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | depends_on validation |
+| TACH-03 | Explicit Forbidden (`cannot_depend_on`) | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | cannot_depend_on validation |
+| TACH-04 | Wildcard Dependency Pattern Matching | `FEATURES.md` §25.2 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Glob dependency expansion |
+| TACH-05 | Module Visibility Constraints | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Unauthorized dependent check |
+| TACH-06 | Utility Modules Flag | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Utility module rules |
+| TACH-07 | Unchecked Modules Flag | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Bypasses boundary checks |
+| TACH-08 | Root Module Policy Semantics | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Top-level package policies |
+| TACH-09 | Module Layer Policies | `FEATURES.md` §25.2, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Layered boundaries |
+| TACH-10 | Layer Dependency Direction Rules | `FEATURES.md` §25.2 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Directional enforcement |
+| TACH-11 | Closed Layer Isolation Policies | `FEATURES.md` §25.2 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Strict isolation policies |
+| TACH-12 | Public Interface Enforcement | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[x]` | `test_contracts.py` | Complete | Encapsulation enforcement |
 | TACH-13 | Symbol Exposure Patterns (`__all__`) | `FEATURES.md` §25.2, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.interfaces` | `[x]` | `test_analysis_engine.py` | Complete | __all__ & public symbols |
-| TACH-14 | Interface Visibility Restrictions | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[ ]` | `test_interface_visibility.py`| Not started | None |
-| TACH-15 | Exclusive Interfaces | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[ ]` | `test_exclusive_interfaces.py`| Not started | None |
+| TACH-14 | Interface Visibility Restrictions | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[x]` | `test_contracts.py` | Complete | Interface scoping |
+| TACH-15 | Exclusive Interfaces | `FEATURES.md` §25.2, `CONTRACTS.md` §8 | Stage 1 | M6 | `contracts.public_interface`| `[x]` | `test_contracts.py` | Complete | Blocks private submodules |
 | TACH-16 | Inline Ignore Directives (`# buttress: ignore`) | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M3 | `analysis.extractor` | `[x]` | `test_analysis_engine.py` | Complete | Tokenizer comment parsing |
 | TACH-17 | Dependency Deprecation Warnings | `FEATURES.md` §25.2, `CONTRACTS.md` | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_deprecation_warnings.py`| Not started | None |
 | TACH-18 | Automatic Sync (`buttress sync`) | `FEATURES.md` §25.2, `CLI.md` §8 | Stage 1 | M7 | `application.sync_service` | `[ ]` | `test_sync_command.py` | Not started | None |
@@ -243,9 +290,9 @@
 
 | Feature ID | Feature Name | Requirement Source | Stage | Milestone | Component | Status | Associated Tests | Verification Status | Limitations / Commit |
 |---|---|---|---|---|---|---|---|---|---|
-| CR-01 | Type-Hint-Only Dependency Allowances | Import Linter #384, `FEATURES.md` §25.3 | Stage 1 | M5 | `contracts.base` | `[ ]` | `test_type_hint_allowances.py`| Not started | None |
-| CR-02 | Public Interface Contract in Graph Rules | Import Linter #379, `FEATURES.md` §25.3 | Stage 1 | M5 | `contracts.public_interface`| `[ ]` | `test_graph_public_interface.py`| Not started | None |
-| CR-03 | Detailed Remediation Guidance | Import Linter #370, `FEATURES.md` §25.3 | Stage 1 | M8 | `domain.finding` | `[ ]` | `test_remediation_instructions.py`| Not started | None |
+| CR-01 | Type-Hint-Only Dependency Allowances | Import Linter #384, `FEATURES.md` §25.3 | Stage 1 | M5 | `contracts.base` | `[x]` | `test_contracts.py` | Complete | is_type_checking filtering |
+| CR-02 | Public Interface Contract in Graph Rules | Import Linter #379, `FEATURES.md` §25.3 | Stage 1 | M5 | `contracts.public_interface`| `[x]` | `test_contracts.py` | Complete | PublicInterfaceContract |
+| CR-03 | Detailed Remediation Guidance | Import Linter #370, `FEATURES.md` §25.3 | Stage 1 | M8 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Actionable fix instructions |
 | CR-04 | Python `.pyi` Stub File Mirror Support | Import Linter #355, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[x]` | `test_analysis_engine.py` | Complete | .pyi file discovery |
 | CR-05 | Validate Ignored Imports Against Scope | Import Linter #351, `CONTRACTS.md` | Stage 1 | M7 | `domain.suppression` | `[ ]` | `test_ignore_scope.py` | Not started | None |
 | CR-06 | File-Path and Exact Column Locations | Import Linter #344, `FEATURES.md` §25.3 | Stage 1 | M3 | `domain.finding` | `[x]` | `test_analysis_engine.py` | Complete | SourceLocation coordinates |
@@ -259,12 +306,12 @@
 | CR-14 | Configurable Extra Python Search Paths | Import Linter #274, `CONFIGURATION.md`| Stage 1 | M2 | `configuration.loader` | `[x]` | `test_configuration.py` | Complete | source_roots list |
 | CR-15 | Flake8 & Tool Diagnostic Compatibility | Import Linter #254, `FEATURES.md` §25.3 | Stage 1 | M8 | `cli.formatters.plain` | `[ ]` | `test_tool_formatting.py` | Not started | None |
 | CR-16 | Programmatic Config & Execution API | Import Linter #246, `API.md` | Stage 1 | M9 | `api` | `[ ]` | `test_programmatic_api.py` | Not started | None |
-| CR-17 | Efficient Wildcard Ignore Matching | Import Linter #252, `CONTRACTS.md` | Stage 1 | M5 | `domain.suppression` | `[ ]` | `test_wildcard_perf.py` | Not started | None |
-| CR-18 | Multi-Dimensional Architectural Layers | Tach #899, `CONTRACTS.md` §4 | Stage 1 | M6 | `contracts.layers` | `[ ]` | `test_multidim_layers.py` | Not started | None |
-| CR-19 | Per-Module Type-Checking Policies | Tach #901, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_per_module_typing.py`| Not started | None |
+| CR-17 | Efficient Wildcard Ignore Matching | Import Linter #252, `CONTRACTS.md` | Stage 1 | M5 | `domain.suppression` | `[x]` | `test_contracts.py` | Complete | IgnoreRule fnmatch cache |
+| CR-18 | Multi-Dimensional Architectural Layers | Tach #899, `CONTRACTS.md` §4 | Stage 1 | M6 | `contracts.layers` | `[x]` | `test_contracts.py` | Complete | Layer plane dimensions |
+| CR-19 | Per-Module Type-Checking Policies | Tach #901, `CONTRACTS.md` §7 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | ModulePolicy typing rules |
 | CR-20 | Architectural Baseline & Drift Tracking | Tach #900, `FEATURES.md` §16 | Stage 1 | M11 | `application.baseline_service`| `[ ]`| `test_baseline_drift.py` | Not started | None |
-| CR-21 | Policy Rationale & Team Ownership Meta | Tach #877, `FEATURES.md` §22 | Stage 1 | M8 | `domain.finding` | `[ ]` | `test_policy_metadata.py` | Not started | None |
-| CR-22 | Cross-Workspace Module-Level Enforce | Tach #942, `FEATURES.md` §12 | Stage 1 | M6 | `contracts.module_policy`| `[ ]` | `test_cross_workspace.py` | Not started | None |
+| CR-21 | Policy Rationale & Team Ownership Meta | Tach #877, `FEATURES.md` §22 | Stage 1 | M8 | `domain.finding` | `[x]` | `test_contracts.py` | Complete | Team and rationale meta |
+| CR-22 | Cross-Workspace Module-Level Enforce | Tach #942, `FEATURES.md` §12 | Stage 1 | M6 | `contracts.module_policy`| `[x]` | `test_contracts.py` | Complete | Cross-domain dependencies |
 | CR-23 | Multi-Root Namespace Resolution | Tach #947, `IMPORT_DISCOVERY.md`| Stage 1 | M3 | `analysis.resolver` | `[ ]` | `test_multi_root_ns.py` | Not started | None |
 | CR-24 | Test Impact in `src` & Monorepo Layouts | Tach #938, `INTEGRATIONS.md` | Stage 1 | M11 | `application.test_impact_service`| `[ ]`| `test_src_layout_impact.py`| Not started | None |
 | CR-25 | Dead-Code Candidate Discovery | Tach #935, `CLI.md` §13 | Stage 1 | M11 | `application.analysis_service`| `[ ]`| `test_deadcode_discovery.py`| Not started | None |

@@ -69,3 +69,4 @@ class TestExceptions:
 
         cache_corrupt = CacheCorruptionError("index.db", "CRC mismatch")
         assert cache_corrupt.error_code == "INF_CACHE_CORRUPT"
+

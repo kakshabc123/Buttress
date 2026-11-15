@@ -513,3 +513,4 @@ class VcsError(InfrastructureError):
             details={"command": command, "reason": reason},
             remediation="Ensure git is installed and the repository has a valid git history.",
         )
+

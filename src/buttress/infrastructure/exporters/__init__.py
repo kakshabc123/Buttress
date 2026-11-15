@@ -15,3 +15,4 @@ __all__ = [
     "export_report_json",
     "export_sarif",
 ]
+

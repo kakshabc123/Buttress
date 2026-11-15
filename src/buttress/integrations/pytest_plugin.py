@@ -38,3 +38,4 @@ def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
 
     # In Milestone 11, this delegates to TestImpactService.
     # If not active or no changed files, keep items intact.
+

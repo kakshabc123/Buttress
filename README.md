@@ -126,3 +126,4 @@ Full architectural specifications and guides are available in [`docs/`](docs/):
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) for details.
+

@@ -141,3 +141,4 @@ def discover_project_packages(source_roots: list[Path]) -> list[str]:
                 packages.add(child.stem)
 
     return sorted(packages)
+

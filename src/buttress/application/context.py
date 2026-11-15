@@ -40,3 +40,4 @@ class ApplicationContext:
     def elapsed_time(self) -> float:
         """Seconds elapsed since context initialization."""
         return time.time() - self.start_time
+
