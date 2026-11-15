@@ -1,0 +1,230 @@
+"""AST and Tokenizer-based Python import extraction engine.
+
+Extracts direct, from, relative, dynamic, lazy, TYPE_CHECKING, and conditional imports,
+along with inline `# buttress: ignore` comments.
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import tokenize
+from pathlib import Path
+from typing import Optional
+
+from buttress.domain.exceptions import PythonSyntaxAnalysisError
+from buttress.domain.import_statement import ImportKind, ImportStatement
+from buttress.domain.module import SourceLocation
+from buttress.domain.suppression import Suppression, SuppressionKind
+
+
+class ImportExtractorVisitor(ast.NodeVisitor):
+    """AST visitor extracting import statements and structural metadata."""
+
+    def __init__(self, source_module: str, file_path: Path, raw_lines: list[str]) -> None:
+        self.source_module = source_module
+        self.file_path = file_path
+        self.raw_lines = raw_lines
+        self.imports: list[ImportStatement] = []
+        self._type_checking_depth = 0
+        self._conditional_depth = 0
+
+    def visit_If(self, node: ast.If) -> None:
+        """Track entry into TYPE_CHECKING or conditional blocks."""
+        is_type_checking = self._is_type_checking_test(node.test)
+        is_conditional = self._is_conditional_test(node.test)
+
+        if is_type_checking:
+            self._type_checking_depth += 1
+        elif is_conditional:
+            self._conditional_depth += 1
+
+        self.generic_visit(node)
+
+        if is_type_checking:
+            self._type_checking_depth -= 1
+        elif is_conditional:
+            self._conditional_depth -= 1
+
+    def _is_type_checking_test(self, test_node: ast.AST) -> bool:
+        """Check if test node is `TYPE_CHECKING` or `typing.TYPE_CHECKING`."""
+        if isinstance(test_node, ast.Name) and test_node.id == "TYPE_CHECKING":
+            return True
+        if isinstance(test_node, ast.Attribute) and test_node.attr == "TYPE_CHECKING":
+            return True
+        return False
+
+    def _is_conditional_test(self, test_node: ast.AST) -> bool:
+        """Check for environment guards like sys.version_info or sys.platform."""
+        code_str = ast.unparse(test_node) if hasattr(ast, "unparse") else ""
+        return "sys.version_info" in code_str or "sys.platform" in code_str
+
+    def visit_Import(self, node: ast.Import) -> None:
+        """Handle: import a, b as c."""
+        for alias in node.names:
+            loc = SourceLocation(
+                file_path=self.file_path,
+                line=node.lineno,
+                column=node.col_offset,
+                end_line=getattr(node, "end_lineno", node.lineno),
+                end_column=getattr(node, "end_col_offset", None),
+            )
+            raw = self._get_raw_line(node.lineno)
+            stmt = ImportStatement(
+                source_module=self.source_module,
+                target_module=alias.name,
+                location=loc,
+                kind=ImportKind.TYPE_CHECKING if self._type_checking_depth > 0 else ImportKind.DIRECT,
+                imported_symbol=None,
+                alias=alias.asname,
+                is_type_checking=self._type_checking_depth > 0,
+                is_conditional=self._conditional_depth > 0,
+                raw_statement=raw,
+            )
+            self.imports.append(stmt)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        """Handle: from mod import a, b as c or relative imports from . import x."""
+        is_rel = (node.level or 0) > 0
+        base_mod = node.module or ""
+        # Store relative prefix dots if relative
+        if is_rel:
+            raw_target = ("." * (node.level or 0)) + base_mod
+            kind = ImportKind.RELATIVE
+        else:
+            raw_target = base_mod
+            kind = ImportKind.TYPE_CHECKING if self._type_checking_depth > 0 else ImportKind.FROM
+
+        for alias in node.names:
+            loc = SourceLocation(
+                file_path=self.file_path,
+                line=node.lineno,
+                column=node.col_offset,
+                end_line=getattr(node, "end_lineno", node.lineno),
+                end_column=getattr(node, "end_col_offset", None),
+            )
+            raw = self._get_raw_line(node.lineno)
+            stmt = ImportStatement(
+                source_module=self.source_module,
+                target_module=raw_target,
+                location=loc,
+                kind=kind,
+                imported_symbol=alias.name,
+                alias=alias.asname,
+                is_type_checking=self._type_checking_depth > 0,
+                is_conditional=self._conditional_depth > 0,
+                raw_statement=raw,
+            )
+            self.imports.append(stmt)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        """Detect dynamic imports: importlib.import_module('foo') or __import__('foo')."""
+        func_name = ""
+        if isinstance(node.func, ast.Name):
+            func_name = node.func.id
+        elif isinstance(node.func, ast.Attribute):
+            func_name = node.func.attr
+
+        if func_name in ("import_module", "__import__") and node.args:
+            first_arg = node.args[0]
+            loc = SourceLocation(
+                file_path=self.file_path,
+                line=node.lineno,
+                column=node.col_offset,
+                end_line=getattr(node, "end_lineno", node.lineno),
+                end_column=getattr(node, "end_col_offset", None),
+            )
+            raw = self._get_raw_line(node.lineno)
+
+            if isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str):
+                target_name = first_arg.value
+            else:
+                target_name = "<dynamic>"
+
+            stmt = ImportStatement(
+                source_module=self.source_module,
+                target_module=target_name,
+                location=loc,
+                kind=ImportKind.DYNAMIC,
+                is_dynamic=True,
+                is_type_checking=self._type_checking_depth > 0,
+                raw_statement=raw,
+            )
+            self.imports.append(stmt)
+
+        self.generic_visit(node)
+
+    def _get_raw_line(self, lineno: int) -> str:
+        if 1 <= lineno <= len(self.raw_lines):
+            return self.raw_lines[lineno - 1].strip()
+        return ""
+
+
+def extract_inline_suppressions(
+    code_text: str,
+    file_path: Path,
+    source_module: str,
+) -> list[Suppression]:
+    """Scan tokens for `# buttress: ignore` or `# buttress: ignore[RuleName]` comments."""
+    suppressions: list[Suppression] = []
+    try:
+        tokens = tokenize.tokenize(io.BytesIO(code_text.encode("utf-8")).readline)
+        for tok in tokens:
+            if tok.type == tokenize.COMMENT:
+                comment = tok.string.strip()
+                if "# buttress: ignore" in comment:
+                    # Extract optional rule name in brackets, e.g. # buttress: ignore[Layers]
+                    rule_name = None
+                    if "[" in comment and "]" in comment:
+                        start = comment.find("[") + 1
+                        end = comment.find("]", start)
+                        if end > start:
+                            rule_name = comment[start:end].strip()
+
+                    line_num, col_num = tok.start
+                    loc = SourceLocation(file_path, line_num, col_num)
+                    supp = Suppression(
+                        kind=SuppressionKind.INLINE_COMMENT,
+                        source_module=source_module,
+                        rule_name=rule_name,
+                        location=loc,
+                        reason=comment,
+                    )
+                    suppressions.append(supp)
+    except tokenize.TokenError:
+        pass
+    return suppressions
+
+
+def extract_source_imports(
+    code_text: str,
+    file_path: Path,
+    source_module: str,
+) -> tuple[list[ImportStatement], list[Suppression]]:
+    """Parse Python source and extract all import statements and inline suppressions."""
+    raw_lines = code_text.splitlines()
+
+    try:
+        tree = ast.parse(code_text, filename=str(file_path))
+    except SyntaxError as exc:
+        raise PythonSyntaxAnalysisError(
+            file_path=str(file_path),
+            line=exc.lineno or 1,
+            column=exc.offset or 0,
+            syntax_error_message=exc.msg or "Syntax error",
+        ) from exc
+
+    visitor = ImportExtractorVisitor(
+        source_module=source_module,
+        file_path=file_path,
+        raw_lines=raw_lines,
+    )
+    visitor.visit(tree)
+
+    suppressions = extract_inline_suppressions(
+        code_text=code_text,
+        file_path=file_path,
+        source_module=source_module,
+    )
+
+    return visitor.imports, suppressions

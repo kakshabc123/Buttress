@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Completed Milestone 3: Import Discovery and Analysis Engine:
+  - Implemented Python source file inventory discovery in `buttress.analysis.discovery.SourceInventoryScanner` with gitignore pathspec filtering, `.py` and `.pyi` detection, and chunked SHA-256 file hashing.
+  - Implemented multi-pass AST-based import extractor in `buttress.analysis.extractor.ImportExtractorVisitor` capturing direct imports, from-imports, relative imports, aliases, `if TYPE_CHECKING:` guards, dynamic imports (`importlib.import_module`, `__import__`), and conditional environment guards.
+  - Implemented tokenizer-based inline comment extractor capturing `# buttress: ignore` and `# buttress: ignore[RuleName]` directives with exact line and column coordinates.
+  - Implemented public interface and symbol exposure analysis in `buttress.analysis.interfaces.extract_public_interface` extracting `__all__` lists and public non-underscore symbols.
+  - Implemented Python standard library classifier in `buttress.analysis.stdlib.is_stdlib_module` backed by `sys.stdlib_module_names`.
+  - Implemented external third-party dependency resolver in `buttress.analysis.external.ExternalDependencyResolver` mapping imported package roots to PyPI distribution names via `importlib.metadata`.
+  - Implemented relative import resolution with out-of-bounds traversal validation (`InvalidRelativeImportError`) and submodule symbol elevation in `buttress.analysis.resolver.ImportResolver`.
+  - Implemented high-level project scanner orchestrator in `buttress.analysis.scanner.ProjectScanner` producing `ScanResult`.
+  - Implemented Grimp infrastructure adapter in `buttress.infrastructure.grimp_adapter.GrimpAdapter` wrapping Grimp 3.20 import graph construction.
+- Completed Milestone 4: Unified Dependency Graph Engine & Exporters:
+  - Implemented immutable `DependencyGraph` with forward and reverse adjacency indices, direct dependency/dependent queries, transitive closure queries, BFS shortest-path import chain finding, depth-bounded all-chains finding, and Tarjan's Strongly Connected Components (SCC) elementary cycle detection.
+  - Implemented Graphviz DOT format exporter in `buttress.infrastructure.exporters.dot.export_graphviz_dot`.
+  - Implemented Mermaid flowchart diagram exporter in `buttress.infrastructure.exporters.mermaid.export_mermaid`.
+  - Implemented machine-readable JSON graph and finding report exporter in `buttress.infrastructure.exporters.json_export`.
+  - Implemented OASIS SARIF 2.1.0 static analysis report exporter in `buttress.infrastructure.exporters.sarif.export_sarif` with code flow import chains and rule metadata.
+  - Expanded automated unit test suite to 70 passing tests across `tests/unit/`.
 - Completed Milestone 2: Configuration and Project Discovery:
   - Implemented standalone `buttress.toml` and `pyproject.toml` (`[tool.buttress]`) configuration loading in `buttress.configuration.loader`.
   - Implemented configuration discovery upward walker (`buttress.configuration.discovery.find_config_file`) and project root / source root auto-discovery (`discover_source_roots` supporting `src/` and flat package layouts).

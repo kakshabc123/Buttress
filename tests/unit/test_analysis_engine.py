@@ -1,0 +1,272 @@
+"""Unit tests for the Python import discovery and static analysis engine."""
+
+from pathlib import Path
+
+import pytest
+
+from buttress.analysis.discovery import SourceInventoryScanner
+from buttress.analysis.external import ExternalDependencyResolver
+from buttress.analysis.extractor import extract_inline_suppressions, extract_source_imports
+from buttress.analysis.interfaces import extract_public_interface
+from buttress.analysis.resolver import ImportResolver
+from buttress.analysis.scanner import ProjectScanner
+from buttress.analysis.stdlib import is_stdlib_module
+from buttress.configuration.models import ButtressConfig
+from buttress.domain.exceptions import InvalidRelativeImportError, PythonSyntaxAnalysisError
+from buttress.domain.import_statement import ImportKind, ImportStatement
+from buttress.domain.module import Module, ModuleId, Project, SourceLocation
+
+
+class TestStdlibAndExternalClassifiers:
+    def test_stdlib_detection(self) -> None:
+        assert is_stdlib_module("sys")
+        assert is_stdlib_module("os")
+        assert is_stdlib_module("os.path")
+        assert is_stdlib_module("pathlib")
+        assert is_stdlib_module("ast")
+        assert is_stdlib_module("json")
+        assert is_stdlib_module("typing")
+        assert is_stdlib_module("collections.abc")
+
+        assert not is_stdlib_module("myapp")
+        assert not is_stdlib_module("click")
+        assert not is_stdlib_module("pydantic")
+        assert not is_stdlib_module("non_existent_module_xyz")
+
+    def test_external_distribution_resolver(self) -> None:
+        resolver = ExternalDependencyResolver()
+        # In this Python test environment, click and pydantic are installed
+        assert resolver.is_installed_external("click")
+        assert resolver.is_installed_external("pydantic")
+        assert not resolver.is_installed_external("myapp_custom_local")
+
+
+class TestSourceImportExtractor:
+    def test_extract_direct_and_from_imports(self, tmp_path: Path) -> None:
+        code = """
+import os
+import sys as system
+from pathlib import Path
+from math import sqrt as square_root, pi
+"""
+        py_file = tmp_path / "sample.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        imports, suppressions = extract_source_imports(code, py_file, "myapp.sample")
+        assert len(imports) == 5
+        targets = [i.target_module for i in imports]
+        assert "os" in targets
+        assert "sys" in targets
+        assert "pathlib" in targets
+        assert "math" in targets
+
+        # Check alias
+        sys_imp = next(i for i in imports if i.target_module == "sys")
+        assert sys_imp.alias == "system"
+
+        # Check imported symbols
+        math_imps = [i for i in imports if i.target_module == "math"]
+        syms = {i.imported_symbol for i in math_imps}
+        assert syms == {"sqrt", "pi"}
+
+    def test_extract_type_checking_imports(self, tmp_path: Path) -> None:
+        code = """
+import typing
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import myapp.types
+    from myapp.models import User
+"""
+        py_file = tmp_path / "typing_sample.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        imports, _ = extract_source_imports(code, py_file, "myapp.typing_sample")
+        tc_imports = [i for i in imports if i.is_type_checking]
+        assert len(tc_imports) == 2
+        tc_targets = {i.target_module for i in tc_imports}
+        assert "myapp.types" in tc_targets
+        assert "myapp.models" in tc_targets
+
+    def test_extract_dynamic_imports(self, tmp_path: Path) -> None:
+        code = """
+import importlib
+
+mod = importlib.import_module("myapp.plugins.foo")
+dyn = __import__("myapp.dynamic")
+"""
+        py_file = tmp_path / "dynamic_sample.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        imports, _ = extract_source_imports(code, py_file, "myapp.dynamic_sample")
+        dyn_imports = [i for i in imports if i.is_dynamic]
+        assert len(dyn_imports) == 2
+        targets = {i.target_module for i in dyn_imports}
+        assert "myapp.plugins.foo" in targets
+        assert "myapp.dynamic" in targets
+
+    def test_syntax_error_raises_exception(self, tmp_path: Path) -> None:
+        code = "def invalid_python(:\n    pass\n"
+        py_file = tmp_path / "invalid.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        with pytest.raises(PythonSyntaxAnalysisError):
+            extract_source_imports(code, py_file, "myapp.invalid")
+
+    def test_extract_inline_suppressions(self, tmp_path: Path) -> None:
+        code = """
+from myapp.infra import db  # buttress: ignore
+from myapp.api import routes  # buttress: ignore[LayersContract]
+"""
+        py_file = tmp_path / "supp_sample.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        supps = extract_inline_suppressions(code, py_file, "myapp.supp_sample")
+        assert len(supps) == 2
+        assert supps[0].location.line == 2
+        assert supps[0].rule_name is None
+        assert supps[1].location.line == 3
+        assert supps[1].rule_name == "LayersContract"
+
+
+class TestPublicInterfaceExtractor:
+    def test_extract_all_list(self, tmp_path: Path) -> None:
+        code = """
+__all__ = ["PublicClass", "public_func"]
+
+class PublicClass:
+    pass
+
+class InternalClass:
+    pass
+
+def public_func():
+    pass
+"""
+        py_file = tmp_path / "interfaces.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        symbols = extract_public_interface(code, py_file)
+        assert symbols == ["PublicClass", "public_func"]
+
+    def test_extract_fallback_public_symbols(self, tmp_path: Path) -> None:
+        code = """
+class MyClass:
+    pass
+
+def helper():
+    pass
+
+def _private_func():
+    pass
+
+CONST = 10
+_INTERNAL_CONST = 20
+"""
+        py_file = tmp_path / "fallback_interfaces.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        symbols = extract_public_interface(code, py_file)
+        assert "MyClass" in symbols
+        assert "helper" in symbols
+        assert "CONST" in symbols
+        assert "_private_func" not in symbols
+        assert "_INTERNAL_CONST" not in symbols
+
+
+class TestImportResolver:
+    def test_resolve_relative_imports(self) -> None:
+        # Create a mock project with modules
+        mod_user = Module(id=ModuleId("pkg.domain.user"))
+        mod_model = Module(id=ModuleId("pkg.domain.model"))
+        mod_init = Module(id=ModuleId("pkg.domain"), is_package=True)
+        project = Project(
+            root_path=Path("/repo"),
+            source_roots=(Path("/repo/src"),),
+            modules={
+                "pkg.domain.user": mod_user,
+                "pkg.domain.model": mod_model,
+                "pkg.domain": mod_init,
+            },
+        )
+        resolver = ImportResolver(project)
+
+        loc = SourceLocation(Path("src/pkg/domain/user.py"), 5, 0)
+        # In pkg.domain.user: 'from .model import Model'
+        stmt = ImportStatement(
+            source_module="pkg.domain.user",
+            target_module=".model",
+            location=loc,
+            kind=ImportKind.RELATIVE,
+            imported_symbol="Model",
+        )
+
+        resolved = resolver.resolve(stmt)
+        assert resolved.target_module == "pkg.domain.model"
+        assert resolved.imported_symbol == "Model"
+
+    def test_relative_import_out_of_bounds_raises_error(self) -> None:
+        mod = Module(id=ModuleId("pkg.user"))
+        project = Project(
+            root_path=Path("/repo"),
+            source_roots=(Path("/repo/src"),),
+            modules={"pkg.user": mod},
+        )
+        resolver = ImportResolver(project)
+
+        loc = SourceLocation(Path("src/pkg/user.py"), 1, 0)
+        # Attempt to go 3 levels up from pkg.user (depth 2)
+        stmt = ImportStatement(
+            source_module="pkg.user",
+            target_module="...outside",
+            location=loc,
+            kind=ImportKind.RELATIVE,
+        )
+
+        with pytest.raises(InvalidRelativeImportError):
+            resolver.resolve(stmt)
+
+
+class TestProjectScannerIntegration:
+    def test_full_project_scan(self, tmp_path: Path) -> None:
+        # Setup synthetic project layout
+        src = tmp_path / "src"
+        src.mkdir()
+        pkg = src / "demo"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        domain = pkg / "domain.py"
+        domain.write_text(
+            """
+import os
+from demo.utils import helper
+
+class Entity:
+    pass
+""",
+            encoding="utf-8",
+        )
+
+        utils = pkg / "utils.py"
+        utils.write_text(
+            """
+def helper():
+    return 42
+""",
+            encoding="utf-8",
+        )
+
+        config = ButtressConfig(source_roots=["src"])
+        scanner = ProjectScanner()
+        scan_result = scanner.scan(tmp_path, config)
+
+        assert scan_result.scanned_files_count == 3
+        assert scan_result.project.contains_module("demo")
+        assert scan_result.project.contains_module("demo.domain")
+        assert scan_result.project.contains_module("demo.utils")
+
+        # Verify dependency edge in the graph
+        assert scan_result.graph.has_edge("demo.domain", "demo.utils")
+        assert not scan_result.graph.has_edge("demo.utils", "demo.domain")
+        assert scan_result.graph.direct_dependencies("demo.domain") == {"demo.utils"}
