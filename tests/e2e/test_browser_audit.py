@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Generator
 
 import pytest
+
+pytest.importorskip("playwright", reason="playwright is required for live browser E2E tests")
 from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
 from buttress.api.project import Project
