@@ -1,0 +1,140 @@
+/**
+ * Buttress Stage 2 Visual Platform Application Bootstrap
+ */
+import { API } from "./api.js";
+import { store } from "./state.js";
+import { updateInspector } from "./graph/inspector.js";
+
+import { renderOverview } from "./views/overview.js";
+import { renderArchitecture } from "./views/architecture.js";
+import { renderDependencies } from "./views/dependencies.js";
+import { renderContracts } from "./views/contracts.js";
+import { renderViolations } from "./views/violations.js";
+import { renderTestImpact } from "./views/test_impact.js";
+import { renderBaselines } from "./views/baselines.js";
+import { renderReports } from "./views/reports.js";
+import { renderHealth } from "./views/health.js";
+import { renderRemediation } from "./views/remediation.js";
+import { renderSettings } from "./views/settings.js";
+
+const views = {
+  overview: renderOverview,
+  architecture: renderArchitecture,
+  dependencies: renderDependencies,
+  contracts: renderContracts,
+  violations: renderViolations,
+  impact: renderTestImpact,
+  baselines: renderBaselines,
+  reports: renderReports,
+  health: renderHealth,
+  remediation: renderRemediation,
+  settings: renderSettings,
+};
+
+async function init() {
+  try {
+    // 1. Initial Project Fetch
+    const project = await API.getProject();
+    store.set({ project });
+
+    // Update Header
+    document.getElementById("project-name-display").textContent = project.project_name;
+    document.getElementById("project-root-display").textContent = project.project_root;
+
+    // 2. Setup Inspector Initial State
+    const inspectorEl = document.getElementById("inspector-panel");
+    updateInspector(inspectorEl, null);
+
+    // 3. Setup Navigation
+    setupNavigation();
+
+    // 4. Setup Global Actions
+    setupActions();
+
+    // 5. Initial View Render (Overview)
+    switchView("overview");
+
+  } catch (err) {
+    console.error("Initialization failed:", err);
+    document.getElementById("workspace-container").innerHTML = `
+      <div style="padding: 40px; color: var(--color-err); font-size: 14px;">
+        <strong>Initialization Error:</strong> ${err.message}
+      </div>
+    `;
+  }
+}
+
+function setupNavigation() {
+  const navButtons = document.querySelectorAll(".nav-item");
+  navButtons.forEach(btn => {
+    btn.addEventListener("click", () => {
+      const view = btn.getAttribute("data-view");
+      if (view) switchView(view);
+    });
+  });
+}
+
+function setupActions() {
+  const btnScan = document.getElementById("btn-global-scan");
+  if (btnScan) {
+    btnScan.addEventListener("click", async () => {
+      btnScan.innerHTML = `<span>Scanning...</span>`;
+      try {
+        await API.triggerScan(true);
+        const project = await API.getProject();
+        store.set({ project });
+        const currentView = store.get("activeView");
+        switchView(currentView);
+      } catch (err) {
+        alert(`Scan failed: ${err.message}`);
+      } finally {
+        btnScan.innerHTML = `
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+          <span>Re-scan</span>
+        `;
+      }
+    });
+  }
+
+  // Keyboard shortcut: 'R' to rescan, '1'-'9' to switch views
+  window.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") {
+      return;
+    }
+    if (e.key === "r" || e.key === "R") {
+      if (btnScan) btnScan.click();
+    }
+  });
+}
+
+async function handleSelectModule(moduleId) {
+  try {
+    const details = await API.getModuleDetails(moduleId);
+    store.set({ selectedModule: moduleId, selectedModuleDetails: details });
+    const inspectorEl = document.getElementById("inspector-panel");
+    updateInspector(inspectorEl, details);
+  } catch (err) {
+    console.error("Failed to inspect module:", err);
+  }
+}
+
+function switchView(viewName) {
+  if (!views[viewName]) return;
+
+  // Update active sidebar nav button
+  document.querySelectorAll(".nav-item").forEach(btn => {
+    btn.classList.toggle("active", btn.getAttribute("data-view") === viewName);
+  });
+
+  store.set({ activeView: viewName });
+
+  const container = document.getElementById("workspace-container");
+  container.innerHTML = "";
+  container.className = "view-container active";
+
+  views[viewName](container, handleSelectModule);
+}
+
+// Start application on DOM ready
+document.addEventListener("DOMContentLoaded", init);
+
