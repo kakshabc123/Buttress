@@ -91,6 +91,16 @@ class Finding:
             return self.location.format_coordinates()
         return ""
 
+    @property
+    def source_module(self) -> str:
+        """Source module initiating the import chain."""
+        return self.import_chain[0] if self.import_chain else ""
+
+    @property
+    def target_module(self) -> str:
+        """Target module terminating the import chain."""
+        return self.import_chain[-1] if len(self.import_chain) > 1 else ""
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize finding to dictionary for JSON reports and SARIF conversion."""
         return {

@@ -5,11 +5,13 @@ Queries importlib.metadata to associate imported modules with installed distribu
 
 from __future__ import annotations
 
+import functools
 import sys
 from importlib import metadata
 from typing import Optional
 
 
+@functools.lru_cache(maxsize=1)
 def get_distribution_map() -> dict[str, list[str]]:
     """Return mapping of top-level import package name to distribution name(s).
 
@@ -21,6 +23,9 @@ def get_distribution_map() -> dict[str, list[str]]:
             mapping = dict(metadata.packages_distributions())
         except Exception:
             mapping = {}
+
+    if mapping:
+        return mapping
 
     # Python 3.10 stdlib packages_distributions() only checked top_level.txt,
     # which is omitted by modern wheel builders (bpo-46382). Augment with

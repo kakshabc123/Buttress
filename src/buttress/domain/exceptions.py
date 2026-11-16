@@ -364,6 +364,28 @@ class InconsistentGraphStateError(GraphError):
         )
 
 
+class CyclicGraphError(GraphError):
+    """Raised when an operation requiring an acyclic graph encounters a directed cycle."""
+
+    def __init__(
+        self,
+        message: str = "Dependency graph contains directed cycles.",
+        *,
+        cycles: Optional[list[list[str]]] = None,
+        resource: Optional[str] = None,
+        details: Optional[dict[str, Any]] = None,
+        remediation: Optional[str] = None,
+    ) -> None:
+        super().__init__(
+            message,
+            error_code="GRP_CYCLE_DETECTED",
+            resource=resource,
+            details={"cycles": cycles or [], **(details or {})},
+            remediation=remediation or "Refactor modules to invert or decouple circular dependencies.",
+        )
+        self.cycles = cycles or []
+
+
 # ==============================================================================
 # Contract Errors (CTR_xxx)
 # ==============================================================================
@@ -499,12 +521,13 @@ class CacheError(InfrastructureError):
 class CacheCorruptionError(CacheError):
     """Raised when cached metadata or files fail integrity checks."""
 
-    def __init__(self, cache_file: str, reason: str) -> None:
+    def __init__(self, cache_file: str = "", reason: str = "", cache_path: Optional[str] = None) -> None:
+        file_name = cache_path or cache_file
         super().__init__(
-            f"Cache corruption detected in '{cache_file}': {reason}",
+            f"Cache corruption detected in '{file_name}': {reason}",
             error_code="INF_CACHE_CORRUPT",
-            resource=cache_file,
-            details={"cache_file": cache_file, "reason": reason},
+            resource=file_name,
+            details={"cache_file": file_name, "reason": reason},
             remediation="Run 'buttress cache clear' to purge corrupt cache entries.",
         )
 
@@ -537,9 +560,14 @@ class VcsError(InfrastructureError):
 class SecurityTraversalError(InfrastructureError):
     """Raised when a file or directory path attempts to escape the root boundary via traversal."""
 
-    def __init__(self, path: str, base_dir: str, reason: str) -> None:
+    def __init__(self, path: str, base_dir: str = "", reason: str = "") -> None:
+        msg = (
+            f"Path traversal breach: path '{path}' escapes base directory '{base_dir}': {reason}"
+            if base_dir
+            else f"Security breach: {path}"
+        )
         super().__init__(
-            f"Path traversal breach: path '{path}' escapes base directory '{base_dir}': {reason}",
+            msg,
             error_code="INF_SECURITY_TRAVERSAL",
             details={"path": path, "base_dir": base_dir, "reason": reason},
             remediation="Ensure all referenced file paths reside strictly within the project boundary.",

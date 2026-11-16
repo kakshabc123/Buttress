@@ -215,7 +215,10 @@ def register_api_routes(router: Router, project: Project) -> None:
     def post_contracts(req: Request) -> Response:
         """Create or update a contract definition."""
         try:
-            body = req.json()
+            try:
+                body = req.json()
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                return error_response(f"Invalid JSON request body: {exc}", status_code=400)
             if not isinstance(body, dict):
                 return error_response("Request body must be a JSON object", status_code=400)
             name = body.get("name")

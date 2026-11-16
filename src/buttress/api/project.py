@@ -68,6 +68,11 @@ class Project:
         return self.root.name
 
     @property
+    def project_name(self) -> str:
+        """Project name alias for backward/forward compatibility."""
+        return self.name
+
+    @property
     def source_roots(self) -> list[str]:
         """Configured source roots."""
         return list(self.config.source_roots)

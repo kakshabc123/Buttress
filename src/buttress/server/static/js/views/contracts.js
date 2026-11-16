@@ -75,6 +75,12 @@ export async function renderContracts(container) {
     newContractPanel.style.display = "none";
   });
 
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && newContractPanel.style.display !== "none") {
+      newContractPanel.style.display = "none";
+    }
+  });
+
   document.getElementById("create-contract-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const name = document.getElementById("contract-name").value.trim();

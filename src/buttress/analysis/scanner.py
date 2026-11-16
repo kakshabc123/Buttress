@@ -34,6 +34,11 @@ class ScanResult:
     dynamic_imports: list[ImportStatement] = field(default_factory=list)
     scanned_files_count: int = 0
 
+    @property
+    def files_scanned(self) -> int:
+        """Total number of source files scanned."""
+        return self.scanned_files_count
+
 
 class ProjectScanner:
     """High-level static analysis orchestrator for Python repositories."""

@@ -54,7 +54,15 @@ Check your codebase against configured contracts and policies:
 buttress check
 ```
 
-### 4. Generate Reports
+### 4. Interactive Visual Platform
+
+Launch the desktop visual architecture platform in your browser to explore packages, inspect module couplings, manage contracts, and trace circular dependencies:
+
+```bash
+buttress show
+```
+
+### 5. Generate Reports
 
 Output structured reports in SARIF, JSON, DOT, or Mermaid:
 
@@ -66,8 +74,6 @@ buttress graph --format mermaid
 ---
 
 ## Configuration Example
-
-Buttress can be configured via `buttress.toml` or `pyproject.toml` (`[tool.buttress]`):
 
 ```toml
 [tool.buttress]
@@ -97,17 +103,26 @@ visibility = ["myapp.*"]
 
 ---
 
-## Roadmap
+## Roadmap & Status
 
-Buttress is developed in two major stages:
-- **Stage 1 (Current):** Complete core product — full CLI (17 commands), programmatic Python API, import discovery, graph engine, contracts, caching, baselines, and integrations.
-- **Stage 2:** Interactive visual frontend, WebGL/SVG dependency canvas, layer diagrams, and visual configuration management.
+Buttress development milestones:
+- **Stage 1 (Completed & Audited):** Complete core engine — full CLI (18 commands), public Python API (`Project.open`), AST/LibCST import discovery, deterministic graph engine, contract enforcement, SQLite incremental caching, gradual baselines, test impact analysis, and pre-commit/pytest integrations.
+- **Stage 2 (Completed & Audited):** Desktop visual architecture platform — embedded HTTP server (`buttress show`), REST API dispatcher, zero-dependency vanilla JS frontend single-page application, interactive SVG graph canvas, 11 dedicated analysis views, strict light theme compliance, and zero-badge policy.
 
 ---
 
 ## Documentation
 
-Full architectural specifications and guides are available in [`docs/`](docs/):
+Full architectural specifications and audit reports are available in [`docs/`](docs/):
+- [Four-Pillar Comprehensive Audit Report](docs/BUTTRESS_COMPREHENSIVE_AUDIT.md)
+- [Pillar 1: Core Engine & Graph Algorithms Audit](docs/DEEP_AUDIT_CORE_ENGINE.md)
+- [Pillar 2: Browser UI, Viewports & Accessibility Audit](docs/DEEP_AUDIT_UI_UX.md)
+- [Pillar 2: Interactive Component Matrix](docs/DEEP_AUDIT_INTERACTION_MATRIX.md)
+- [Pillar 3: Test Quality & Mutation Verification](docs/DEEP_AUDIT_TEST_QUALITY.md)
+- [Pillar 3: Code Coverage & Branch Analysis](docs/DEEP_AUDIT_TEST_COVERAGE.md)
+- [Pillar 4: Security Hardening & Threat Analysis](docs/DEEP_AUDIT_SECURITY.md)
+- [Pillar 4: Performance Benchmarks & Scale Analysis](docs/DEEP_AUDIT_PERFORMANCE.md)
+- [Pillar 4: Release Readiness & Packaging](docs/DEEP_AUDIT_RELEASE_READINESS.md)
 - [Architecture & Hexagonal Design](docs/ARCHITECTURE.md)
 - [Feature Specification](docs/FEATURES.md)
 - [Competitor Parity (Import Linter & Tach)](docs/COMPETITOR_FEATURE_PARITY.md)

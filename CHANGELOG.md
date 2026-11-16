@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0a1] - 2026-11-16
+
 ### Added
 - Completed Stage 2: Premium Desktop Visual Architecture Platform (Milestones M14–M20):
   - Local HTTP server architecture in `buttress.server.server.ButtressServer` using `ThreadingHTTPServer` with automatic port probing (`8765-8800`), daemon thread background execution, and graceful shutdown.

@@ -102,7 +102,8 @@ class SourceInventoryScanner:
 
             # Check relative path against exclusion spec
             rel_project = path.relative_to(self.project_root).as_posix()
-            if self.spec.match_file(rel_project):
+            rel_source = path.relative_to(source_root).as_posix()
+            if self.spec.match_file(rel_project) or self.spec.match_file(rel_source):
                 continue
 
             rel_source = path.relative_to(source_root)

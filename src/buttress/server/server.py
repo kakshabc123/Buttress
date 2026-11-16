@@ -17,6 +17,7 @@ from typing import Optional
 from buttress.api.project import Project
 from buttress.server.api.handlers import register_api_routes
 from buttress.server.router import Request, Response, Router, error_response
+from buttress.domain.exceptions import SecurityTraversalError
 from buttress.server.security import is_loopback_host, validate_origin
 
 
@@ -187,6 +188,12 @@ class ButtressServer:
 
     def start(self, auto_port: bool = True) -> str:
         """Bind and start server, returning the root URL."""
+        if not is_loopback_host(self.host):
+            raise SecurityTraversalError(
+                path=self.host,
+                base_dir="loopback",
+                reason=f"Security violation: Binding Buttress server to non-loopback interface '{self.host}' is prohibited.",
+            )
         port = self.requested_port
         max_port = port + 35 if auto_port and port > 0 else port
 

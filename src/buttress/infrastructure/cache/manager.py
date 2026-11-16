@@ -6,9 +6,11 @@ Adheres strictly to ARCHITECTURE.md Section 9 and FEATURES.md Section 13.
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import Any, Optional
 
+from buttress.domain.exceptions import CacheCorruptionError, CacheError
 from buttress.domain.import_statement import ImportStatement
 from buttress.domain.suppression import Suppression
 from buttress.infrastructure.cache.models import CachedFileAnalysis
@@ -30,11 +32,27 @@ class CacheManager:
             self._store = SqliteCacheStore(db_path)
         return self._store
 
+    def _recover_corrupt_cache(self) -> None:
+        """Self-healing: unlink corrupted SQLite database and reset store."""
+        db_path = self.cache_dir / "metadata.sqlite3"
+        try:
+            if db_path.exists():
+                db_path.unlink(missing_ok=True)
+            for journal in self.cache_dir.glob("metadata.sqlite3*"):
+                journal.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self._store = None
+
     def get_cached_file(self, file_path: Path, content_hash: str) -> Optional[CachedFileAnalysis]:
         """Query cache for previously extracted file AST metadata."""
         if not self.enabled:
             return None
-        return self.store.get_file(file_path.as_posix(), content_hash)
+        try:
+            return self.store.get_file(file_path.as_posix(), content_hash)
+        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+            self._recover_corrupt_cache()
+            return None
 
     def put_cached_file(
         self,
@@ -49,28 +67,38 @@ class CacheManager:
         """Store extracted file metadata in SQLite cache."""
         if not self.enabled:
             return
-        analysis = CachedFileAnalysis.from_analysis(
-            file_path=file_path,
-            content_hash=content_hash,
-            mtime=mtime,
-            size_bytes=size_bytes,
-            raw_imports=raw_imports,
-            suppressions=suppressions,
-            public_symbols=public_symbols,
-        )
-        self.store.put_file(analysis)
+        try:
+            analysis = CachedFileAnalysis.from_analysis(
+                file_path=file_path,
+                content_hash=content_hash,
+                mtime=mtime,
+                size_bytes=size_bytes,
+                raw_imports=raw_imports,
+                suppressions=suppressions,
+                public_symbols=public_symbols,
+            )
+            self.store.put_file(analysis)
+        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+            self._recover_corrupt_cache()
 
     def get_cached_graph(self, key: str) -> Optional[str]:
         """Retrieve serialized dependency graph JSON if valid."""
         if not self.enabled:
             return None
-        return self.store.get_graph(key)
+        try:
+            return self.store.get_graph(key)
+        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+            self._recover_corrupt_cache()
+            return None
 
     def put_cached_graph(self, key: str, graph_json: str, node_count: int, edge_count: int) -> None:
         """Cache serialized dependency graph JSON."""
         if not self.enabled:
             return
-        self.store.put_graph(key, graph_json, node_count, edge_count)
+        try:
+            self.store.put_graph(key, graph_json, node_count, edge_count)
+        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+            self._recover_corrupt_cache()
 
     def clear(self) -> None:
         """Purge all stored cache entries."""

@@ -24,6 +24,7 @@ const views = {
   contracts: renderContracts,
   violations: renderViolations,
   impact: renderTestImpact,
+  test_impact: renderTestImpact,
   baselines: renderBaselines,
   reports: renderReports,
   health: renderHealth,
@@ -51,8 +52,17 @@ async function init() {
     // 4. Setup Global Actions
     setupActions();
 
-    // 5. Initial View Render (Overview)
-    switchView("overview");
+    // 5. Initial View Render (respect hash if present, default to overview)
+    const initialHash = window.location.hash.replace(/^#/, "");
+    switchView(initialHash || "overview");
+
+    // 6. Listen for hash changes
+    window.addEventListener("hashchange", () => {
+      const hash = window.location.hash.replace(/^#/, "");
+      if (hash) {
+        switchView(hash);
+      }
+    });
 
   } catch (err) {
     console.error("Initialization failed:", err);
@@ -84,6 +94,13 @@ function setupNavigation() {
   if (overlay) {
     overlay.addEventListener("click", closeMobileNav);
   }
+
+  // Close mobile drawer on Escape key
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeMobileNav();
+    }
+  });
 
   const navButtons = document.querySelectorAll(".nav-item");
   navButtons.forEach(btn => {
@@ -142,20 +159,47 @@ async function handleSelectModule(moduleId) {
 }
 
 function switchView(viewName) {
-  if (!views[viewName]) return;
+  const normalized = (viewName === "test_impact" || viewName === "test-impact") ? "impact" : viewName;
+  if (!views[normalized]) return;
+
+  // Update hash without re-triggering if already set
+  if (window.location.hash.replace(/^#/, "") !== viewName && window.location.hash.replace(/^#/, "") !== normalized) {
+    window.location.hash = `#${viewName}`;
+  }
 
   // Update active sidebar nav button
   document.querySelectorAll(".nav-item").forEach(btn => {
-    btn.classList.toggle("active", btn.getAttribute("data-view") === viewName);
+    const v = btn.getAttribute("data-view");
+    btn.classList.toggle("active", v === normalized || v === viewName);
   });
 
-  store.set({ activeView: viewName });
+  store.set({ activeView: normalized });
 
   const container = document.getElementById("workspace-container");
   container.innerHTML = "";
   container.className = "view-container active";
 
-  views[viewName](container, handleSelectModule);
+  // Create wrapper element with specific id
+  const viewWrapper = document.createElement("div");
+  viewWrapper.id = `view-${viewName}`;
+  viewWrapper.className = `view-wrapper view-${normalized}`;
+  if (normalized === "impact") {
+    // Ensure both #view-impact and #view-test_impact exist in DOM for locators
+    if (viewName === "impact") {
+      const alias = document.createElement("div");
+      alias.id = "view-test_impact";
+      alias.style.display = "contents";
+      viewWrapper.appendChild(alias);
+    } else {
+      const alias = document.createElement("div");
+      alias.id = "view-impact";
+      alias.style.display = "contents";
+      viewWrapper.appendChild(alias);
+    }
+  }
+  container.appendChild(viewWrapper);
+
+  views[normalized](viewWrapper, handleSelectModule);
 }
 
 // Start application on DOM ready

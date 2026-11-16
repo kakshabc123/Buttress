@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Optional
 
+from buttress.domain.exceptions import CyclicGraphError
 from buttress.domain.import_statement import ImportStatement
 from buttress.domain.module import SourceLocation
 
@@ -193,6 +194,112 @@ class DependencyGraph:
             if not edge.is_type_checking_only
         }
 
+    def afferent_coupling(self, module: str, *, include_type_checking: bool = True) -> int:
+        """Return afferent coupling (Ca): count of incoming dependents importing this module."""
+        return len(self.direct_dependents(module, include_type_checking=include_type_checking))
+
+    def efferent_coupling(self, module: str, *, include_type_checking: bool = True) -> int:
+        """Return efferent coupling (Ce): count of outgoing dependencies this module imports."""
+        return len(self.direct_dependencies(module, include_type_checking=include_type_checking))
+
+    def instability(self, module: str, *, include_type_checking: bool = True) -> float:
+        """Return Martin's instability index: I = Ce / (Ca + Ce). Range [0.0, 1.0]."""
+        ca = self.afferent_coupling(module, include_type_checking=include_type_checking)
+        ce = self.efferent_coupling(module, include_type_checking=include_type_checking)
+        total = ca + ce
+        if total == 0:
+            return 0.0
+        return round(ce / total, 3)
+
+    def dependency_depth(self, module: str, *, include_type_checking: bool = True) -> int:
+        """Calculate the maximum length of directed dependency paths originating from module (iterative)."""
+        if module not in self._nodes:
+            return 0
+
+        memo: dict[str, int] = {}
+        stack: list[tuple[str, Any]] = [
+            (module, iter(self.direct_dependencies(module, include_type_checking=include_type_checking)))
+        ]
+        on_path: set[str] = {module}
+
+        while stack:
+            curr, neighbors = stack[-1]
+            try:
+                neighbor = next(neighbors)
+                if neighbor not in self._nodes or neighbor == curr:
+                    continue
+                if neighbor in on_path:
+                    continue
+                if neighbor not in memo:
+                    on_path.add(neighbor)
+                    stack.append((
+                        neighbor,
+                        iter(self.direct_dependencies(neighbor, include_type_checking=include_type_checking))
+                    ))
+            except StopIteration:
+                stack.pop()
+                on_path.discard(curr)
+                max_d = 0
+                for nbr in self.direct_dependencies(curr, include_type_checking=include_type_checking):
+                    if nbr in self._nodes and nbr != curr and nbr in memo:
+                        max_d = max(max_d, 1 + memo[nbr])
+                memo[curr] = max_d
+
+        return memo.get(module, 0)
+
+    def topological_sort(self, *, include_type_checking: bool = True) -> list[str]:
+        """Compute a topological ordering of nodes (u appears before v if u imports v).
+
+        Raises:
+            CyclicGraphError: If the graph contains one or more directed cycles or self-loops.
+        """
+        in_degree: dict[str, int] = {n: 0 for n in self._nodes}
+        self_loops: set[str] = set()
+        for u in self._nodes:
+            for v in self.direct_dependencies(u, include_type_checking=include_type_checking):
+                if v == u:
+                    self_loops.add(u)
+                elif v in in_degree:
+                    in_degree[v] += 1
+
+        if self_loops:
+            cycles = [[n, n] for n in sorted(self_loops)]
+            raise CyclicGraphError(
+                f"Graph contains self-loop cycles: {cycles}",
+                cycles=cycles,
+            )
+
+        # Nodes with in_degree == 0 have no incoming edges from within the node set
+        queue: deque[str] = deque(sorted([n for n, deg in in_degree.items() if deg == 0]))
+        order: list[str] = []
+
+        while queue:
+            u = queue.popleft()
+            order.append(u)
+            for v in sorted(self.direct_dependencies(u, include_type_checking=include_type_checking)):
+                if v in in_degree and v != u:
+                    in_degree[v] -= 1
+                    if in_degree[v] == 0:
+                        queue.append(v)
+
+        if len(order) < len(self._nodes):
+            cycles = self.find_cycles(include_type_checking=include_type_checking)
+            raise CyclicGraphError(
+                f"Graph contains cycles; topological sort not possible ({len(order)} of {len(self._nodes)} nodes resolved)",
+                cycles=cycles,
+            )
+
+        return order
+
+    def reverse_topological_sort(self, *, include_type_checking: bool = True) -> list[str]:
+        """Compute build / bottom-up order (leaves with 0 outgoing dependencies appear first).
+
+        Raises:
+            CyclicGraphError: If the graph contains one or more directed cycles.
+        """
+        top_order = self.topological_sort(include_type_checking=include_type_checking)
+        return list(reversed(top_order))
+
     def transitive_dependencies(
         self,
         module: str,
@@ -362,6 +469,14 @@ class DependencyGraph:
                 cycles.append(cycle_path)
 
         return cycles
+
+    def cycles(
+        self,
+        *,
+        include_type_checking: bool = True,
+    ) -> list[list[str]]:
+        """Alias for find_cycles."""
+        return self.find_cycles(include_type_checking=include_type_checking)
 
     def _find_cycle_path(
         self,
