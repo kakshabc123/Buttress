@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Fixed GitHub Actions CI test failures on Python 3.10 runners ([#1](https://github.com/v3ravani/buttress/issues/1)):
+  - Added conditional fallback to `tomli` for Python < 3.11 in `buttress.configuration.domain` and `buttress.cli.commands.config_cmd`.
+  - Resolved `importlib.metadata.packages_distributions` flaw (bpo-46382) on Python 3.10 by augmenting `buttress.analysis.external.get_distribution_map` to discover packages from distribution files and metadata when `top_level.txt` is absent.
+  - Verified 100% passing status across all 8 matrix jobs on GitHub Actions run `43811542386` (Python 3.10, 3.11, 3.12, 3.13 on Ubuntu and Windows).
+
+### Verified
+- Completed Stage 1 Independent Verification & Release Readiness Audit (`docs/STAGE_1_INDEPENDENT_AUDIT.md`):
+  - Verified clean PEP 517 distribution wheel packaging and isolated virtual environment installation.
+  - Re-verified all 182 tests across unit, integration, competitor parity, and performance benchmark suites.
+  - Formally approved Stage 2 entry gate for UI and frontend visualization.
+
 ## [0.1.0a1] - 2026-11-16
 
 ### Added
