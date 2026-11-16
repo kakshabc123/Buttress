@@ -121,7 +121,7 @@
 | M20-02 | Graph Scalability & Performance Benchmark | `server.static.graph` | `[x]` | Verified large-scale monorepo benchmark with 1,000-module graph passes in < 2.0s |
 | M20-03 | Keyboard & Screen Reader Accessibility Audit | `server.static` | `[x]` | WCAG 2.2 AA compliant focus outlines, semantic markup, ARIA roles, table alternatives |
 | M20-04 | Responsive Viewport Audit | `server.static` | `[x]` | Tested desktop (>=1024px), tablet (640-1023px), and mobile (<640px) layouts |
-| M20-05 | Server & API Automated Test Suite | `tests/unit/test_server.py` | `[x]` | 14 automated unit & integration tests covering all endpoints and security controls |
-| M20-06 | Stage 1 Regression Suite Verification | `tests/unit/` | `[x]` | All 182 Stage 1 regression tests passing with zero failures (196 total tests) |
+| M20-05 | Server & API Automated Test Suite | `tests/unit/test_server.py`, `tests/unit/test_stage_2_e2e_scenarios.py` | `[x]` | 29 automated tests (19 server/API tests + 10 real-world E2E integration scenarios) |
+| M20-06 | Stage 1 Regression Suite Verification | `tests/unit/` | `[x]` | All 182 Stage 1 regression tests passing with zero failures (211 total tests) |
 | M20-07 | Package Distribution & Asset Bundling | `pyproject.toml` | `[x]` | Verified wheel (`.whl`) and sdist (`.tar.gz`) package bundling of `server/static/**/*` |
 | M20-08 | Final Documentation & Changelog Update | `docs/`, `CHANGELOG.md` | `[x]` | Complete Stage 2 specifications, architecture, and design system documented |

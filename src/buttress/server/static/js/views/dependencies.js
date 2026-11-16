@@ -15,8 +15,9 @@ export async function renderDependencies(container, onSelectModule) {
     </div>
 
     <!-- Search Controls -->
-    <div style="display: flex; gap: var(--space-3); max-width: 600px;">
-      <input type="text" id="dep-search-input" class="input mono" style="flex: 1;" placeholder="Search module name (e.g. buttress.domain.graph)..." value="buttress.domain.graph">
+    <div style="display: flex; gap: var(--space-3); max-width: 680px;">
+      <input type="text" id="dep-search-input" list="module-datalist" class="input mono" style="flex: 1;" placeholder="Search or select module name...">
+      <datalist id="module-datalist"></datalist>
       <button id="btn-inspect-dep" class="btn btn-primary">Inspect</button>
     </div>
 
@@ -28,9 +29,15 @@ export async function renderDependencies(container, onSelectModule) {
 
   async function loadDetails(modId) {
     const detailsContainer = document.getElementById("dep-details-panel");
+    if (!modId) {
+      detailsContainer.innerHTML = `<div style="color: var(--color-text-muted); font-size: 12px;">Enter a module identifier above to inspect dependencies.</div>`;
+      return;
+    }
     try {
       const details = await API.getModuleDetails(modId);
-      onSelectModule(modId);
+      if (typeof onSelectModule === "function") {
+        onSelectModule(modId);
+      }
 
       detailsContainer.innerHTML = `
         <div class="panel">
@@ -102,7 +109,26 @@ export async function renderDependencies(container, onSelectModule) {
     if (val) loadDetails(val);
   });
 
-  const initial = document.getElementById("dep-search-input").value.trim();
-  if (initial) loadDetails(initial);
-}
+  document.getElementById("dep-search-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      const val = e.target.value.trim();
+      if (val) loadDetails(val);
+    }
+  });
 
+  // Populate datalist and pick default module
+  try {
+    const graphData = await API.getGraph();
+    const datalist = document.getElementById("module-datalist");
+    if (datalist && graphData.nodes) {
+      datalist.innerHTML = graphData.nodes.map(n => `<option value="${n.id}">`).join("");
+      const defaultMod = graphData.nodes.length > 0 ? graphData.nodes[0].id : "";
+      if (defaultMod) {
+        document.getElementById("dep-search-input").value = defaultMod;
+        loadDetails(defaultMod);
+      }
+    }
+  } catch (err) {
+    loadDetails("");
+  }
+}

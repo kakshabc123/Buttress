@@ -113,6 +113,13 @@ class Router:
 
         return decorator
 
+    def put(self, pattern: str) -> Callable[[RouteHandler], RouteHandler]:
+        def decorator(handler: RouteHandler) -> RouteHandler:
+            self.add_route("PUT", pattern, handler)
+            return handler
+
+        return decorator
+
     def delete(self, pattern: str) -> Callable[[RouteHandler], RouteHandler]:
         def decorator(handler: RouteHandler) -> RouteHandler:
             self.add_route("DELETE", pattern, handler)
@@ -122,25 +129,45 @@ class Router:
 
     def dispatch(self, request: Request) -> Optional[Response]:
         """Match request against registered routes and execute handler."""
+        normalized_path = request.path.rstrip("/") if len(request.path) > 1 else request.path
+
+        if request.method == "OPTIONS":
+            # Handle CORS preflight for any API route
+            return Response(
+                status_code=204,
+                content_type="text/plain",
+                body=b"",
+                headers={
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+                    "Access-Control-Allow-Headers": "Content-Type, Authorization, Origin",
+                },
+            )
+
+        matched_path_different_method = False
+        allowed_methods: set[str] = set()
+
         for method, pattern, param_names, handler in self._routes:
-            if method != request.method and request.method != "OPTIONS":
-                continue
-            if request.method == "OPTIONS":
-                # Handle CORS preflight
-                return Response(
-                    status_code=204,
-                    content_type="text/plain",
-                    body=b"",
-                    headers={
-                        "Access-Control-Allow-Origin": "*",
-                        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-                        "Access-Control-Allow-Headers": "Content-Type, Authorization, Origin",
-                    },
-                )
-            match = pattern.match(request.path)
+            match = pattern.match(normalized_path)
             if match:
-                path_params = dict(zip(param_names, match.groups()))
-                request.path_params = path_params
-                return handler(request)
+                allowed_methods.add(method)
+                if method == request.method:
+                    path_params = {
+                        k: urllib.parse.unquote(v)
+                        for k, v in zip(param_names, match.groups())
+                    }
+                    request.path_params = path_params
+                    return handler(request)
+                else:
+                    matched_path_different_method = True
+
+        if matched_path_different_method:
+            methods_str = ", ".join(sorted(allowed_methods))
+            return error_response(
+                f"Method {request.method} not allowed for {request.path}. Supported: {methods_str}",
+                status_code=405,
+                code="METHOD_NOT_ALLOWED",
+            )
+
         return None
 

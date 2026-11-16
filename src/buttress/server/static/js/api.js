@@ -39,6 +39,30 @@ export const API = {
     return await res.json();
   },
 
+  async createContract(contractData) {
+    const res = await fetch("/api/v1/contracts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(contractData),
+    });
+    if (!res.ok) throw new Error(`Failed to create contract: ${res.statusText}`);
+    return await res.json();
+  },
+
+  async deleteContract(contractName) {
+    const res = await fetch(`/api/v1/contracts/${encodeURIComponent(contractName)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) throw new Error(`Failed to delete contract: ${res.statusText}`);
+    return await res.json();
+  },
+
+  async getViolationDetails(findingId) {
+    const res = await fetch(`/api/v1/violations/${encodeURIComponent(findingId)}`);
+    if (!res.ok) throw new Error(`Failed to load violation details: ${res.statusText}`);
+    return await res.json();
+  },
+
   async runCheck() {
     const res = await fetch("/api/v1/check", { method: "POST" });
     if (!res.ok) throw new Error(`Check failed: ${res.statusText}`);

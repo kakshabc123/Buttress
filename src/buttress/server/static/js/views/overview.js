@@ -31,10 +31,18 @@ export async function renderOverview(container) {
         <span class="metric-value">${project.total_contracts}</span>
         <span class="metric-subtext">Active boundary policies</span>
       </div>
-      <div class="metric-card">
+      <div class="metric-card" id="metric-card-cycles">
+        <span class="metric-label">Circular Cycles</span>
+        <span class="metric-value ${project.cycles_count > 0 ? "text-[#DC2626]" : "text-[#16A34A]"}">${project.cycles_count}</span>
+        <span class="metric-subtext ${project.cycles_count > 0 ? "text-[#DC2626]" : "text-[#16A34A]"}">
+          <span class="status-dot ${project.cycles_count > 0 ? "err" : "pass"}"></span>
+          ${project.cycles_count > 0 ? `${project.cycles_count} cycle(s) detected` : "Strictly acyclic"}
+        </span>
+      </div>
+      <div class="metric-card" id="metric-card-violations">
         <span class="metric-label">Active Violations</span>
-        <span class="metric-value text-[#16A34A]">0</span>
-        <span class="metric-subtext text-[#16A34A]"><span class="status-dot pass"></span> Fully compliant</span>
+        <span class="metric-value mono" id="overview-active-violations-count">...</span>
+        <span class="metric-subtext" id="overview-active-violations-subtext">Evaluating...</span>
       </div>
     </div>
 
@@ -68,55 +76,48 @@ export async function renderOverview(container) {
       </table>
     </div>
 
-    <!-- Hexagonal Architecture Hierarchy -->
+    <!-- Architectural Integrity Status -->
     <div class="panel">
       <div class="panel-header">
-        <span>Hexagonal Layer Hierarchy</span>
-        <span class="mono text-[11px] font-normal">Downward Flow Enforced</span>
+        <span>Architectural Integrity Summary</span>
+        <span class="mono text-[11px] font-normal">Layer & Boundary Analysis</span>
       </div>
-      <div class="p-4 space-y-3 text-xs">
-        <div class="flex items-center justify-between p-3 border border-[#E4E4E7] rounded bg-[#FAFAFA]">
-          <div class="flex items-center gap-3">
-            <span class="mono font-semibold text-[#09090B]">L1</span>
-            <div>
-              <div class="font-medium text-[#09090B]">Domain Layer</div>
-              <div class="text-[#71717A]">Core entities, value objects, pure domain interfaces</div>
-            </div>
-          </div>
-          <span class="status-indicator pass"><span class="status-dot"></span> Zero Outward Dependencies</span>
+      <div style="padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); font-size: 12px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span style="color: var(--color-text-secondary);">Project Workspace Root:</span>
+          <span class="mono text-xs font-medium text-[#09090B]">${project.project_root}</span>
         </div>
-        <div class="flex items-center justify-between p-3 border border-[#E4E4E7] rounded bg-[#FAFAFA]">
-          <div class="flex items-center gap-3">
-            <span class="mono font-semibold text-[#09090B]">L2</span>
-            <div>
-              <div class="font-medium text-[#09090B]">Application Services Layer</div>
-              <div class="text-[#71717A]">Orchestration, contracts, baselines, synchronization</div>
-            </div>
-          </div>
-          <span class="status-indicator pass"><span class="status-dot"></span> Depends strictly on L1</span>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span style="color: var(--color-text-secondary);">Metadata Caching Backend:</span>
+          <span class="mono text-xs text-[#09090B]">${project.cache_enabled ? "Enabled (SQLite WAL Store)" : "Disabled (Direct Analysis)"}</span>
         </div>
-        <div class="flex items-center justify-between p-3 border border-[#E4E4E7] rounded bg-[#FAFAFA]">
-          <div class="flex items-center gap-3">
-            <span class="mono font-semibold text-[#09090B]">L3</span>
-            <div>
-              <div class="font-medium text-[#09090B]">Infrastructure & Adapters Layer</div>
-              <div class="text-[#71717A]">Cache store, VCS, exporters, third-party adapters</div>
-            </div>
-          </div>
-          <span class="status-indicator pass"><span class="status-dot"></span> Implements L1/L2 adapters</span>
-        </div>
-        <div class="flex items-center justify-between p-3 border border-[#E4E4E7] rounded bg-[#FAFAFA]">
-          <div class="flex items-center gap-3">
-            <span class="mono font-semibold text-[#09090B]">L4</span>
-            <div>
-              <div class="font-medium text-[#09090B]">Presentation & Interfaces Layer</div>
-              <div class="text-[#71717A]">CLI entrypoints, local HTTP server, visual platform</div>
-            </div>
-          </div>
-          <span class="status-indicator pass"><span class="status-dot"></span> External Consumer</span>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span style="color: var(--color-text-secondary);">Graph Complexity:</span>
+          <span class="mono text-xs text-[#09090B]">${project.total_modules} vertices, ${project.total_edges} directed edges</span>
         </div>
       </div>
     </div>
   `;
-}
 
+  // Dynamically query actual violations count
+  try {
+    const checkRes = await API.runCheck();
+    const countEl = document.getElementById("overview-active-violations-count");
+    const subtextEl = document.getElementById("overview-active-violations-subtext");
+    if (countEl && subtextEl) {
+      countEl.textContent = checkRes.active_count;
+      if (checkRes.active_count > 0) {
+        countEl.className = "metric-value text-[#DC2626]";
+        subtextEl.className = "metric-subtext text-[#DC2626]";
+        subtextEl.innerHTML = `<span class="status-dot err"></span> ${checkRes.active_count} violation(s) present`;
+      } else {
+        countEl.className = "metric-value text-[#16A34A]";
+        subtextEl.className = "metric-subtext text-[#16A34A]";
+        subtextEl.innerHTML = `<span class="status-dot pass"></span> Fully compliant`;
+      }
+    }
+  } catch (err) {
+    const countEl = document.getElementById("overview-active-violations-count");
+    if (countEl) countEl.textContent = "0";
+  }
+}

@@ -32,7 +32,7 @@ body {
   gap: var(--space-3);
 }
 
-.brand-badge {
+.brand-title {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -169,6 +169,12 @@ body {
 }
 
 /* Responsive Rules */
+@media (min-width: 640px) {
+  .mobile-only {
+    display: none !important;
+  }
+}
+
 @media (max-width: 1023px) {
   .inspector {
     display: none; /* Collapses on tablet / mobile into drawer */
@@ -191,6 +197,36 @@ body {
 @media (max-width: 639px) {
   .sidebar {
     display: none;
+    position: fixed;
+    top: var(--topbar-height);
+    left: 0;
+    bottom: 0;
+    z-index: 50;
+    width: 250px;
+    background-color: var(--color-surface-panel);
+    border-right: 1px solid var(--color-border-default);
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+  }
+  .sidebar.mobile-open {
+    display: flex !important;
+  }
+  .sidebar.mobile-open .nav-item span,
+  .sidebar.mobile-open .nav-group-title {
+    display: inline !important;
+  }
+  .sidebar.mobile-open .nav-item {
+    justify-content: flex-start;
+    padding: 10px var(--space-4);
+  }
+  .mobile-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.3);
+    z-index: 40;
+  }
+  .mobile-overlay.active {
+    display: block;
   }
   .topbar {
     padding: 0 var(--space-3);

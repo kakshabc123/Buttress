@@ -31,6 +31,26 @@ class TestImpactResult:
     is_full_run_required: bool = False
     reason: str = ""
 
+    @property
+    def is_git_repository(self) -> bool:
+        """True if analyzed workspace is inside a valid Git repository."""
+        return "not a Git working tree" not in self.reason
+
+    @property
+    def run_all_tests(self) -> bool:
+        """Alias for is_full_run_required."""
+        return self.is_full_run_required
+
+    @property
+    def impacted_modules(self) -> set[str]:
+        """Alias for affected_modules."""
+        return self.affected_modules
+
+    @property
+    def impacted_test_files(self) -> list[Path]:
+        """Alias for affected_test_files."""
+        return self.affected_test_files
+
 
 class TestImpactService:
     """Computes impacted tests based on Git diff and dependency graph transitive reachability."""
@@ -44,6 +64,20 @@ class TestImpactService:
     ) -> None:
         self.git = git_adapter or GitAdapter()
         self.scanner = scanner or ProjectScanner()
+
+    def run_test_impact_analysis(
+        self,
+        context: Any,
+        config: Any,
+        base_ref: str = "HEAD~1",
+    ) -> TestImpactResult:
+        """Execute test impact analysis using application context."""
+        root = getattr(context, "project_root", Path.cwd())
+        return self.compute_affected_tests(
+            repo_dir=root,
+            base_ref=base_ref,
+            config=config,
+        )
 
     def compute_affected_tests(
         self,

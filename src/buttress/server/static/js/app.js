@@ -65,11 +65,34 @@ async function init() {
 }
 
 function setupNavigation() {
+  const sidebar = document.querySelector(".sidebar");
+  const overlay = document.getElementById("mobile-nav-overlay");
+  const btnMobileMenu = document.getElementById("btn-mobile-menu");
+
+  const closeMobileNav = () => {
+    if (sidebar) sidebar.classList.remove("mobile-open");
+    if (overlay) overlay.classList.remove("active");
+  };
+
+  if (btnMobileMenu) {
+    btnMobileMenu.addEventListener("click", () => {
+      if (sidebar) sidebar.classList.toggle("mobile-open");
+      if (overlay) overlay.classList.toggle("active");
+    });
+  }
+
+  if (overlay) {
+    overlay.addEventListener("click", closeMobileNav);
+  }
+
   const navButtons = document.querySelectorAll(".nav-item");
   navButtons.forEach(btn => {
     btn.addEventListener("click", () => {
       const view = btn.getAttribute("data-view");
-      if (view) switchView(view);
+      if (view) {
+        switchView(view);
+        closeMobileNav();
+      }
     });
   });
 }

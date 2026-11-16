@@ -29,7 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Contextual module inspector drawer, circular dependency edge visualizer, and accessible screen-reader textual alternative tables.
     - Contract management, violation diagnostics, baseline drift comparison, test impact analysis, and guided architecture remediation wizard.
   - Wheel and sdist package data inclusion: updated `pyproject.toml` to bundle `server/static/**/*`.
-  - Added unit and integration test suite in `tests/unit/test_server.py` with 14 tests covering security, static file serving, and API endpoints (196 total project tests passing).
+  - Added comprehensive server and E2E scenario test suites in `tests/unit/test_server.py` (19 tests) and `tests/unit/test_stage_2_e2e_scenarios.py` (10 real-world end-to-end integration scenarios), verifying clean projects, layer violations, 1,000-module monorepos, invalid configs, drift detection, and test-impact analysis (211 total project tests passing).
+  - Hardened Tarjan's Strongly Connected Components algorithm (`find_cycles` in `buttress.domain.graph`) using an explicit iterative call stack, completely eliminating `RecursionError` on deep 1,000+ module monorepo graphs.
+  - Enabled ephemeral OS port binding (`port=0`) in `ButtressServer.start` and `allow_reuse_address = True` on `ButtressThreadingServer`, preventing Windows socket port collision issues.
 
 ### Fixed
 - Fixed GitHub Actions CI test failures on Python 3.10 runners ([#1](https://github.com/v3ravani/buttress/issues/1)):

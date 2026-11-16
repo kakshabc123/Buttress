@@ -19,7 +19,7 @@ def running_server(tmp_path_factory: pytest.TempPathFactory) -> tuple[ButtressSe
     """Start ButtressServer in a background thread for testing against current project."""
     project_root = Path.cwd().resolve()
     project = Project.open(root=project_root)
-    server = ButtressServer(project=project, host="127.0.0.1", port=8880)
+    server = ButtressServer(project=project, host="127.0.0.1", port=0)
     url = server.start_background()
     yield server, url
     server.stop()
@@ -162,12 +162,89 @@ class TestServerEndpoints:
     def test_path_traversal_forbidden(self, running_server: tuple[ButtressServer, str]) -> None:
         _, base_url = running_server
         req = urllib.request.Request(f"{base_url}../../pyproject.toml")
-        # In urllib or standard HTTP, traversal outside static dir should return 403 or 404
         try:
             with urllib.request.urlopen(req) as resp:
-                # If server redirects or serves index fallback, check content is not pyproject.toml
                 content = resp.read().decode("utf-8")
                 assert "[project]" not in content
         except urllib.error.HTTPError as exc:
             assert exc.code in (403, 404)
+
+    def test_api_contracts_crud(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        # 1. Create a contract via POST
+        payload = json.dumps({
+            "name": "TestDynamicContract",
+            "type": "forbidden",
+            "description": "Dynamic testing contract",
+            "severity": "warning",
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}api/v1/contracts",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 201
+            data = json.loads(resp.read().decode("utf-8"))
+            assert data["status"] == "created"
+            assert data["contract"]["name"] == "TestDynamicContract"
+
+        # 2. Verify it is returned by GET /api/v1/contracts
+        req_get = urllib.request.Request(f"{base_url}api/v1/contracts")
+        with urllib.request.urlopen(req_get) as resp_get:
+            assert resp_get.status == 200
+            data_get = json.loads(resp_get.read().decode("utf-8"))
+            names = [c["name"] for c in data_get["contracts"]]
+            assert "TestDynamicContract" in names
+
+        # 3. Delete it via DELETE
+        req_del = urllib.request.Request(
+            f"{base_url}api/v1/contracts/TestDynamicContract",
+            method="DELETE",
+        )
+        with urllib.request.urlopen(req_del) as resp_del:
+            assert resp_del.status == 200
+            data_del = json.loads(resp_del.read().decode("utf-8"))
+            assert data_del["status"] == "deleted"
+
+    def test_api_method_not_allowed(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        # PUT /api/v1/project is not allowed (only GET is supported)
+        req = urllib.request.Request(f"{base_url}api/v1/project", data=b"{}", method="PUT")
+        try:
+            with urllib.request.urlopen(req) as resp:
+                assert False, f"Expected 405 Method Not Allowed, got {resp.status}"
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 405
+            data = json.loads(exc.read().decode("utf-8"))
+            assert data["error"]["code"] == "METHOD_NOT_ALLOWED"
+
+    def test_api_trailing_slash_normalization(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        # Trailing slash should match normalized route
+        req = urllib.request.Request(f"{base_url}api/v1/project/")
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "project_name" in data
+
+    def test_static_encoded_traversal_rejection(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        req = urllib.request.Request(f"{base_url}%2e%2e/%2e%2e/pyproject.toml")
+        try:
+            with urllib.request.urlopen(req) as resp:
+                content = resp.read().decode("utf-8")
+                assert "[project]" not in content
+        except urllib.error.HTTPError as exc:
+            assert exc.code in (403, 404)
+
+    def test_static_null_byte_rejection(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        req = urllib.request.Request(f"{base_url}index.html%00.png")
+        try:
+            with urllib.request.urlopen(req) as resp:
+                assert False, "Expected HTTP error for null byte injection"
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
 

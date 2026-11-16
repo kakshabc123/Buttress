@@ -31,6 +31,12 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self._handle_request("POST")
 
+    def do_PUT(self) -> None:
+        self._handle_request("PUT")
+
+    def do_PATCH(self) -> None:
+        self._handle_request("PATCH")
+
     def do_DELETE(self) -> None:
         self._handle_request("DELETE")
 
@@ -74,12 +80,18 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
         self._serve_static_file(path)
 
     def _serve_static_file(self, url_path: str) -> None:
-        """Serve static files from the bundled static/ directory."""
+        """Serve static files from the bundled static/ directory with strict sandbox boundaries."""
         static_dir = self.server.static_dir
-        if url_path == "/" or not url_path:
+        decoded_path = urllib.parse.unquote(url_path)
+
+        if "\x00" in decoded_path:
+            self._send_response(error_response("Invalid path with null bytes", status_code=400, code="BAD_REQUEST"))
+            return
+
+        if decoded_path == "/" or not decoded_path:
             rel_path = "index.html"
         else:
-            rel_path = url_path.lstrip("/")
+            rel_path = decoded_path.lstrip("/")
 
         target_file = (static_dir / rel_path).resolve()
 
@@ -87,7 +99,7 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
         try:
             target_file.relative_to(static_dir.resolve())
         except ValueError:
-            self._send_response(error_response("Forbidden file path", status_code=403, code="FORBIDDEN"))
+            self._send_response(error_response("Forbidden file path: traversal outside static root rejected", status_code=403, code="FORBIDDEN"))
             return
 
         if not target_file.is_file():
@@ -135,6 +147,8 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
 class ButtressThreadingServer(ThreadingHTTPServer):
     """Extended ThreadingHTTPServer holding router and project state."""
 
+    allow_reuse_address = True
+
     def __init__(
         self,
         server_address: tuple[str, int],
@@ -145,7 +159,7 @@ class ButtressThreadingServer(ThreadingHTTPServer):
     ) -> None:
         super().__init__(server_address, RequestHandlerClass)
         self.host = server_address[0]
-        self.port = server_address[1]
+        self.port = self.server_address[1]
         self.router = router
         self.project = project
         self.static_dir = static_dir
@@ -174,7 +188,7 @@ class ButtressServer:
     def start(self, auto_port: bool = True) -> str:
         """Bind and start server, returning the root URL."""
         port = self.requested_port
-        max_port = port + 35 if auto_port else port
+        max_port = port + 35 if auto_port and port > 0 else port
 
         while port <= max_port:
             try:
@@ -185,10 +199,11 @@ class ButtressServer:
                     self.project,
                     self.static_dir,
                 )
-                self.actual_port = port
+                self.actual_port = self._server.server_address[1]
+                self._server.port = self.actual_port
                 break
             except OSError as exc:
-                if auto_port and port < max_port:
+                if auto_port and port > 0 and port < max_port:
                     port += 1
                 else:
                     raise OSError(f"Failed to bind Buttress server to {self.host}:{port}: {exc}") from exc

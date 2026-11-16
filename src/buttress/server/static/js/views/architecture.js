@@ -1,5 +1,6 @@
 /**
  * Architecture Graph View Controller
+ * Features an interactive SVG canvas and a WCAG 2.2 AA compliant accessible table alternative.
  */
 import { API } from "../api.js";
 import { store } from "../state.js";
@@ -9,6 +10,8 @@ import { renderGraphToSvg } from "../graph/renderer.js";
 
 let graphCanvasInstance = null;
 let currentLayout = null;
+let currentGraphData = null;
+let isTableView = false;
 
 export async function renderArchitecture(container, onSelectModule) {
   const project = store.get("project");
@@ -16,23 +19,24 @@ export async function renderArchitecture(container, onSelectModule) {
 
   container.innerHTML = `
     <!-- Graph View Toolbar -->
-    <div style="height: 44px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--color-border-default); background-color: var(--color-surface-panel); padding: 0 var(--space-4); margin: -24px -24px 0 -24px; font-size: 12px;">
+    <div style="height: 44px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--color-border-default); background-color: var(--color-surface-panel); padding: 0 var(--space-4); margin: -24px -24px 0 -24px; font-size: 12px; flex-wrap: wrap; gap: var(--space-2);">
       <div style="display: flex; align-items: center; gap: var(--space-3);">
-        <span style="color: var(--color-text-muted); font-weight: 500;">Filter Package:</span>
-        <select id="pkg-filter-select" class="select">
+        <label for="pkg-filter-select" style="color: var(--color-text-muted); font-weight: 500;">Filter Package:</label>
+        <select id="pkg-filter-select" class="select" aria-label="Filter graph by package namespace">
           <option value="all">All Packages (${project.total_modules} modules)</option>
           ${project.packages.map(p => `<option value="${p}">${p}</option>`).join("")}
         </select>
       </div>
       <div style="display: flex; align-items: center; gap: var(--space-2);">
-        <button id="btn-fit-view" class="btn btn-secondary">Fit to View</button>
-        <button id="btn-toggle-cycles" class="btn btn-secondary">Highlight Cycles</button>
+        <button id="btn-toggle-view-mode" class="btn btn-secondary" aria-label="Toggle between visual graph and accessible table view">Accessible Table</button>
+        <button id="btn-fit-view" class="btn btn-secondary" aria-label="Fit graph to canvas view">Fit to View</button>
+        <button id="btn-toggle-cycles" class="btn btn-secondary" aria-label="Highlight circular dependencies">Highlight Cycles</button>
       </div>
     </div>
 
-    <!-- Graph Viewport -->
+    <!-- Visual Graph Viewport -->
     <div class="graph-viewport" id="graph-viewport" style="flex: 1; min-height: 540px; margin: 0 -24px -24px -24px;">
-      <svg id="main-graph-svg" class="graph-svg" xmlns="http://www.w3.org/2000/svg">
+      <svg id="main-graph-svg" class="graph-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Interactive architecture dependency graph">
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
             <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#71717A" />
@@ -45,7 +49,7 @@ export async function renderArchitecture(container, onSelectModule) {
       </svg>
 
       <!-- Graph Legend (NO BADGES) -->
-      <div class="graph-legend">
+      <div class="graph-legend" aria-label="Graph conventions legend">
         <div style="font-size: 10px; font-weight: 600; text-transform: uppercase; color: var(--color-text-muted);">Legend</div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <span style="width: 12px; height: 2px; background-color: var(--color-accent);"></span>
@@ -65,14 +69,55 @@ export async function renderArchitecture(container, onSelectModule) {
         </div>
       </div>
     </div>
+
+    <!-- Accessible Structured Table View (Hidden by default) -->
+    <div id="accessible-table-view" class="panel" style="display: none; margin: 16px 0;">
+      <div class="panel-header">
+        <span>Architectural Structure Table (Accessible Representation)</span>
+        <span class="mono text-[11px] font-normal" id="accessible-table-count">...</span>
+      </div>
+      <table class="table" aria-label="Module dependency and instability metrics table">
+        <thead>
+          <tr>
+            <th scope="col">Module Identifier</th>
+            <th scope="col">Package</th>
+            <th scope="col">Afferent (Ca)</th>
+            <th scope="col">Efferent (Ce)</th>
+            <th scope="col">Instability (I)</th>
+            <th scope="col">Cycle Status</th>
+            <th scope="col">Action</th>
+          </tr>
+        </thead>
+        <tbody id="accessible-table-body">
+        </tbody>
+      </table>
+    </div>
   `;
 
   const svg = document.getElementById("main-graph-svg");
   const root = document.getElementById("svg-graph-root");
+  const graphViewport = document.getElementById("graph-viewport");
+  const tableView = document.getElementById("accessible-table-view");
+  const btnToggleView = document.getElementById("btn-toggle-view-mode");
+
   graphCanvasInstance = new GraphCanvas(svg, root);
 
   document.getElementById("btn-fit-view").addEventListener("click", () => {
-    graphCanvasInstance.fitView();
+    if (graphCanvasInstance) graphCanvasInstance.fitView();
+  });
+
+  btnToggleView.addEventListener("click", () => {
+    isTableView = !isTableView;
+    if (isTableView) {
+      graphViewport.style.display = "none";
+      tableView.style.display = "flex";
+      btnToggleView.textContent = "Visual Canvas View";
+      renderAccessibleTable(onSelectModule);
+    } else {
+      graphViewport.style.display = "flex";
+      tableView.style.display = "none";
+      btnToggleView.textContent = "Accessible Table";
+    }
   });
 
   document.getElementById("btn-toggle-cycles").addEventListener("click", async () => {
@@ -80,21 +125,22 @@ export async function renderArchitecture(container, onSelectModule) {
     if (cycleData.count === 0) {
       alert("Tarjan SCC Cycle Detection: Zero circular dependencies exist in the project.");
     } else {
-      alert(`Detected ${cycleData.count} circular dependency chain(s).`);
+      alert(`Tarjan SCC Cycle Detection: Detected ${cycleData.count} circular dependency chain(s). Check highlighted cycles in the graph.`);
     }
   });
 
   const selectPkg = document.getElementById("pkg-filter-select");
   selectPkg.addEventListener("change", async (e) => {
     await loadAndRenderGraph(root, e.target.value, onSelectModule);
+    if (isTableView) renderAccessibleTable(onSelectModule);
   });
 
   await loadAndRenderGraph(root, "all", onSelectModule);
 }
 
 async function loadAndRenderGraph(root, pkgFilter, onSelectModule) {
-  const data = await API.getGraph(pkgFilter !== "all" ? { package: pkgFilter } : {});
-  currentLayout = computeGraphLayout(data.nodes, data.edges);
+  currentGraphData = await API.getGraph(pkgFilter !== "all" ? { package: pkgFilter } : {});
+  currentLayout = computeGraphLayout(currentGraphData.nodes, currentGraphData.edges);
 
   renderGraphToSvg(root, currentLayout, (moduleId) => {
     onSelectModule(moduleId);
@@ -102,3 +148,34 @@ async function loadAndRenderGraph(root, pkgFilter, onSelectModule) {
   });
 }
 
+function renderAccessibleTable(onSelectModule) {
+  if (!currentGraphData || !currentGraphData.nodes) return;
+  const tbody = document.getElementById("accessible-table-body");
+  const countEl = document.getElementById("accessible-table-count");
+  if (!tbody) return;
+
+  countEl.textContent = `${currentGraphData.nodes.length} module(s)`;
+  tbody.innerHTML = currentGraphData.nodes.map(n => `
+    <tr>
+      <td class="mono font-semibold text-[#09090B]">${n.id}</td>
+      <td class="mono text-xs text-[#52525B]">${n.package}</td>
+      <td class="mono">${n.afferent_ca}</td>
+      <td class="mono">${n.efferent_ce}</td>
+      <td class="mono font-medium">${n.instability}</td>
+      <td>
+        ${n.in_cycle ? `
+          <span class="status-indicator err"><span class="status-dot"></span> In Cycle</span>
+        ` : `
+          <span class="status-indicator pass"><span class="status-dot"></span> Acyclic</span>
+        `}
+      </td>
+      <td>
+        <button class="btn btn-secondary" onclick="window.inspectGraphModule('${n.id}')" style="padding: 2px 8px; font-size: 11px;">Inspect</button>
+      </td>
+    </tr>
+  `).join("");
+
+  window.inspectGraphModule = (modId) => {
+    onSelectModule(modId);
+  };
+}

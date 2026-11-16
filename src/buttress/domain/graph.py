@@ -295,8 +295,7 @@ class DependencyGraph:
         *,
         include_type_checking: bool = True,
     ) -> list[list[str]]:
-        """Detect and return elementary circular dependency cycles using Tarjan's SCC algorithm."""
-        # Find Strongly Connected Components (SCC)
+        """Detect and return elementary circular dependency cycles using Tarjan's SCC algorithm (iterative)."""
         index = 0
         indices: dict[str, int] = {}
         lowlinks: dict[str, int] = {}
@@ -304,43 +303,53 @@ class DependencyGraph:
         on_stack: set[str] = set()
         sccs: list[list[str]] = []
 
-        def strongconnect(node: str) -> None:
-            nonlocal index
-            indices[node] = index
-            lowlinks[node] = index
-            index += 1
-            stack.append(node)
-            on_stack.add(node)
-
-            for neighbor in self.direct_dependencies(
-                node, include_type_checking=include_type_checking
-            ):
-                if neighbor not in self._nodes:
-                    continue
-                if neighbor not in indices:
-                    strongconnect(neighbor)
-                    lowlinks[node] = min(lowlinks[node], lowlinks[neighbor])
-                elif neighbor in on_stack:
-                    lowlinks[node] = min(lowlinks[node], indices[neighbor])
-
-            if lowlinks[node] == indices[node]:
-                scc: list[str] = []
-                while True:
-                    w = stack.pop()
-                    on_stack.remove(w)
-                    scc.append(w)
-                    if w == node:
-                        break
-                # Only keep components with >= 2 nodes or self-loops
-                if len(scc) > 1 or (
-                    len(scc) == 1
-                    and self.has_edge(scc[0], scc[0])
-                ):
-                    sccs.append(scc)
-
         for n in sorted(self._nodes):
-            if n not in indices:
-                strongconnect(n)
+            if n in indices:
+                continue
+
+            call_stack: list[tuple[str, Any]] = [
+                (n, iter(self.direct_dependencies(n, include_type_checking=include_type_checking)))
+            ]
+            indices[n] = lowlinks[n] = index
+            index += 1
+            stack.append(n)
+            on_stack.add(n)
+
+            while call_stack:
+                node, neighbors = call_stack[-1]
+                try:
+                    neighbor = next(neighbors)
+                    if neighbor not in self._nodes:
+                        continue
+                    if neighbor not in indices:
+                        indices[neighbor] = lowlinks[neighbor] = index
+                        index += 1
+                        stack.append(neighbor)
+                        on_stack.add(neighbor)
+                        call_stack.append((
+                            neighbor,
+                            iter(self.direct_dependencies(neighbor, include_type_checking=include_type_checking))
+                        ))
+                    elif neighbor in on_stack:
+                        lowlinks[node] = min(lowlinks[node], indices[neighbor])
+                except StopIteration:
+                    call_stack.pop()
+                    if lowlinks[node] == indices[node]:
+                        scc: list[str] = []
+                        while True:
+                            w = stack.pop()
+                            on_stack.remove(w)
+                            scc.append(w)
+                            if w == node:
+                                break
+                        if len(scc) > 1 or (
+                            len(scc) == 1
+                            and self.has_edge(scc[0], scc[0])
+                        ):
+                            sccs.append(scc)
+                    if call_stack:
+                        parent, _ = call_stack[-1]
+                        lowlinks[parent] = min(lowlinks[parent], lowlinks[node])
 
         # For each non-trivial SCC, extract a closed cycle
         cycles: list[list[str]] = []

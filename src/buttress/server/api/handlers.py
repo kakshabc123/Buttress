@@ -211,6 +211,89 @@ def register_api_routes(router: Router, project: Project) -> None:
         except Exception as exc:
             return error_response(f"Failed to fetch contracts: {exc}", status_code=500)
 
+    @router.post("/api/v1/contracts")
+    def post_contracts(req: Request) -> Response:
+        """Create or update a contract definition."""
+        try:
+            body = req.json()
+            if not isinstance(body, dict):
+                return error_response("Request body must be a JSON object", status_code=400)
+            name = body.get("name")
+            if not name:
+                return error_response("Contract 'name' is required", status_code=400)
+            ctype = body.get("type", "forbidden")
+
+            existing_contracts = list(project.config.contracts or [])
+            filtered = [c for c in existing_contracts if c.get("name") != name]
+            new_contract = {
+                "name": name,
+                "type": ctype,
+                "description": body.get("description", ""),
+                "severity": body.get("severity", "error"),
+            }
+            for k, v in body.items():
+                if k not in new_contract:
+                    new_contract[k] = v
+
+            filtered.append(new_contract)
+            project.config.contracts = filtered
+            return json_response({"status": "created", "contract": new_contract}, status_code=201)
+        except Exception as exc:
+            return error_response(f"Failed to create contract: {exc}", status_code=500)
+
+    @router.delete("/api/v1/contracts/{contract_name}")
+    def delete_contract(req: Request) -> Response:
+        """Delete an architectural contract by name."""
+        try:
+            contract_name = req.path_params.get("contract_name", "")
+            existing = list(project.config.contracts or [])
+            found = any(c.get("name") == contract_name for c in existing)
+            if not found:
+                return error_response(f"Contract '{contract_name}' not found", status_code=404, code="NOT_FOUND")
+
+            project.config.contracts = [c for c in existing if c.get("name") != contract_name]
+            return json_response({"status": "deleted", "contract_name": contract_name})
+        except Exception as exc:
+            return error_response(f"Failed to delete contract: {exc}", status_code=500)
+
+    @router.get("/api/v1/violations/{finding_id}")
+    def get_violation(req: Request) -> Response:
+        """Deep diagnostic view for a specific architectural violation finding."""
+        try:
+            finding_id = req.path_params.get("finding_id", "")
+            active_violations, suppressed_violations, _ = project.check()
+            all_findings = active_violations + suppressed_violations
+
+            matched = next(
+                (f for f in all_findings if getattr(f, "id", None) == finding_id or getattr(f, "finding_id", None) == finding_id),
+                None,
+            )
+            if not matched:
+                return error_response(f"Violation '{finding_id}' not found", status_code=404, code="NOT_FOUND")
+
+            chain = list(getattr(matched, "import_chain", ())) or list(getattr(matched, "dependency_chain", ()))
+            importer = chain[0] if chain else getattr(matched, "importer", "")
+            imported = chain[-1] if len(chain) > 1 else getattr(matched, "imported", "")
+
+            return json_response({
+                "id": getattr(matched, "id", getattr(matched, "finding_id", "")),
+                "rule_name": matched.rule_name,
+                "severity": matched.severity.value if hasattr(matched.severity, "value") else str(matched.severity),
+                "importer": importer,
+                "imported": imported,
+                "message": matched.message,
+                "location": {
+                    "file": str(matched.location.file_path) if matched.location and matched.location.file_path else "",
+                    "line": matched.location.line if matched.location else None,
+                    "column": matched.location.column if matched.location else None,
+                } if matched.location else None,
+                "dependency_chain": chain,
+                "remediation_hint": getattr(matched, "guidance", getattr(matched, "remediation_hint", "")),
+                "is_suppressed": matched in suppressed_violations,
+            })
+        except Exception as exc:
+            return error_response(f"Failed to fetch violation details: {exc}", status_code=500)
+
     @router.post("/api/v1/check")
     def post_check(req: Request) -> Response:
         """Execute full architecture evaluation against contracts and policies."""
@@ -218,20 +301,23 @@ def register_api_routes(router: Router, project: Project) -> None:
             active_violations, suppressed_violations, summary = project.check()
 
             def serialize_finding(f: Any) -> dict[str, Any]:
+                chain = list(getattr(f, "import_chain", ())) or list(getattr(f, "dependency_chain", ()))
+                importer = chain[0] if chain else getattr(f, "importer", "")
+                imported = chain[-1] if len(chain) > 1 else getattr(f, "imported", "")
                 return {
-                    "id": f.finding_id,
+                    "id": getattr(f, "id", getattr(f, "finding_id", "")),
                     "rule_name": f.rule_name,
                     "severity": f.severity.value if hasattr(f.severity, "value") else str(f.severity),
-                    "importer": f.importer,
-                    "imported": f.imported,
+                    "importer": importer,
+                    "imported": imported,
                     "message": f.message,
                     "location": {
                         "file": str(f.location.file_path) if f.location and f.location.file_path else "",
                         "line": f.location.line if f.location else None,
                         "column": f.location.column if f.location else None,
                     } if f.location else None,
-                    "dependency_chain": list(f.dependency_chain) if f.dependency_chain else [],
-                    "remediation_hint": getattr(f, "remediation_hint", ""),
+                    "dependency_chain": chain,
+                    "remediation_hint": getattr(f, "guidance", getattr(f, "remediation_hint", "")),
                 }
 
             return json_response({
