@@ -24,7 +24,8 @@ def get_distribution_map() -> dict[str, list[str]]:
         except Exception:
             mapping = {}
 
-    if mapping:
+    # In Python 3.11+, stdlib packages_distributions() inspects RECORD files and is complete.
+    if sys.version_info >= (3, 11) and mapping:
         return mapping
 
     # Python 3.10 stdlib packages_distributions() only checked top_level.txt,
