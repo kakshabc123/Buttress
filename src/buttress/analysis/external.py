@@ -15,12 +15,49 @@ def get_distribution_map() -> dict[str, list[str]]:
 
     Example: {'yaml': ['PyYAML'], 'PIL': ['pillow'], 'click': ['click']}
     """
+    mapping: dict[str, list[str]] = {}
     if hasattr(metadata, "packages_distributions"):
         try:
-            return metadata.packages_distributions()
+            mapping = dict(metadata.packages_distributions())
         except Exception:
-            pass
-    return {}
+            mapping = {}
+
+    # Python 3.10 stdlib packages_distributions() only checked top_level.txt,
+    # which is omitted by modern wheel builders (bpo-46382). Augment with
+    # package discovery from distribution files and names.
+    try:
+        for dist in metadata.distributions():
+            dist_name = dist.metadata.get("Name") or getattr(dist, "name", "")
+            if not dist_name:
+                continue
+
+            top_levels: set[str] = set()
+            top_txt = dist.read_text("top_level.txt")
+            if top_txt:
+                top_levels.update(top_txt.split())
+
+            if dist.files:
+                for file_path in dist.files:
+                    parts = file_path.parts
+                    if len(parts) > 1 and parts[0] != "..":
+                        top_levels.add(parts[0])
+                    elif len(parts) == 1 and parts[0].endswith(".py") and parts[0] != "__init__.py":
+                        top_levels.add(parts[0][:-3])
+
+            norm = dist_name.replace("-", "_").lower()
+            top_levels.add(norm)
+
+            for top in top_levels:
+                if top.endswith(".dist-info") or top.endswith(".egg-info") or top == "__pycache__":
+                    continue
+                if top not in mapping:
+                    mapping[top] = [dist_name]
+                elif dist_name not in mapping[top]:
+                    mapping[top].append(dist_name)
+    except Exception:
+        pass
+
+    return mapping
 
 
 class ExternalDependencyResolver:
