@@ -114,7 +114,10 @@ def config_migrate(
     output_file: Optional[Path],
 ) -> None:
     """Migrate legacy Import Linter or Tach configuration to buttress.toml."""
-    import tomllib
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        import tomli as tomllib  # type: ignore[no-redef]
 
     if not import_linter_file and not tach_file:
         err_console.print("[bold red]Error:[/bold red] Specify either --from-import-linter or --from-tach.")
