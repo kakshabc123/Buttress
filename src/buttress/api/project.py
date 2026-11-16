@@ -10,13 +10,17 @@ from typing import Any, Optional, Sequence
 
 from buttress.analysis.scanner import ScanResult
 from buttress.application.analysis_service import AnalysisService
+from buttress.application.baseline_service import BaselineService
 from buttress.application.context import ApplicationContext
 from buttress.application.contract_service import ContractService
+from buttress.application.report_service import ReportService
 from buttress.application.sync_service import SyncService
+from buttress.application.test_impact_service import TestImpactResult, TestImpactService
 from buttress.configuration.discovery import find_config_file
 from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
 from buttress.configuration.precedence import resolve_project_configuration
+from buttress.domain.baseline import Baseline, BaselineComparisonResult
 from buttress.domain.contract import EvaluationSummary
 from buttress.domain.finding import Finding
 from buttress.domain.graph import DependencyGraph
@@ -37,6 +41,9 @@ class Project:
         self._analysis_service = AnalysisService()
         self._contract_service = ContractService()
         self._sync_service = SyncService()
+        self._baseline_service = BaselineService()
+        self._report_service = ReportService()
+        self._test_impact_service = TestImpactService()
         self._cached_scan: Optional[ScanResult] = None
 
     @classmethod
@@ -110,4 +117,76 @@ class Project:
             config=self.config,
         )
         return self._sync_service.apply_sync(self.config_path, proposals, dry_run=dry_run)
+
+    @property
+    def project_root(self) -> Path:
+        """Alias for root path."""
+        return self.root
+
+    @property
+    def graph(self) -> Optional[DependencyGraph]:
+        """The scanned dependency graph."""
+        if self._cached_scan is None:
+            self.scan()
+        return self._cached_scan.graph if self._cached_scan else None
+
+    @property
+    def _scan_result(self) -> Optional[ScanResult]:
+        """Internal cached scan result."""
+        return self._cached_scan
+
+    @property
+    def baseline(self) -> Optional[Baseline]:
+        """The loaded baseline file if present."""
+        baseline_file = getattr(self.config, "baseline_file", None) or "buttress.baseline.json"
+        baseline_path = self.root / baseline_file
+        return self._baseline_service.load_baseline(baseline_path)
+
+    def create_baseline(self, output_path: Optional[str | Path] = None) -> Baseline:
+        """Generate and save baseline from active violations."""
+        active, _, _ = self.check()
+        baseline_file = getattr(self.config, "baseline_file", None) or "buttress.baseline.json"
+        target = Path(output_path).resolve() if output_path else self.root / baseline_file
+        return self._baseline_service.create_or_update_baseline(active, target)
+
+    def compare_baseline(
+        self,
+        findings: Sequence[Finding],
+        baseline_path: Optional[str | Path] = None,
+    ) -> BaselineComparisonResult:
+        """Compare findings against baseline."""
+        baseline_file = getattr(self.config, "baseline_file", None) or "buttress.baseline.json"
+        target = Path(baseline_path).resolve() if baseline_path else self.root / baseline_file
+        res = self._baseline_service.compare_findings(findings, target)
+        if res is None:
+            return BaselineComparisonResult(new_findings=list(findings), resolved_entries=[], retained_findings=[])
+        return res
+
+    def analyze_test_impact(self, base_ref: str = "HEAD~1") -> TestImpactResult:
+        """Analyze test impact against Git base revision."""
+        ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
+        return self._test_impact_service.run_test_impact_analysis(
+            context=ctx,
+            config=self.config,
+            base_ref=base_ref,
+        )
+
+    def export_report(self, format: str = "json") -> str:
+        """Export project architecture report in specified format."""
+        fmt = format.lower()
+        if fmt == "dot":
+            return self._report_service.format_dot(self.scan().graph)
+        elif fmt == "mermaid":
+            return self._report_service.format_mermaid(self.scan().graph)
+        elif fmt == "sarif":
+            active, _, _ = self.check()
+            return self._report_service.format_sarif(active)
+        elif fmt == "plain":
+            active, _, _ = self.check()
+            return self._report_service.format_plain_text(active)
+        else:
+            # JSON
+            active, _, summary = self.check()
+            return self._report_service.format_json(active, summary)
+
 

@@ -1,0 +1,474 @@
+"""REST API route handlers wrapping Stage 1 Application Services."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Optional
+
+from buttress.api.project import Project
+from buttress.application.context import ApplicationContext
+from buttress.domain.exceptions import ButtressError, SecurityTraversalError
+from buttress.server.router import Request, Response, Router, error_response, json_response, text_response
+
+
+def register_api_routes(router: Router, project: Project) -> None:
+    """Register all API v1 endpoints onto router using provided Project context."""
+
+    @router.get("/api/v1/project")
+    def get_project(req: Request) -> Response:
+        """Return project metadata, discovered packages, and high-level counts."""
+        try:
+            # Ensure scan has run
+            if project.graph is None:
+                project.scan()
+
+            graph = project.graph
+            modules = list(graph.nodes) if graph else []
+            edges_count = graph.edge_count if graph else 0
+
+            # Compute package clusters
+            packages = sorted(list({m.split(".")[0] for m in modules}))
+
+            # Find cycles using Tarjan SCC
+            cycles = graph.find_cycles() if graph else []
+
+            # Check contracts count
+            contracts = project.config.contracts or []
+
+            return json_response({
+                "project_name": project.name,
+                "project_root": str(project.project_root),
+                "source_roots": [str(sr) for sr in project.source_roots],
+                "packages": packages,
+                "total_modules": len(modules),
+                "total_edges": edges_count,
+                "total_contracts": len(contracts),
+                "cycles_count": len(cycles),
+                "cache_enabled": bool(getattr(project.config, "cache_dir", None)),
+            })
+        except Exception as exc:
+            return error_response(f"Failed to fetch project info: {exc}", status_code=500)
+
+    @router.post("/api/v1/scan")
+    def post_scan(req: Request) -> Response:
+        """Trigger project scan and rebuild dependency graph."""
+        try:
+            force = req.query_param("force", "false").lower() == "true"
+            scan_res = project.scan(force=force)
+            graph = project.graph
+            modules = list(graph.nodes) if graph else []
+            scanned_count = scan_res.scanned_files_count or (len(scan_res.project.modules) if scan_res.project else 0)
+            return json_response({
+                "status": "success",
+                "scanned_files": scanned_count,
+                "total_modules": len(modules),
+                "total_edges": graph.edge_count if graph else 0,
+            })
+        except Exception as exc:
+            return error_response(f"Scan failed: {exc}", status_code=500)
+
+    @router.get("/api/v1/graph")
+    def get_graph(req: Request) -> Response:
+        """Return dependency graph nodes and edges with optional package or module filtering."""
+        try:
+            if project.graph is None:
+                project.scan()
+            graph = project.graph
+            assert graph is not None
+
+            pkg_filter = req.query_param("package")
+            selected_module = req.query_param("module")
+
+            # Gather modules
+            modules = list(graph.nodes)
+            if pkg_filter and pkg_filter != "all":
+                modules = [m for m in modules if m.startswith(pkg_filter)]
+
+            # If neighborhood around selected module is requested
+            if selected_module and graph.has_node(selected_module):
+                sub_modules = {selected_module}
+                for imp in graph.direct_dependencies(selected_module):
+                    sub_modules.add(imp)
+                for dep in graph.direct_dependents(selected_module):
+                    sub_modules.add(dep)
+                modules = [m for m in modules if m in sub_modules]
+
+            # Construct nodes
+            nodes: list[dict[str, Any]] = []
+            for mod in modules:
+                direct_imports = graph.direct_dependencies(mod)
+                direct_dependents = graph.direct_dependents(mod)
+                ca = len(direct_dependents)
+                ce = len(direct_imports)
+                instability = (ce / (ca + ce)) if (ca + ce) > 0 else 0.0
+
+                nodes.append({
+                    "id": mod,
+                    "label": mod.split(".")[-1],
+                    "package": mod.split(".")[0],
+                    "afferent_ca": ca,
+                    "efferent_ce": ce,
+                    "instability": round(instability, 2),
+                })
+
+            # Construct edges
+            nodes_set = set(modules)
+            edges: list[dict[str, Any]] = []
+            for src, tgts in graph._forward.items():
+                if src not in nodes_set:
+                    continue
+                for tgt, edge in tgts.items():
+                    if tgt not in nodes_set:
+                        continue
+                    edges.append({
+                        "id": f"{src}->{tgt}",
+                        "source": src,
+                        "target": tgt,
+                        "weight": edge.count,
+                        "is_type_checking": edge.is_type_checking_only,
+                        "symbols": [site.symbol for site in edge.sites if site.symbol],
+                    })
+
+            # Find cycles to annotate nodes
+            cycles = graph.find_cycles()
+            cycle_nodes = {m for c in cycles for m in c}
+            for n in nodes:
+                n["in_cycle"] = n["id"] in cycle_nodes
+
+            return json_response({
+                "nodes": nodes,
+                "edges": edges,
+                "cycles": cycles,
+            })
+        except Exception as exc:
+            return error_response(f"Failed to build graph: {exc}", status_code=500)
+
+    @router.get("/api/v1/modules/{module_id}")
+    def get_module(req: Request) -> Response:
+        """Return deep inspector details for a specific module."""
+        try:
+            if project.graph is None:
+                project.scan()
+            graph = project.graph
+            assert graph is not None
+
+            module_id = req.path_params.get("module_id", "")
+            if not graph.has_node(module_id):
+                return error_response(f"Module '{module_id}' not found in project.", status_code=404)
+
+            direct_imports = graph.direct_dependencies(module_id)
+            direct_dependents = graph.direct_dependents(module_id)
+            ca = len(direct_dependents)
+            ce = len(direct_imports)
+
+            # Find source file if available
+            source_file_path = None
+            if project._scan_result and project._scan_result.project:
+                mod = project._scan_result.project.get_module(module_id)
+                if mod and mod.primary_file:
+                    source_file_path = str(mod.primary_file.path)
+
+            return json_response({
+                "module_id": module_id,
+                "package": module_id.split(".")[0],
+                "file_path": source_file_path,
+                "afferent_ca": ca,
+                "efferent_ce": ce,
+                "instability": round(ce / (ca + ce), 2) if (ca + ce) > 0 else 0.0,
+                "direct_imports": sorted(list(direct_imports)),
+                "direct_dependents": sorted(list(direct_dependents)),
+            })
+        except Exception as exc:
+            return error_response(f"Failed to fetch module details: {exc}", status_code=500)
+
+    @router.get("/api/v1/cycles")
+    def get_cycles(req: Request) -> Response:
+        """Return circular dependencies computed by Tarjan's SCC algorithm."""
+        try:
+            if project.graph is None:
+                project.scan()
+            assert project.graph is not None
+            cycles = project.graph.find_cycles()
+            return json_response({"cycles": cycles, "count": len(cycles)})
+        except Exception as exc:
+            return error_response(f"Failed to compute cycles: {exc}", status_code=500)
+
+    @router.get("/api/v1/contracts")
+    def get_contracts(req: Request) -> Response:
+        """Return all declared architectural contracts and module policies."""
+        try:
+            contracts = project.config.contracts or []
+            data: list[dict[str, Any]] = []
+            for c in contracts:
+                data.append({
+                    "name": c.get("name", "UnnamedContract"),
+                    "type": c.get("type", "CustomContract"),
+                    "description": c.get("description", ""),
+                    "severity": c.get("severity", "error"),
+                })
+            return json_response({"contracts": data, "count": len(data)})
+        except Exception as exc:
+            return error_response(f"Failed to fetch contracts: {exc}", status_code=500)
+
+    @router.post("/api/v1/contracts")
+    def post_contracts(req: Request) -> Response:
+        """Create or update a contract definition."""
+        try:
+            body = req.json()
+            if not isinstance(body, dict):
+                return error_response("Request body must be a JSON object", status_code=400)
+            name = body.get("name")
+            if not name:
+                return error_response("Contract 'name' is required", status_code=400)
+            ctype = body.get("type", "forbidden")
+
+            existing_contracts = list(project.config.contracts or [])
+            filtered = [c for c in existing_contracts if c.get("name") != name]
+            new_contract = {
+                "name": name,
+                "type": ctype,
+                "description": body.get("description", ""),
+                "severity": body.get("severity", "error"),
+            }
+            for k, v in body.items():
+                if k not in new_contract:
+                    new_contract[k] = v
+
+            filtered.append(new_contract)
+            project.config.contracts = filtered
+            return json_response({"status": "created", "contract": new_contract}, status_code=201)
+        except Exception as exc:
+            return error_response(f"Failed to create contract: {exc}", status_code=500)
+
+    @router.delete("/api/v1/contracts/{contract_name}")
+    def delete_contract(req: Request) -> Response:
+        """Delete an architectural contract by name."""
+        try:
+            contract_name = req.path_params.get("contract_name", "")
+            existing = list(project.config.contracts or [])
+            found = any(c.get("name") == contract_name for c in existing)
+            if not found:
+                return error_response(f"Contract '{contract_name}' not found", status_code=404, code="NOT_FOUND")
+
+            project.config.contracts = [c for c in existing if c.get("name") != contract_name]
+            return json_response({"status": "deleted", "contract_name": contract_name})
+        except Exception as exc:
+            return error_response(f"Failed to delete contract: {exc}", status_code=500)
+
+    @router.get("/api/v1/violations/{finding_id}")
+    def get_violation(req: Request) -> Response:
+        """Deep diagnostic view for a specific architectural violation finding."""
+        try:
+            finding_id = req.path_params.get("finding_id", "")
+            active_violations, suppressed_violations, _ = project.check()
+            all_findings = active_violations + suppressed_violations
+
+            matched = next(
+                (f for f in all_findings if getattr(f, "id", None) == finding_id or getattr(f, "finding_id", None) == finding_id),
+                None,
+            )
+            if not matched:
+                return error_response(f"Violation '{finding_id}' not found", status_code=404, code="NOT_FOUND")
+
+            chain = list(getattr(matched, "import_chain", ())) or list(getattr(matched, "dependency_chain", ()))
+            importer = chain[0] if chain else getattr(matched, "importer", "")
+            imported = chain[-1] if len(chain) > 1 else getattr(matched, "imported", "")
+
+            return json_response({
+                "id": getattr(matched, "id", getattr(matched, "finding_id", "")),
+                "rule_name": matched.rule_name,
+                "severity": matched.severity.value if hasattr(matched.severity, "value") else str(matched.severity),
+                "importer": importer,
+                "imported": imported,
+                "message": matched.message,
+                "location": {
+                    "file": str(matched.location.file_path) if matched.location and matched.location.file_path else "",
+                    "line": matched.location.line if matched.location else None,
+                    "column": matched.location.column if matched.location else None,
+                } if matched.location else None,
+                "dependency_chain": chain,
+                "remediation_hint": getattr(matched, "guidance", getattr(matched, "remediation_hint", "")),
+                "is_suppressed": matched in suppressed_violations,
+            })
+        except Exception as exc:
+            return error_response(f"Failed to fetch violation details: {exc}", status_code=500)
+
+    @router.post("/api/v1/check")
+    def post_check(req: Request) -> Response:
+        """Execute full architecture evaluation against contracts and policies."""
+        try:
+            active_violations, suppressed_violations, summary = project.check()
+
+            def serialize_finding(f: Any) -> dict[str, Any]:
+                chain = list(getattr(f, "import_chain", ())) or list(getattr(f, "dependency_chain", ()))
+                importer = chain[0] if chain else getattr(f, "importer", "")
+                imported = chain[-1] if len(chain) > 1 else getattr(f, "imported", "")
+                return {
+                    "id": getattr(f, "id", getattr(f, "finding_id", "")),
+                    "rule_name": f.rule_name,
+                    "severity": f.severity.value if hasattr(f.severity, "value") else str(f.severity),
+                    "importer": importer,
+                    "imported": imported,
+                    "message": f.message,
+                    "location": {
+                        "file": str(f.location.file_path) if f.location and f.location.file_path else "",
+                        "line": f.location.line if f.location else None,
+                        "column": f.location.column if f.location else None,
+                    } if f.location else None,
+                    "dependency_chain": chain,
+                    "remediation_hint": getattr(f, "guidance", getattr(f, "remediation_hint", "")),
+                }
+
+            return json_response({
+                "passed": summary.passed,
+                "active_violations": [serialize_finding(f) for f in active_violations],
+                "suppressed_violations": [serialize_finding(f) for f in suppressed_violations],
+                "active_count": len(active_violations),
+                "suppressed_count": len(suppressed_violations),
+            })
+        except Exception as exc:
+            return error_response(f"Check failed: {exc}", status_code=500)
+
+    @router.get("/api/v1/baseline")
+    def get_baseline(req: Request) -> Response:
+        """Return baseline file status and finding counts."""
+        try:
+            baseline = project.baseline
+            if baseline is None:
+                return json_response({"exists": False, "count": 0, "created_at": None})
+            return json_response({
+                "exists": True,
+                "count": len(baseline.entries),
+                "created_at": baseline.generated_at,
+            })
+        except Exception as exc:
+            return error_response(f"Failed to fetch baseline: {exc}", status_code=500)
+
+    @router.post("/api/v1/baseline")
+    def post_baseline(req: Request) -> Response:
+        """Create or update baseline file from current violations."""
+        try:
+            baseline = project.create_baseline()
+            return json_response({
+                "status": "success",
+                "count": len(baseline.entries),
+            })
+        except Exception as exc:
+            return error_response(f"Failed to create baseline: {exc}", status_code=500)
+
+    @router.get("/api/v1/baseline/diff")
+    def get_baseline_diff(req: Request) -> Response:
+        """Compare current violations against baseline to identify drift."""
+        try:
+            active_violations, _, _ = project.check()
+            diff = project.compare_baseline(active_violations)
+            return json_response({
+                "has_drift": diff.has_drift,
+                "new_violations_count": len(diff.new_findings),
+                "resolved_violations_count": len(diff.resolved_entries),
+                "unchanged_violations_count": len(diff.retained_findings),
+            })
+        except Exception as exc:
+            return error_response(f"Failed to compute baseline diff: {exc}", status_code=500)
+
+    @router.get("/api/v1/sync/preview")
+    def get_sync_preview(req: Request) -> Response:
+        """Preview dependency synchronization proposals."""
+        try:
+            proposals, _ = project.sync(dry_run=True)
+            return json_response({"proposals": proposals})
+        except Exception as exc:
+            return error_response(f"Failed to preview sync: {exc}", status_code=500)
+
+    @router.post("/api/v1/sync/apply")
+    def post_sync_apply(req: Request) -> Response:
+        """Apply dependency synchronization proposals atomically to configuration."""
+        try:
+            proposals, changed = project.sync(dry_run=False)
+            return json_response({"status": "applied", "changed": changed, "proposals": proposals})
+        except Exception as exc:
+            return error_response(f"Failed to apply sync: {exc}", status_code=500)
+
+    @router.get("/api/v1/test-impact")
+    def get_test_impact(req: Request) -> Response:
+        """Compute impacted test files based on Git working tree diff."""
+        try:
+            impact_res = project.analyze_test_impact()
+            return json_response({
+                "is_git": impact_res.is_git_repository,
+                "all_tests_triggered": impact_res.run_all_tests,
+                "reason": impact_res.reason,
+                "changed_modules": sorted(list(impact_res.changed_modules)),
+                "impacted_modules": sorted(list(impact_res.impacted_modules)),
+                "impacted_tests": sorted([str(p) for p in impact_res.impacted_test_files]),
+            })
+        except Exception as exc:
+            return error_response(f"Failed to analyze test impact: {exc}", status_code=500)
+
+    @router.get("/api/v1/reports/export")
+    def get_report_export(req: Request) -> Response:
+        """Generate and export reports in standard formats."""
+        try:
+            fmt = req.query_param("format", "json").lower()
+            if fmt == "json":
+                content = project.export_report("json")
+                return json_response(json.loads(content))
+            elif fmt == "sarif":
+                content = project.export_report("sarif")
+                return text_response(content, content_type="application/sarif+json")
+            elif fmt == "dot":
+                content = project.export_report("dot")
+                return text_response(content, content_type="text/vnd.graphviz")
+            elif fmt == "mermaid":
+                content = project.export_report("mermaid")
+                return text_response(content, content_type="text/plain")
+            elif fmt == "plain":
+                content = project.export_report("plain")
+                return text_response(content, content_type="text/plain")
+            else:
+                return error_response(f"Unsupported format: {fmt}", status_code=400)
+        except Exception as exc:
+            return error_response(f"Failed to export report: {exc}", status_code=500)
+
+    @router.get("/api/v1/health")
+    def get_health(req: Request) -> Response:
+        """Return documented architectural health metrics and stability indexes."""
+        try:
+            if project.graph is None:
+                project.scan()
+            assert project.graph is not None
+
+            graph = project.graph
+            modules = list(graph.nodes)
+            total_m = graph.node_count
+            cycles = graph.find_cycles()
+            cyclic_nodes = {m for c in cycles for m in c}
+
+            # Calculate package instability index
+            pkg_instabilities: dict[str, float] = {}
+            packages = list({m.split(".")[0] for m in modules})
+            for pkg in packages:
+                pkg_mods = [m for m in modules if m.startswith(pkg)]
+                ca = sum(len(graph.direct_dependents(m)) for m in pkg_mods)
+                ce = sum(len(graph.direct_dependencies(m)) for m in pkg_mods)
+                i = (ce / (ca + ce)) if (ca + ce) > 0 else 0.0
+                pkg_instabilities[pkg] = round(i, 3)
+
+            # Cycle density: ratio of nodes in cycles to total nodes
+            cycle_density = round(len(cyclic_nodes) / total_m, 3) if total_m > 0 else 0.0
+
+            return json_response({
+                "total_modules": total_m,
+                "total_edges": graph.edge_count,
+                "circular_cycles": len(cycles),
+                "cyclic_nodes_count": len(cyclic_nodes),
+                "cycle_density": cycle_density,
+                "package_instability": pkg_instabilities,
+                "formulas": {
+                    "instability": "I = Ce / (Ca + Ce), where Ce is efferent coupling (outgoing) and Ca is afferent (incoming)",
+                    "cycle_density": "ratio of cyclic modules to total modules in the graph",
+                },
+            })
+        except Exception as exc:
+            return error_response(f"Failed to compute health: {exc}", status_code=500)

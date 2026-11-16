@@ -86,11 +86,13 @@ class ReportService:
 
     def format_plain_text(self, findings: Sequence[Finding]) -> str:
         """Format findings in standard grep/editor-compatible format: file:line:col: [severity] rule: message."""
+        if not findings:
+            return "No architectural violations detected.\n"
         lines = []
         for f in findings:
             loc = f.formatted_location or "<unknown>"
             lines.append(f"{loc}: [{f.severity.value}] {f.rule_name}: {f.message}")
-        return "\n".join(lines) + ("\n" if lines else "")
+        return "\n".join(lines) + "\n"
 
     def format_json(self, findings: Sequence[Finding], summary: EvaluationSummary) -> str:
         """Generate JSON report string."""

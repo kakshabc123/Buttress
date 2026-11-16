@@ -79,7 +79,7 @@ public_interface = "buttress.contracts.public_interface:PublicInterfaceContract"
 where = ["src"]
 
 [tool.setuptools.package-data]
-buttress = ["py.typed"]
+buttress = ["py.typed", "server/static/**/*"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"

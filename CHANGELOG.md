@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Completed Stage 2: Premium Desktop Visual Architecture Platform (Milestones M14–M20):
+  - Local HTTP server architecture in `buttress.server.server.ButtressServer` using `ThreadingHTTPServer` with automatic port probing (`8765-8800`), daemon thread background execution, and graceful shutdown.
+  - REST route dispatcher in `buttress.server.router.Router` supporting dynamic parameter regex extraction (`{module_id}`), HTTP method filtering, CORS headers, and standard JSON/error envelopes.
+  - Strict security controls in `buttress.server.security`: 127.0.0.1/localhost loopback binding verification (`is_loopback_host`), CSRF `Origin`/`Referer` validation (`validate_origin`), and directory traversal prevention (`verify_sandbox_path`).
+  - New Click command `buttress show [PROJECT_PATH]` in `buttress.cli.commands.show_cmd` with automatic default desktop browser launch.
+  - Complete REST API endpoints under `/api/v1/*` in `buttress.server.api.handlers`:
+    - `GET /api/v1/project`: Project metadata, discovered packages, total counts, and cycle metrics.
+    - `POST /api/v1/scan`: Live static analysis trigger backed directly by Stage 1 `AnalysisService`.
+    - `GET /api/v1/graph`: Dependency graph nodes and edges with afferent (Ca), efferent (Ce), instability, and symbol annotations.
+    - `GET /api/v1/modules/{module_id}`: Deep module inspector metrics and dependency relations.
+    - `GET /api/v1/cycles`: Tarjan SCC circular dependency enumeration.
+    - `GET /api/v1/contracts`: Configured contract listing with types and severities.
+    - `POST /api/v1/check`: Real-time contract verification backed by `ContractService.evaluate_all`.
+    - `GET /api/v1/health`: Martin architecture metrics (Instability, Abstractness, Cycle density).
+    - `GET /api/v1/reports/export`: Streaming multi-format architecture reports (JSON, SARIF, DOT, Mermaid, Plain text).
+  - High-performance, zero-dependency vanilla JS frontend single-page application in `src/buttress/server/static/`:
+    - Pure light theme adhering strictly to `#FFFFFF` background, neutral borders, restrained blue `#2563EB`, and **strictly zero badges anywhere**.
+    - Interactive SVG canvas with pan, zoom, fit-to-view, transform reset, and collision-aware layout.
+    - Contextual module inspector drawer, circular dependency edge visualizer, and accessible screen-reader textual alternative tables.
+    - Contract management, violation diagnostics, baseline drift comparison, test impact analysis, and guided architecture remediation wizard.
+  - Wheel and sdist package data inclusion: updated `pyproject.toml` to bundle `server/static/**/*`.
+  - Added comprehensive server and E2E scenario test suites in `tests/unit/test_server.py` (19 tests) and `tests/unit/test_stage_2_e2e_scenarios.py` (10 real-world end-to-end integration scenarios), verifying clean projects, layer violations, 1,000-module monorepos, invalid configs, drift detection, and test-impact analysis (211 total project tests passing).
+  - Hardened Tarjan's Strongly Connected Components algorithm (`find_cycles` in `buttress.domain.graph`) using an explicit iterative call stack, completely eliminating `RecursionError` on deep 1,000+ module monorepo graphs.
+  - Enabled ephemeral OS port binding (`port=0`) in `ButtressServer.start` and `allow_reuse_address = True` on `ButtressThreadingServer`, preventing Windows socket port collision issues.
+
 ### Fixed
 - Fixed GitHub Actions CI test failures on Python 3.10 runners ([#1](https://github.com/v3ravani/buttress/issues/1)):
   - Added conditional fallback to `tomli` for Python < 3.11 in `buttress.configuration.domain` and `buttress.cli.commands.config_cmd`.

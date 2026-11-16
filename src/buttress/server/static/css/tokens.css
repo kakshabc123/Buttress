@@ -1,0 +1,49 @@
+/* Buttress Stage 2 Design Tokens - Light Theme Standard */
+:root {
+  /* Surfaces & Backgrounds */
+  --color-surface-bg: #FFFFFF;
+  --color-surface-panel: #FAFAFA;
+  --color-surface-subtle: #F4F4F5;
+  --color-surface-selected: #EFF6FF;
+
+  /* Borders & Dividers */
+  --color-border-subtle: #F4F4F5;
+  --color-border-default: #E4E4E7;
+  --color-border-hover: #D4D4D8;
+  --color-border-focus: #18181B;
+
+  /* Text & Typography */
+  --color-text-primary: #09090B;
+  --color-text-secondary: #52525B;
+  --color-text-muted: #71717A;
+  --color-text-tertiary: #A1A1AA;
+
+  /* Semantic Colors (NO BADGES) */
+  --color-pass: #16A34A;
+  --color-pass-bg: #F0FDF4;
+  --color-warn: #D97706;
+  --color-warn-bg: #FFFBEB;
+  --color-err: #DC2626;
+  --color-err-bg: #FEF2F2;
+  --color-accent: #2563EB;
+  --color-accent-subtle: #EFF6FF;
+
+  /* Fonts */
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* 4px Spacing Grid */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Layout dimensions */
+  --sidebar-width: 240px;
+  --topbar-height: 52px;
+  --inspector-width: 340px;
+}
+

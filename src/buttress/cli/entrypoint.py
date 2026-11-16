@@ -29,6 +29,7 @@ from buttress.cli.commands.install_cmd import install_group
 from buttress.cli.commands.map_cmd import map_cmd
 from buttress.cli.commands.report_cmd import report_cmd
 from buttress.cli.commands.scan_cmd import scan_cmd
+from buttress.cli.commands.show_cmd import show
 from buttress.cli.commands.sync_cmd import sync_cmd
 from buttress.cli.commands.test_cmd import test_cmd
 from buttress.domain.exceptions import (
@@ -134,6 +135,7 @@ cli.add_command(architecture_group)
 cli.add_command(diff_cmd)
 cli.add_command(cache_group)
 cli.add_command(doctor_cmd)
+cli.add_command(show)
 
 
 def main() -> None:
