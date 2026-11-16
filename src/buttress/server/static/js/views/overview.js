@@ -82,18 +82,18 @@ export async function renderOverview(container) {
         <span>Architectural Integrity Summary</span>
         <span class="mono text-[11px] font-normal">Layer & Boundary Analysis</span>
       </div>
-      <div style="padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); font-size: 12px;">
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span style="color: var(--color-text-secondary);">Project Workspace Root:</span>
-          <span class="mono text-xs font-medium text-[#09090B]">${project.project_root}</span>
+      <div class="p-4 flex flex-col gap-3 text-xs">
+        <div class="flex items-center justify-between">
+          <span class="text-secondary">Project Workspace Root:</span>
+          <span class="mono text-xs font-medium text-primary">${project.project_root}</span>
         </div>
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span style="color: var(--color-text-secondary);">Metadata Caching Backend:</span>
-          <span class="mono text-xs text-[#09090B]">${project.cache_enabled ? "Enabled (SQLite WAL Store)" : "Disabled (Direct Analysis)"}</span>
+        <div class="flex items-center justify-between">
+          <span class="text-secondary">Metadata Caching Backend:</span>
+          <span class="mono text-xs text-primary">${project.cache_enabled ? "Enabled (SQLite WAL Store)" : "Disabled (Direct Analysis)"}</span>
         </div>
-        <div style="display: flex; justify-content: space-between; align-items: center;">
-          <span style="color: var(--color-text-secondary);">Graph Complexity:</span>
-          <span class="mono text-xs text-[#09090B]">${project.total_modules} vertices, ${project.total_edges} directed edges</span>
+        <div class="flex items-center justify-between">
+          <span class="text-secondary">Graph Complexity:</span>
+          <span class="mono text-xs text-primary">${project.total_modules} vertices, ${project.total_edges} directed edges</span>
         </div>
       </div>
     </div>

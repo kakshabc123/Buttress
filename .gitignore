@@ -34,7 +34,10 @@ MANIFEST
 pip-log.txt
 pip-delete-this-directory.txt
 
-# Unit test / coverage reports
+# Buttress runtime artifacts
+buttress.baseline.json
+.buttress/
+
 htmlcov/
 .tox/
 .nox/

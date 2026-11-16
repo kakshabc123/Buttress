@@ -127,13 +127,26 @@ body {
   display: none;
   flex: 1;
   flex-direction: column;
-  padding: var(--space-6);
-  gap: var(--space-6);
+  padding: var(--space-page-p);
+  gap: var(--space-page-gap);
   max-width: 1400px;
+  width: 100%;
 }
 
 .view-container.active {
   display: flex;
+}
+
+.view-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-page-gap);
+  width: 100%;
+}
+
+.view-wrapper.view-architecture {
+  gap: 0;
+  height: 100%;
 }
 
 /* Right Contextual Inspector */
@@ -176,6 +189,10 @@ body {
 }
 
 @media (max-width: 1023px) {
+  :root {
+    --space-page-p: var(--space-5);
+    --space-page-gap: var(--space-5);
+  }
   .inspector {
     display: none; /* Collapses on tablet / mobile into drawer */
   }
@@ -195,6 +212,10 @@ body {
 }
 
 @media (max-width: 639px) {
+  :root {
+    --space-page-p: var(--space-3);
+    --space-page-gap: var(--space-4);
+  }
   .sidebar {
     display: none;
     position: fixed;
@@ -234,8 +255,26 @@ body {
   .workspace-breadcrumb {
     display: none;
   }
+  .topbar-divider {
+    display: none;
+  }
   .view-container {
-    padding: var(--space-3);
+    padding: var(--space-page-p);
+  }
+  .table {
+    min-width: 520px;
+  }
+}
+
+@media (max-width: 420px) {
+  .topbar-right .status-indicator {
+    display: none;
+  }
+  .topbar-left {
+    gap: var(--space-2);
+  }
+  .topbar-right {
+    gap: var(--space-2);
   }
 }
 

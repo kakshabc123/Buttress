@@ -99,6 +99,19 @@ All spacing is based on a strict 4px grid.
 | `--space-5` | 20px | Panel padding, section spacing |
 | `--space-6` | 24px | Major page margins, header height offsets |
 | `--space-8` | 32px | Major section breaks |
+| `--space-10` | 40px | Empty state vertical padding, hero spacing |
+| `--space-12` | 48px | Broad layout separation |
+
+### 4.1 Semantic Spacing Tokens
+- `--space-page-p`: Page padding (`24px` desktop, `20px` tablet, `12px` mobile).
+- `--space-page-gap`: Primary vertical section gap (`24px` desktop, `20px` tablet, `16px` mobile).
+- `--space-card-p`: Metric and card internal padding (`16px`).
+- `--space-card-gap`: Grid gap between cards (`16px`).
+- `--space-panel-header-py` / `px`: Panel header padding (`12px` vertical, `16px` horizontal).
+- `--space-table-cell-py` / `px`: Table cell padding (`8px` vertical, `12px` horizontal).
+- `--space-form-gap`: Gap between form rows and controls (`12px`).
+- `--space-toolbar-gap`: Gap between toolbar items (`8px`).
+- `--space-empty-py`: Vertical padding for empty states (`40px`).
 
 ### Layout Dimensions
 - **Sidebar Width:** 240px (Desktop), Collapsible to 56px (Compact/Tablet), Off-canvas drawer (Mobile).

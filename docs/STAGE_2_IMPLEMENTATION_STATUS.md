@@ -23,6 +23,7 @@
 | **M18** | Baselines, Test Impact & Reports | 7 | 7 | `[x] Completed` |
 | **M19** | Architecture Health & Remediation | 6 | 6 | `[x] Completed` |
 | **M20** | Hardening, Packaging & Release Readiness | 8 | 8 | `[x] Completed` |
+| **M21** | Stage 2.5 UI Consistency Refinement & Verification | 6 | 6 | `[x] Completed` |
 
 ---
 
@@ -125,3 +126,16 @@
 | M20-06 | Stage 1 Regression Suite Verification | `tests/unit/` | `[x]` | All 182 Stage 1 regression tests passing with zero failures (211 total tests) |
 | M20-07 | Package Distribution & Asset Bundling | `pyproject.toml` | `[x]` | Verified wheel (`.whl`) and sdist (`.tar.gz`) package bundling of `server/static/**/*` |
 | M20-08 | Final Documentation & Changelog Update | `docs/`, `CHANGELOG.md` | `[x]` | Complete Stage 2 specifications, architecture, and design system documented |
+
+---
+
+## 9. Milestone 21: Stage 2.5 UI Consistency Refinement & Final Verification
+
+| Feature ID | Feature Name | Component | Status | Verification Evidence |
+|---|---|---|---|---|
+| M21-01 | Full 4px Spacing Grid & Semantic Tokens | `tokens.css` | `[x]` | Standardized `--space-1` (4px) through `--space-12` (48px) and semantic tokens |
+| M21-02 | Native CSS Utility Class Engine | `components.css` | `[x]` | Standardized `.space-y-*`, `.grid-cols-2`, `.w-full`, text, color, and spacing classes |
+| M21-03 | Component Hierarchy & Small Action Buttons | `components.css`, views | `[x]` | Added `.btn-sm`, standardized `.empty-state` panels, high-contrast `:focus-visible` |
+| M21-04 | 7-Viewport Responsive Layout Audit | `layout.css`, Playwright | `[x]` | Verified 1920×1080, 1440×900, 1280×720, 1024×768, 430×932, 390×844, 320×568 |
+| M21-05 | Small Mobile 320px Zero-Overflow Fix | `layout.css` | `[x]` | Solved topbar horizontal overflow at 320px width (`scrollWidth <= 320`) |
+| M21-06 | Comprehensive Feature Traceability & Matrix | `docs/` | `[x]` | Documented full traceability across Core, CLI, API, UI, Security, and Packaging |

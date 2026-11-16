@@ -24,14 +24,14 @@ export async function renderTestImpact(container) {
           <span>Git Revision Impact Scope</span>
           <span class="mono text-[11px] font-normal">${res.is_git ? "Git Active" : "Non-Git Fallback"}</span>
         </div>
-        <div style="padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); font-size: 12px;">
+        <div class="p-4 flex flex-col gap-3 text-xs">
           <div>
-            <span style="font-weight: 500; color: var(--color-text-primary);">Execution Mode: </span>
+            <span class="font-medium text-primary">Execution Mode: </span>
             <span class="mono">${res.all_tests_triggered ? "Full Test Suite Triggered (Conservative Fallback)" : "Targeted Test Subset"}</span>
           </div>
           <div>
-            <span style="font-weight: 500; color: var(--color-text-primary);">Reason: </span>
-            <span class="text-[#52525B]">${res.reason}</span>
+            <span class="font-medium text-primary">Reason: </span>
+            <span class="text-secondary">${res.reason}</span>
           </div>
         </div>
       </div>

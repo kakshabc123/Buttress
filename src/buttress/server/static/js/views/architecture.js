@@ -19,7 +19,7 @@ export async function renderArchitecture(container, onSelectModule) {
 
   container.innerHTML = `
     <!-- Graph View Toolbar -->
-    <div style="height: 44px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--color-border-default); background-color: var(--color-surface-panel); padding: 0 var(--space-4); margin: -24px -24px 0 -24px; font-size: 12px; flex-wrap: wrap; gap: var(--space-2);">
+    <div style="height: 44px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--color-border-default); background-color: var(--color-surface-panel); padding: 0 var(--space-4); margin: calc(-1 * var(--space-page-p)) calc(-1 * var(--space-page-p)) 0 calc(-1 * var(--space-page-p)); font-size: 12px; flex-wrap: wrap; gap: var(--space-2);">
       <div style="display: flex; align-items: center; gap: var(--space-3);">
         <label for="pkg-filter-select" style="color: var(--color-text-muted); font-weight: 500;">Filter Package:</label>
         <select id="pkg-filter-select" class="select" aria-label="Filter graph by package namespace">
@@ -35,7 +35,7 @@ export async function renderArchitecture(container, onSelectModule) {
     </div>
 
     <!-- Visual Graph Viewport -->
-    <div class="graph-viewport" id="graph-viewport" style="flex: 1; min-height: 540px; margin: 0 -24px -24px -24px;">
+    <div class="graph-viewport" id="graph-viewport" style="flex: 1; min-height: 540px; margin: 0 calc(-1 * var(--space-page-p)) calc(-1 * var(--space-page-p)) calc(-1 * var(--space-page-p));">
       <svg id="main-graph-svg" class="graph-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Interactive architecture dependency graph">
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -170,7 +170,7 @@ function renderAccessibleTable(onSelectModule) {
         `}
       </td>
       <td>
-        <button class="btn btn-secondary" onclick="window.inspectGraphModule('${n.id}')" style="padding: 2px 8px; font-size: 11px;">Inspect</button>
+        <button class="btn btn-secondary btn-sm" onclick="window.inspectGraphModule('${n.id}')">Inspect</button>
       </td>
     </tr>
   `).join("");

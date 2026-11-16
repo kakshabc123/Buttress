@@ -5,7 +5,7 @@ import { API } from "../api.js";
 
 export async function renderBaselines(container) {
   container.innerHTML = `
-    <div style="display: flex; align-items: center; justify-content: space-between;">
+    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3);">
       <div class="page-header">
         <h1 class="page-title">Baselines & Architectural Drift</h1>
         <p class="page-description">Track technical debt, baseline legacy violations, and detect newly introduced architectural drift.</p>

@@ -21,7 +21,7 @@ export async function renderContracts(container) {
     <div id="new-contract-panel" class="panel" style="display: none; padding: var(--space-4); margin-top: var(--space-4);">
       <div class="panel-header" style="margin: -16px -16px 16px -16px;">
         <span>Create Architectural Contract</span>
-        <button id="btn-cancel-new-contract" class="btn btn-secondary" style="padding: 2px 8px; font-size: 11px;">Cancel</button>
+        <button id="btn-cancel-new-contract" class="btn btn-secondary btn-sm">Cancel</button>
       </div>
       <form id="create-contract-form" style="display: flex; flex-direction: column; gap: var(--space-3);">
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3);">
@@ -129,8 +129,9 @@ export async function renderContracts(container) {
       const res = await API.getContracts();
       if (!res.contracts || res.contracts.length === 0) {
         listContainer.innerHTML = `
-          <div class="panel" style="padding: 24px; text-align: center; color: var(--color-text-muted); font-size: 12px;">
-            No custom contracts configured in buttress.toml. Click 'New Contract' above to add an architectural rule.
+          <div class="panel empty-state">
+            <div class="empty-state-title">No Architectural Contracts Configured</div>
+            <p class="empty-state-desc">No boundary rules are currently defined in buttress.toml. Click 'New Contract' above to enforce layer hierarchies, forbidden dependencies, or module independence.</p>
           </div>
         `;
         return;
@@ -145,7 +146,7 @@ export async function renderContracts(container) {
                 <span class="status-dot"></span> Active
               </span>
             </div>
-            <button class="btn btn-secondary" onclick="window.deleteContractItem('${c.name}')" style="padding: 2px 8px; font-size: 11px; color: var(--color-err);">Delete</button>
+            <button class="btn btn-secondary btn-sm" onclick="window.deleteContractItem('${c.name}')" style="color: var(--color-err);">Delete</button>
           </div>
           <div style="font-size: 12px; color: var(--color-text-secondary);">${c.description || "Enforcing architectural isolation rules."}</div>
           <div class="mono text-[11px] text-[#71717A] pt-1 border-t border-[#F4F4F5]">

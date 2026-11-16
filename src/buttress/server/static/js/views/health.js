@@ -70,12 +70,12 @@ export async function renderHealth(container) {
         <div class="panel-header">
           <span>Mathematical Formulations</span>
         </div>
-        <div style="padding: var(--space-4); font-size: 12px; color: var(--color-text-secondary); line-height: 1.6;" class="space-y-2">
+        <div class="p-4 text-xs text-secondary space-y-2" style="line-height: 1.6;">
           <div>
-            <strong class="text-[#09090B]">Package Instability ($I$):</strong> Defined by Robert C. Martin as $I = \\frac{C_e}{C_a + C_e}$, where $C_e$ represents efferent coupling (outgoing dependencies) and $C_a$ represents afferent coupling (incoming dependencies). $I = 0$ indicates a completely stable package that others depend on, while $I = 1$ indicates an unstable package that depends on others but has no dependents.
+            <strong class="text-primary">Package Instability ($I$):</strong> Defined by Robert C. Martin as $I = \\frac{C_e}{C_a + C_e}$, where $C_e$ represents efferent coupling (outgoing dependencies) and $C_a$ represents afferent coupling (incoming dependencies). $I = 0$ indicates a completely stable package that others depend on, while $I = 1$ indicates an unstable package that depends on others but has no dependents.
           </div>
           <div>
-            <strong class="text-[#09090B]">Cycle Density:</strong> The ratio of modules involved in non-trivial strongly connected components ($|V_{SCC}| / |V|$). Zero indicates a strictly acyclic directed architecture.
+            <strong class="text-primary">Cycle Density:</strong> The ratio of modules involved in non-trivial strongly connected components ($|V_{SCC}| / |V|$). Zero indicates a strictly acyclic directed architecture.
           </div>
         </div>
       </div>

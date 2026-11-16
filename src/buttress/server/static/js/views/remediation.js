@@ -5,7 +5,7 @@ import { API } from "../api.js";
 
 export async function renderRemediation(container) {
   container.innerHTML = `
-    <div style="display: flex; align-items: center; justify-content: space-between;">
+    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3);">
       <div class="page-header">
         <h1 class="page-title">Guided Remediation & Dependency Sync</h1>
         <p class="page-description">Review proposed dependency changes, synchronize actual imports with declared boundaries, and resolve violations safely.</p>
@@ -39,9 +39,9 @@ export async function renderRemediation(container) {
 
       if (entries.length === 0) {
         panel.innerHTML = `
-          <div class="panel" style="padding: 40px; text-align: center;">
-            <h3 style="font-size: 14px; font-weight: 600; color: var(--color-text-primary);">Dependencies Fully Synchronized</h3>
-            <p style="font-size: 12px; color: var(--color-text-secondary); margin-top: 4px;">
+          <div class="panel empty-state">
+            <div class="empty-state-title">Dependencies Fully Synchronized</div>
+            <p class="empty-state-desc">
               All declared module dependencies in buttress.toml match the actual static imports detected across project source files.
             </p>
           </div>

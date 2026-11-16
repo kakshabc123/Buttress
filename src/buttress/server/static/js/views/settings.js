@@ -44,9 +44,9 @@ export async function renderSettings(container) {
       <div class="panel-header">
         <span>Configuration Precedence Hierarchy</span>
       </div>
-      <div style="padding: var(--space-4); font-size: 12px; color: var(--color-text-secondary); line-height: 1.6;" class="space-y-2">
+      <div class="p-4 text-xs text-secondary space-y-2" style="line-height: 1.6;">
         <p>Buttress evaluates configuration across five strict precedence levels (highest to lowest priority):</p>
-        <ol class="list-decimal list-inside space-y-1 mono text-xs text-[#09090B]">
+        <ol class="list-decimal list-inside space-y-1 mono text-xs text-primary" style="margin-left: var(--space-4);">
           <li>CLI Options & Flags (e.g. --project-root, --format)</li>
           <li>Environment Variables (BUTTRESS_*)</li>
           <li>Configuration Profiles (--profile ci / dev)</li>

@@ -30,7 +30,12 @@ export async function renderDependencies(container, onSelectModule) {
   async function loadDetails(modId) {
     const detailsContainer = document.getElementById("dep-details-panel");
     if (!modId) {
-      detailsContainer.innerHTML = `<div style="color: var(--color-text-muted); font-size: 12px;">Enter a module identifier above to inspect dependencies.</div>`;
+      detailsContainer.innerHTML = `
+        <div class="panel empty-state">
+          <div class="empty-state-title">Select a Module to Inspect</div>
+          <p class="empty-state-desc">Enter or choose a Python module identifier from the search input above to examine incoming dependents and outgoing imports.</p>
+        </div>
+      `;
       return;
     }
     try {
@@ -59,7 +64,7 @@ export async function renderDependencies(container, onSelectModule) {
                   <td class="mono font-medium text-[#09090B]">${i}</td>
                   <td class="text-[#71717A]">Direct Static Import</td>
                   <td>
-                    <button class="btn btn-secondary" onclick="window.exploreModule('${i}')" style="padding: 2px 8px; font-size: 11px;">Inspect Target</button>
+                    <button class="btn btn-secondary btn-sm" onclick="window.exploreModule('${i}')">Inspect Target</button>
                   </td>
                 </tr>
               `).join("") : `<tr><td colspan="3" class="text-[#71717A]">No outgoing imports (Leaf module)</td></tr>`}
@@ -86,7 +91,7 @@ export async function renderDependencies(container, onSelectModule) {
                   <td class="mono font-medium text-[#09090B]">${d}</td>
                   <td class="text-[#71717A]">Direct Dependent</td>
                   <td>
-                    <button class="btn btn-secondary" onclick="window.exploreModule('${d}')" style="padding: 2px 8px; font-size: 11px;">Inspect Importer</button>
+                    <button class="btn btn-secondary btn-sm" onclick="window.exploreModule('${d}')">Inspect Importer</button>
                   </td>
                 </tr>
               `).join("") : `<tr><td colspan="3" class="text-[#71717A]">No incoming dependents (Top-level entry point)</td></tr>`}

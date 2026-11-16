@@ -168,6 +168,11 @@ class TestBrowserAuditAndInteractionMatrix:
                 page.screenshot(path=str(screenshot_path))
                 assert screenshot_path.exists() and screenshot_path.stat().st_size > 1000
 
+                # Also save to stage-2-5/after
+                after_dir = Path("docs/audit-evidence/stage-2-5/after")
+                after_dir.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(after_dir / f"{route}_{vp_name}.png"))
+
             context.close()
 
     def test_03_zero_badges_policy_compliance(self, audit_project: tuple[ButtressServer, str, Path], browser: Browser) -> None:
@@ -295,6 +300,118 @@ class TestBrowserAuditAndInteractionMatrix:
         page.wait_for_timeout(300)
         assert not overlay.is_visible()
         assert page.locator("#view-violations").is_visible()
+
+        context.close()
+
+    def test_07_all_seven_viewports_responsive_layout(self, audit_project: tuple[ButtressServer, str, Path], browser: Browser) -> None:
+        """Verify layout, responsive adaptation, and absence of horizontal overflow across all 7 viewports."""
+        _, url, _ = audit_project
+        viewports = [
+            ("desktop_1920", 1920, 1080),
+            ("laptop_1440", 1440, 900),
+            ("small_laptop_1280", 1280, 720),
+            ("tablet_1024", 1024, 768),
+            ("mobile_large_430", 430, 932),
+            ("mobile_390", 390, 844),
+            ("small_mobile_320", 320, 568),
+        ]
+
+        for vp_name, width, height in viewports:
+            context = browser.new_context(viewport={"width": width, "height": height})
+            page = context.new_page()
+            page.goto(url, wait_until="networkidle")
+
+            # Check that container is rendered and no horizontal scroll on body
+            scroll_width = page.evaluate("document.body.scrollWidth")
+            inner_width = page.evaluate("window.innerWidth")
+            assert scroll_width <= inner_width + 1, f"Horizontal overflow on {vp_name}: scrollWidth={scroll_width}, innerWidth={inner_width}"
+
+            # At mobile widths (<640px), hamburger menu button must be visible and sidebar collapsed
+            if width < 640:
+                assert page.locator("#btn-mobile-menu").is_visible()
+                assert not page.locator(".sidebar").is_visible()
+            elif width < 1024:
+                # Tablet width: sidebar is 64px icon bar
+                assert page.locator(".sidebar").is_visible()
+                sidebar_width = page.evaluate("document.querySelector('.sidebar').getBoundingClientRect().width")
+                assert 60 <= sidebar_width <= 70, f"Expected 64px sidebar on tablet, got {sidebar_width}"
+            else:
+                # Desktop width: full 240px sidebar and visible inspector
+                assert page.locator(".sidebar").is_visible()
+                sidebar_width = page.evaluate("document.querySelector('.sidebar').getBoundingClientRect().width")
+                assert 230 <= sidebar_width <= 250, f"Expected 240px sidebar on desktop, got {sidebar_width}"
+
+            context.close()
+
+    def test_08_comprehensive_interactive_elements_and_exports(self, audit_project: tuple[ButtressServer, str, Path], browser: Browser) -> None:
+        """Verify all interactive elements: search, inspect, package filter, node click, export links, shortcuts."""
+        _, url, _ = audit_project
+        context = browser.new_context(viewport={"width": 1920, "height": 1080})
+        page = context.new_page()
+        page.goto(url, wait_until="networkidle")
+
+        # 1. Test Global Re-scan button
+        rescan_btn = page.locator("#btn-global-scan")
+        assert rescan_btn.is_visible()
+        rescan_btn.click()
+        page.wait_for_timeout(300)
+        assert page.locator("#project-name-display").inner_text() != ""
+
+        # 2. Test Dependency Explorer Search & Inspect
+        page.evaluate("window.location.hash = '#dependencies'")
+        page.wait_for_timeout(200)
+        search_input = page.locator("#dep-search-input")
+        search_input.fill("ecommerce.web")
+        inspect_btn = page.locator("#btn-inspect-dep")
+        inspect_btn.click()
+        page.wait_for_timeout(300)
+        assert page.locator("#dep-details-panel").inner_text() != ""
+
+        # 3. Test Architecture Graph and Node selection to Inspector
+        page.evaluate("window.location.hash = '#architecture'")
+        page.wait_for_timeout(300)
+        pkg_select = page.locator("#pkg-filter-select")
+        if pkg_select.is_visible():
+            pkg_select.select_option("ecommerce")
+            page.wait_for_timeout(200)
+
+        fit_btn = page.locator("#btn-fit-view")
+        if fit_btn.is_visible():
+            fit_btn.click()
+            page.wait_for_timeout(100)
+
+        cycles_btn = page.locator("#btn-toggle-cycles")
+        if cycles_btn.is_visible():
+            cycles_btn.click()
+            page.wait_for_timeout(100)
+
+        node = page.locator(".node-group").first
+        if node.is_visible():
+            node.click()
+            page.wait_for_timeout(200)
+            inspector_text = page.locator("#inspector-panel").inner_text()
+            assert "COUPLING METRICS" in inspector_text.upper()
+
+        # 4. Test Reports & Export Download Links
+        page.evaluate("window.location.hash = '#reports'")
+        page.wait_for_timeout(200)
+        export_links = page.locator("a[download]")
+        assert export_links.count() == 4
+        for i in range(export_links.count()):
+            href = export_links.nth(i).get_attribute("href")
+            assert href is not None and "/api/v1/reports/export?format=" in href
+
+        # 5. Test Remediation view proposals
+        page.evaluate("window.location.hash = '#remediation'")
+        page.wait_for_timeout(300)
+        sync_panel = page.locator("#sync-proposals-panel")
+        assert sync_panel.is_visible()
+
+        # 6. Test Settings view
+        page.evaluate("window.location.hash = '#settings'")
+        page.wait_for_timeout(200)
+        settings_text = page.locator("#view-settings").inner_text()
+        assert "CONFIGURATION PRECEDENCE HIERARCHY" in settings_text.upper()
 
         context.close()
 

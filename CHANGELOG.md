@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Stage 2.5: UI Consistency Refinement & Feature Completeness Verification (Milestone M21)**:
+  - Standardized design token hierarchy in `src/buttress/server/static/css/tokens.css`:
+    - Strict 4px spacing scale from `--space-1` (4px) to `--space-12` (48px).
+    - Semantic layout tokens: `--space-page-p`, `--space-page-gap`, `--space-card-p`, `--space-card-gap`, `--space-section-gap`, `--space-panel-header-py`, `--space-table-cell-py`, and `--space-empty-py`.
+  - Component standardization in `src/buttress/server/static/css/components.css`:
+    - Native CSS utility engine (`.space-y-*`, `.grid-cols-2`, `.w-full`, standard typography, and muted color variables) eliminating ad-hoc styling.
+    - Standardized `.btn-sm` compact action button styling across all secondary controls.
+    - Standardized `.empty-state` component with structured title, description, and primary CTA action container.
+    - Standardized high-contrast 2px `:focus-visible` accessibility rings (`var(--accent-primary)`) on all interactive buttons, inputs, selects, and links.
+  - Comprehensive Playwright browser automation suite in `tests/e2e/test_browser_audit.py` expanded to 8 end-to-end tests:
+    - Zero-badge policy verification across all 11 views (0 badges detected).
+    - Responsive layout validation across 7 viewports: Desktop (1920×1080), Laptop (1440×900), Small Laptop (1280×720), Tablet (1024×768), Mobile Large (430×932), Mobile Standard (390×844), and Small Mobile (320×568).
+    - Complete interactive verification for live graph filtering, node inspection, search, contract modal keyboard navigation, and report exports.
+  - Complete feature traceability matrix in `docs/STAGE_2_5_FEATURE_TRACEABILITY.md` tracing 23 core capabilities, 14 CLI commands, 18 API routes, 11 UI views, and 6 security/packaging features.
+  - Baseline UI inspection and comparison evidence in `docs/STAGE_2_5_BASELINE.md` and `docs/STAGE_2_5_UI_REFINEMENT.md`.
+  - Final Stage 2.5 Verification and Sign-Off Report in `docs/STAGE_2_5_FINAL_VERIFICATION.md`.
+
+### Fixed
+- Fixed 21px horizontal scrollbar overflow on small mobile (320px) viewports by introducing `@media (max-width: 420px)` topbar rules in `layout.css` hiding non-essential engine status labels and tightening element gaps.
+- Replaced hardcoded negative margin offsets in View 2 architecture canvas with dynamic CSS calculation `calc(-1 * var(--space-page-p))` adapting seamlessly across desktop, tablet, and mobile viewports.
+- Resolved table layout overflow on narrow mobile screens by adding panel container scrolling and min-width guards.
+- Fixed case-sensitive text assertions in browser E2E tests for uppercase styled headers and inspector labels.
+- Added `buttress.baseline.json` and `.buttress/` to `.gitignore` to prevent runtime test file pollution.
+
 ## [0.2.0a1] - 2026-11-16
 
 ### Added

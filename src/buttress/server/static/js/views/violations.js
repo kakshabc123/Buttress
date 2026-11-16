@@ -30,12 +30,12 @@ export async function renderViolations(container) {
       const res = await API.runCheck();
       if (!res.active_violations || res.active_violations.length === 0) {
         containerEl.innerHTML = `
-          <div class="panel" style="padding: 40px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--space-2);">
-            <div style="width: 36px; height: 36px; border-radius: 9999px; background-color: var(--color-pass-bg); color: var(--color-pass); display: flex; align-items: center; justify-content: center; margin-bottom: 4px;">
+          <div class="panel empty-state">
+            <div class="empty-state-icon" style="background-color: var(--color-pass-bg); color: var(--color-pass);">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6L9 17l-5-5"/></svg>
             </div>
-            <h3 style="font-size: 14px; font-weight: 600; color: var(--color-text-primary);">Zero Active Architectural Violations</h3>
-            <p style="font-size: 12px; color: var(--color-text-secondary); max-width: 480px; margin: 0 auto;">
+            <div class="empty-state-title">Zero Active Architectural Violations</div>
+            <p class="empty-state-desc">
               The analyzed project cleanly adheres to all configured layers, independence constraints, and visibility contracts.
             </p>
           </div>
