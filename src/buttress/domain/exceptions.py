@@ -574,3 +574,64 @@ class SecurityTraversalError(InfrastructureError):
         )
 
 
+# ==============================================================================
+# Plugin & Custom Contract Errors (PLG_xxx)
+# ==============================================================================
+
+
+class PluginError(ButtressError):
+    """Base class for plugin and custom contract loading errors."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "PLG_GENERIC",
+        plugin_target: Optional[str] = None,
+        details: Optional[dict[str, Any]] = None,
+        remediation: Optional[str] = None,
+    ) -> None:
+        super().__init__(
+            message,
+            error_code=error_code,
+            resource=plugin_target,
+            details=details,
+            remediation=remediation or "Check plugin configuration, file path, and Python code syntax.",
+        )
+
+
+class PluginLoadError(PluginError):
+    """Raised when loading a custom contract plugin module or file fails."""
+
+    def __init__(
+        self,
+        plugin_target: str = "",
+        reason: str = "",
+        details: Optional[dict[str, Any]] = None,
+        *,
+        plugin_identifier: Optional[str] = None,
+    ) -> None:
+        target = plugin_identifier or plugin_target
+        super().__init__(
+            f"Failed to load contract plugin '{target}': {reason}",
+            error_code="PLG_LOAD_FAILED",
+            plugin_target=target,
+            details=details or {"plugin_target": target, "reason": reason},
+            remediation="Verify the plugin path exists, contains valid Python code, and subclasses BaseContract.",
+        )
+
+
+class PluginRegistrationError(PluginError):
+    """Raised when registering a custom contract class fails due to invalid interface or collision."""
+
+    def __init__(self, contract_type: str, reason: str) -> None:
+        super().__init__(
+            f"Failed to register contract type '{contract_type}': {reason}",
+            error_code="PLG_REGISTRATION_FAILED",
+            plugin_target=contract_type,
+            details={"contract_type": contract_type, "reason": reason},
+            remediation="Ensure contract types are unique and classes subclass BaseContract.",
+        )
+
+
+

@@ -1,0 +1,288 @@
+"""Plugin loader for discovering and dynamically loading custom contracts.
+
+Supports both file-based local contract scripts (with path traversal security checks)
+and installed Python module specifications (dot-notation or entry-point notation).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import importlib.util
+import inspect
+import os
+from pathlib import Path
+import sys
+from typing import Any, Optional, Sequence, Type
+
+from buttress.contracts.base import BaseContract, ContractBase
+from buttress.contracts.registry import ContractRegistry
+from buttress.domain.exceptions import PluginLoadError, SecurityTraversalError
+
+
+class PluginLoader:
+    """Discovers, validates, and registers custom contract plugins from files and modules."""
+
+    def __init__(
+        self,
+        registry: Optional[ContractRegistry] = None,
+        project_root: Optional[Path | str] = None,
+        allow_external_paths: bool = False,
+    ) -> None:
+        self.registry = registry or ContractRegistry()
+        self.project_root = Path(project_root).resolve() if project_root else None
+        self.allow_external_paths = allow_external_paths
+        self._loaded_modules: dict[str, Any] = {}
+
+    def _resolve_file_path(self, file_path: str | Path) -> Path:
+        """Resolve a file path safely against project_root, enforcing traversal boundaries."""
+        raw_path = Path(file_path)
+        if raw_path.is_absolute():
+            resolved = raw_path.resolve()
+        elif self.project_root:
+            resolved = (self.project_root / raw_path).resolve()
+        else:
+            resolved = raw_path.resolve()
+
+        if self.project_root and not self.allow_external_paths:
+            try:
+                resolved.relative_to(self.project_root)
+            except ValueError:
+                raise SecurityTraversalError(
+                    path=str(file_path),
+                    base_dir=str(self.project_root),
+                    reason=f"Plugin file path '{file_path}' resolves outside project root '{self.project_root}'.",
+                )
+
+        if not resolved.exists():
+            raise PluginLoadError(
+                plugin_target=str(file_path),
+                reason=f"Plugin file does not exist: '{resolved}'.",
+            )
+        if not resolved.is_file():
+            raise PluginLoadError(
+                plugin_target=str(file_path),
+                reason=f"Plugin target '{resolved}' is a directory, expected a Python file.",
+            )
+        if resolved.suffix != ".py":
+            raise PluginLoadError(
+                plugin_target=str(file_path),
+                reason=f"Plugin file '{resolved.name}' must have a '.py' extension.",
+            )
+
+        return resolved
+
+    def _validate_contract_class(self, cls: Any, identifier: str) -> None:
+        """Verify that cls is a concrete class implementing BaseContract."""
+        if not inspect.isclass(cls):
+            raise PluginLoadError(identifier, f"Target '{cls}' is not a class.")
+
+        if not issubclass(cls, BaseContract):
+            raise PluginLoadError(
+                identifier,
+                f"Class '{cls.__name__}' must inherit from buttress.contracts.base.BaseContract.",
+            )
+
+        if inspect.isabstract(cls):
+            raise PluginLoadError(
+                identifier,
+                f"Class '{cls.__name__}' is abstract and cannot be directly registered as a contract evaluator.",
+            )
+
+    def _derive_contract_type(self, contract_cls: Type[BaseContract], explicit_name: Optional[str] = None) -> str:
+        """Derive the canonical contract_type identifier for a contract class."""
+        if explicit_name:
+            return explicit_name.strip().lower()
+
+        c_type = getattr(contract_cls, "contract_type", None)
+        if c_type and isinstance(c_type, str):
+            return c_type.strip().lower()
+
+        name = contract_cls.__name__.lower()
+        if name.endswith("contract"):
+            name = name[:-8]
+        return name
+
+    def load_file(
+        self,
+        file_path: str | Path,
+        target_class: Optional[str] = None,
+    ) -> list[Type[BaseContract]]:
+        """Load and register custom contract(s) from a Python source file.
+
+        Args:
+            file_path: Path to the .py file (relative to project_root or absolute).
+            target_class: Optional specific class name to extract from the module.
+
+        Returns:
+            List of registered contract classes.
+        """
+        resolved_path = self._resolve_file_path(file_path)
+        source_key = str(resolved_path)
+
+        # Generate a unique module name based on path hash
+        path_hash = hashlib.sha256(source_key.encode("utf-8")).hexdigest()[:12]
+        module_name = f"_buttress_plugin_{resolved_path.stem}_{path_hash}"
+
+        try:
+            spec = importlib.util.spec_from_file_location(module_name, resolved_path)
+            if spec is None or spec.loader is None:
+                raise PluginLoadError(
+                    source_key,
+                    f"Failed to generate module specification for '{resolved_path}'.",
+                )
+
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[module_name] = module
+            spec.loader.exec_module(module)
+            self._loaded_modules[source_key] = module
+        except Exception as exc:
+            if isinstance(exc, (PluginLoadError, SecurityTraversalError)):
+                raise
+            raise PluginLoadError(
+                source_key,
+                f"Error executing plugin file: {exc}",
+            ) from exc
+
+        return self._extract_and_register(module, source=source_key, target_class=target_class)
+
+    def load_module(
+        self,
+        module_name: str,
+        target_class: Optional[str] = None,
+    ) -> list[Type[BaseContract]]:
+        """Load and register custom contract(s) from an installed Python module.
+
+        Args:
+            module_name: Dotted Python module path.
+            target_class: Optional specific class name to extract.
+
+        Returns:
+            List of registered contract classes.
+        """
+        try:
+            module = importlib.import_module(module_name)
+            self._loaded_modules[module_name] = module
+        except Exception as exc:
+            raise PluginLoadError(
+                module_name,
+                f"Could not import module '{module_name}': {exc}",
+            ) from exc
+
+        return self._extract_and_register(module, source=module_name, target_class=target_class)
+
+    def _extract_and_register(
+        self,
+        module: Any,
+        source: str,
+        target_class: Optional[str] = None,
+    ) -> list[Type[BaseContract]]:
+        """Extract contract classes from a module, validate, and register them."""
+        # 1. If explicit class name requested
+        if target_class:
+            if not hasattr(module, target_class):
+                raise PluginLoadError(
+                    source,
+                    f"Module '{source}' does not contain expected class '{target_class}'.",
+                )
+            cls = getattr(module, target_class)
+            self._validate_contract_class(cls, f"{source}:{target_class}")
+            c_type = self._derive_contract_type(cls)
+            self.registry.register(c_type, cls, source=source)
+            return [cls]
+
+        # 2. Check for optional register_contracts hook function
+        if hasattr(module, "register_contracts") and callable(module.register_contracts):
+            before_types = set(self.registry.list_types())
+            module.register_contracts(self.registry)
+            after_types = set(self.registry.list_types())
+            new_types = after_types - before_types
+            return [self.registry.get_contract_class(t) for t in sorted(new_types)]
+
+        # 3. Automatic discovery: inspect module attributes for BaseContract subclasses
+        discovered: list[Type[BaseContract]] = []
+        for name, obj in inspect.getmembers(module):
+            if (
+                inspect.isclass(obj)
+                and issubclass(obj, BaseContract)
+                and obj not in (BaseContract, ContractBase)
+                and not inspect.isabstract(obj)
+                # Only register classes declared in or directly associated with this module
+                and getattr(obj, "__module__", "") == module.__name__
+            ):
+                c_type = self._derive_contract_type(obj)
+                self.registry.register(c_type, obj, source=source)
+                discovered.append(obj)
+
+        if not discovered:
+            raise PluginLoadError(
+                source,
+                f"No valid concrete BaseContract subclasses found in '{source}'.",
+            )
+
+        return discovered
+
+    def load_target(self, target: str) -> list[Type[BaseContract]]:
+        """Load contract(s) from a flexible target string.
+
+        Supported target formats:
+        - Relative or absolute file path: 'rules/naming.py'
+        - File path with explicit class: 'rules/naming.py:NamingContract'
+        - Installed module: 'my_company_rules.contracts'
+        - Module with explicit class: 'my_company_rules.contracts:NamingContract'
+        - Dot-syntax class reference: 'my_company_rules.contracts.NamingContract'
+        """
+        if not target or not isinstance(target, str):
+            raise PluginLoadError(str(target), "Target specification must be a non-empty string.")
+
+        target = target.strip()
+        target_class: Optional[str] = None
+
+        if ":" in target:
+            specifier, target_class = target.split(":", 1)
+            specifier = specifier.strip()
+            target_class = target_class.strip()
+        else:
+            specifier = target
+
+        # Determine if specifier is a file path
+        is_file = (
+            specifier.endswith(".py")
+            or "/" in specifier
+            or "\\" in specifier
+            or specifier.startswith(".")
+        )
+        if not is_file and self.project_root:
+            candidate = (self.project_root / specifier).resolve()
+            if candidate.is_file() and candidate.suffix == ".py":
+                is_file = True
+
+        if is_file:
+            return self.load_file(specifier, target_class=target_class)
+
+        # Otherwise treat as Python module or dot-path
+        if target_class:
+            return self.load_module(specifier, target_class=target_class)
+
+        # Dot-path without colon: could be module or module.ClassName
+        try:
+            return self.load_module(specifier)
+        except PluginLoadError:
+            if "." in specifier:
+                mod_part, cls_part = specifier.rsplit(".", 1)
+                try:
+                    return self.load_module(mod_part, target_class=cls_part)
+                except Exception:
+                    pass
+            raise
+
+    def load_all(self, targets: Sequence[str]) -> list[str]:
+        """Load and register all specified targets, returning registered contract type names."""
+        registered_types: list[str] = []
+        for target in targets:
+            classes = self.load_target(target)
+            for cls in classes:
+                c_type = self._derive_contract_type(cls)
+                if c_type not in registered_types:
+                    registered_types.append(c_type)
+        return registered_types

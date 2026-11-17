@@ -15,18 +15,7 @@ from typing import Optional, Sequence, Type
 
 from buttress.contracts.base import BaseContract
 from buttress.contracts.registry import ContractRegistry
-from buttress.domain.exceptions import ButtressError
-
-
-class PluginLoadError(ButtressError):
-    """Raised when a custom contract plugin fails to load or does not conform to BaseContract."""
-
-    def __init__(self, plugin_identifier: str, reason: str) -> None:
-        super().__init__(
-            message=f"Failed to load contract plugin '{plugin_identifier}': {reason}",
-            error_code="PLUGIN_LOAD_ERROR",
-            remediation="Ensure the plugin is installed in the current environment and exports a valid BaseContract subclass.",
-        )
+from buttress.domain.exceptions import ButtressError, PluginLoadError
 
 
 class PluginManager:
