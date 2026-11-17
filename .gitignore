@@ -38,6 +38,7 @@ pip-delete-this-directory.txt
 buttress.baseline.json
 *.lock
 .buttress/
+docs/audit-evidence/
 
 htmlcov/
 .tox/

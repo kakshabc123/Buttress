@@ -83,8 +83,8 @@ class ContractRegistry:
                 "layers",
                 LayersContract,
                 "Enforces strict unidirectional downward architecture flow across declared layers.",
-                ("layers",),
-                ("containers", "optional_layers", "exhaustive", "closed", "dimensions", "ignore_imports"),
+                (),
+                ("layers", "dimensions", "containers", "optional_layers", "exhaustive", "closed", "ignore_imports"),
             ),
             (
                 "independence",
