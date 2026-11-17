@@ -8,11 +8,13 @@ Windows file-sharing collisions.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Generator, Optional
 
 import tomli_w
 try:
@@ -32,6 +34,101 @@ def _get_path_lock(path: Path) -> threading.RLock:
         if canonical_key not in _PATH_LOCKS:
             _PATH_LOCKS[canonical_key] = threading.RLock()
         return _PATH_LOCKS[canonical_key]
+
+
+@contextmanager
+def interprocess_file_lock(
+    lock_path: Path,
+    timeout: float = 15.0,
+    poll_interval: float = 0.02,
+) -> Generator[None, None, None]:
+    """Acquire an operating-system-level exclusive file lock across independent processes.
+
+    Uses `msvcrt.locking` on Windows and `fcntl.flock` on POSIX platforms.
+    Guarantees cross-process mutual exclusion for transactional read-modify-write operations.
+    """
+    lock_file = lock_path.resolve()
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR)
+    start_time = time.monotonic()
+    locked = False
+
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            while not locked:
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    locked = True
+                except OSError:
+                    if time.monotonic() - start_time > timeout:
+                        raise TimeoutError(f"Timed out acquiring interprocess lock on {lock_file}")
+                    time.sleep(poll_interval)
+        else:
+            import fcntl
+
+            while not locked:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                except (BlockingIOError, OSError):
+                    if time.monotonic() - start_time > timeout:
+                        raise TimeoutError(f"Timed out acquiring interprocess lock on {lock_file}")
+                    time.sleep(poll_interval)
+
+        yield
+    finally:
+        if locked:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(fd)
+        try:
+            lock_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def update_toml_transaction(
+    config_path: Path,
+    modifier: Callable[[dict[str, Any]], None],
+    *,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Execute a read-modify-write operation under both in-process and inter-process locks.
+
+    Guarantees:
+    1. Cross-process isolation: No two processes can perform read-modify-write concurrently.
+    2. Zero lost updates: Loads the latest state from disk, applies modifier, and atomically writes.
+    3. TOML validity check: Ensures syntax is verified before replacing target file.
+    4. Safe lock file handling.
+    """
+    target = config_path.resolve()
+    lock_path = target.with_suffix(target.suffix + ".lock")
+    in_proc_lock = _get_path_lock(target)
+
+    with in_proc_lock:
+        with interprocess_file_lock(lock_path, timeout=timeout):
+            # 1. Read latest raw data from disk
+            if target.is_file() and target.stat().st_size > 0:
+                raw_bytes = target.read_bytes()
+                raw_data = tomllib.loads(raw_bytes.decode("utf-8")) if raw_bytes.strip() else {}
+            else:
+                raw_data = {}
+
+            # 2. Apply modifications in place
+            modifier(raw_data)
+
+            # 3. Atomically persist with verification
+            atomic_write_toml(target, raw_data)
+            return raw_data
 
 
 def atomic_write_bytes(

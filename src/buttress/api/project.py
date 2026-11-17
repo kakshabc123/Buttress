@@ -194,10 +194,60 @@ class Project:
             active, _, summary = self.check()
             return self._report_service.format_json(active, summary)
 
+    def add_or_update_contract(self, contract: dict[str, Any]) -> None:
+        """Add or update an individual contract atomically across processes without lost updates."""
+        from buttress.utils.atomic_write import update_toml_transaction
+
+        cfg_file = self.config_path or (self.root / "buttress.toml")
+        if not cfg_file.is_file():
+            cfg_file.parent.mkdir(parents=True, exist_ok=True)
+            cfg_file.write_text("", encoding="utf-8")
+
+        contract_name = contract.get("name")
+
+        def _modify(raw: dict[str, Any]) -> None:
+            is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
+            target_dict = raw["tool"]["buttress"] if is_pyproject else raw
+            contracts_list = target_dict.setdefault("contracts", [])
+            new_list = [c for c in contracts_list if c.get("name") != contract_name]
+            new_list.append(dict(contract))
+            target_dict["contracts"] = new_list
+
+        updated = update_toml_transaction(cfg_file, _modify)
+        is_pyproject = "tool" in updated and isinstance(updated.get("tool"), dict) and "buttress" in updated["tool"]
+        target_dict = updated["tool"]["buttress"] if is_pyproject else updated
+        self.config.contracts = list(target_dict.get("contracts", []))
+        self.config_path = cfg_file
+
+    def delete_contract(self, contract_name: str) -> bool:
+        """Remove a contract by name atomically across processes without lost updates."""
+        from buttress.utils.atomic_write import update_toml_transaction
+
+        cfg_file = self.config_path or (self.root / "buttress.toml")
+        if not cfg_file.is_file():
+            return False
+
+        found = [False]
+
+        def _modify(raw: dict[str, Any]) -> None:
+            is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
+            target_dict = raw["tool"]["buttress"] if is_pyproject else raw
+            contracts_list = target_dict.get("contracts", [])
+            initial_len = len(contracts_list)
+            new_list = [c for c in contracts_list if c.get("name") != contract_name]
+            if len(new_list) < initial_len:
+                found[0] = True
+            target_dict["contracts"] = new_list
+
+        updated = update_toml_transaction(cfg_file, _modify)
+        is_pyproject = "tool" in updated and isinstance(updated.get("tool"), dict) and "buttress" in updated["tool"]
+        target_dict = updated["tool"]["buttress"] if is_pyproject else updated
+        self.config.contracts = list(target_dict.get("contracts", []))
+        return found[0]
+
     def save_contracts(self, contracts: list[dict[str, Any]]) -> None:
         """Update in-memory contracts and persist to buttress.toml or pyproject.toml atomically."""
-        from buttress.configuration.loader import load_raw_toml
-        from buttress.utils.atomic_write import atomic_write_toml
+        from buttress.utils.atomic_write import update_toml_transaction
 
         cfg_file = self.config_path or (self.root / "buttress.toml")
         if not cfg_file.is_file():
@@ -206,16 +256,15 @@ class Project:
             if not cfg_file.exists():
                 cfg_file.write_text("", encoding="utf-8")
 
-        raw_data = load_raw_toml(cfg_file) if cfg_file.stat().st_size > 0 else {}
-        if "tool" in raw_data and isinstance(raw_data.get("tool"), dict) and "buttress" in raw_data["tool"]:
-            raw_data["tool"]["buttress"]["contracts"] = list(contracts)
-        else:
-            raw_data["contracts"] = list(contracts)
+        def _modify(raw: dict[str, Any]) -> None:
+            if "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]:
+                raw["tool"]["buttress"]["contracts"] = list(contracts)
+            else:
+                raw["contracts"] = list(contracts)
 
-        # Atomic persistence with syntax check and retry backoff
-        atomic_write_toml(cfg_file, raw_data)
+        update_toml_transaction(cfg_file, _modify)
 
-        # Only mutate in-memory state after successful durability
+        # Mutate in-memory state after successful durability
         self.config.contracts = list(contracts)
         self.config_path = cfg_file
 

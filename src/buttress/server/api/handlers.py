@@ -227,7 +227,6 @@ def register_api_routes(router: Router, project: Project) -> None:
             ctype = body.get("type", "forbidden")
 
             existing_contracts = list(project.config.contracts or [])
-            filtered = [c for c in existing_contracts if c.get("name") != name]
             new_contract = {
                 "name": name,
                 "type": ctype,
@@ -238,8 +237,7 @@ def register_api_routes(router: Router, project: Project) -> None:
                 if k not in new_contract:
                     new_contract[k] = v
 
-            filtered.append(new_contract)
-            project.save_contracts(filtered)
+            project.add_or_update_contract(new_contract)
             return json_response({"status": "created", "contract": new_contract}, status_code=201)
         except Exception as exc:
             return error_response(f"Failed to create contract: {exc}", status_code=500)
@@ -249,13 +247,10 @@ def register_api_routes(router: Router, project: Project) -> None:
         """Delete an architectural contract by name."""
         try:
             contract_name = req.path_params.get("contract_name", "")
-            existing = list(project.config.contracts or [])
-            found = any(c.get("name") == contract_name for c in existing)
-            if not found:
+            deleted = project.delete_contract(contract_name)
+            if not deleted:
                 return error_response(f"Contract '{contract_name}' not found", status_code=404, code="NOT_FOUND")
 
-            remaining = [c for c in existing if c.get("name") != contract_name]
-            project.save_contracts(remaining)
             return json_response({"status": "deleted", "contract_name": contract_name})
         except Exception as exc:
             return error_response(f"Failed to delete contract: {exc}", status_code=500)

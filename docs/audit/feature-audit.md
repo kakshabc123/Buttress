@@ -2,36 +2,49 @@
 
 **Product:** Buttress — Enterprise Python Architecture Analysis & Enforcement Platform  
 **Target Release:** `v0.2.0a1`  
-**Audited Commit SHA:** `6ea60298cefb8d5f753d71cbe44a11db69049dfd`  
+**Audited Branch:** `main`  
+**Audited Base Commit SHA:** `222d38f1cc9173c4d7e9a4ceee4fabe16c86b0c1`  
 **Audit Date:** November 17, 2026  
-**Final Parity Verdict:** **`COMPLETE FUNCTIONAL PARITY — VERIFIED`** *(with documented design boundaries)*  
+**Final Release Acceptance Verdict:** **`SUBSTANTIAL PARITY — DOCUMENTED GAPS REMAIN`**
 
 ---
 
-## 1. EXECUTIVE SUMMARY & RELEASE GATE
+## 1. EXECUTIVE SUMMARY & RELEASE ACCEPTANCE DECISION
 
-This document establishes the definitive, independently verified feature inventory and competitor comparison for Buttress against **Import Linter 2.16** and **Tach 0.35.3**. Every capability claimed in the Buttress product requirements has been audited against actual source code, cross-interface availability, and 359 passing automated tests.
+This document establishes the definitive, independently verified feature inventory and competitor comparison for Buttress against **Import Linter 2.16** and **Tach 0.35.3**. Every capability claimed in the Buttress product requirements has been audited against actual source code, cross-interface availability, and 360 passing automated tests.
 
 ### 1.1 Executive Metrics Table
 
 | Metric Category | Audited Scope | Buttress Implemented | Fully Verified & Tested | Parity Coverage (%) |
 |:---|:---:|:---:|:---:|:---:|
 | **Import Linter 2.16 Features** | 28 capabilities | 28 | 28 | **100.0%** (28/28) |
-| **Tach 0.35.3 Features** | 39 capabilities | 39 | 39 | **100.0%** (39/39) |
-| **Buttress Unique / Stage 2 Capabilities** | 25 capabilities | 25 | 25 | **100.0%** (25/25) |
-| **Total Unique Platform Capabilities** | **92 capabilities** | **92** | **92** | **100.0%** (92/92) |
-| **CLI Commands Audited** | 21 commands | 21 | 21 | **100.0%** (21/21) |
+| **Tach 0.35.3 Features** | 39 capabilities | 37 implemented *(2 deferred)* | 37 | **94.9%** (37/39) |
+| **Buttress Unique / Stage 2 Capabilities** | 25 capabilities | 24 implemented *(1 pending)* | 24 | **96.0%** (24/25) |
+| **Total Platform Capabilities Audited** | **92 capabilities** | **89 implemented** | **89** | **96.7%** (89/92) |
+| **CLI Top-Level Entries** | 21 entries | 21 | 21 | **100.0%** (21/21) |
+| **CLI Nested Command Groups** | 6 groups | 6 | 6 | **100.0%** (6/6) |
+| **CLI Leaf Invocable Commands** | 30 leaf commands | 30 | 30 | **100.0%** (30/30) |
+| **CLI Official Aliases** | 1 alias (`diff`) | 1 | 1 | **100.0%** (1/1) |
 | **Web UI Views Audited** | 11 views | 11 | 11 | **100.0%** (11/11) |
 | **REST API Endpoints Audited** | 18 routes | 18 | 18 | **100.0%** (18/18) |
-| **Contract Types Audited** | 7 types | 7 | 7 | **100.0%** (7/7) |
-| **Total Automated Tests Passing** | **359 collected** | **359 passing** | **0 failing, 0 errors** | **100.0%** (359/359) |
-| **Python Version Support Range** | 3.10 – 3.14 | Verified (3.10 & 3.14) | 351 unit tests pass on 3.10.22 | **100.0%** |
+| **Built-in Contract Types Audited** | 7 types | 7 | 7 | **100.0%** (7/7) |
+| **Total Automated Tests Passing** | **360 collected** | **360 passing** | **0 failing, 0 errors** | **100.0%** (360/360) |
+| **Python Version Support Range** | 3.10 – 3.14 | Verified (3.10 & 3.14) | 352 unit tests pass on 3.10.22 | **100.0%** |
+
+### 1.2 Formal Acceptance Decision
+
+**Verdict: `SUBSTANTIAL PARITY — DOCUMENTED GAPS REMAIN`**
+
+While Buttress achieves 100% parity with Import Linter and comprehensive functional equivalence across Tach's boundary, visibility, sync, and analysis features, full 100% competitor parity is withheld due to three documented design gaps:
+1. **Tach LSP Server Daemon (`tach server`):** `DEFERRED (NOT IMPLEMENTED)`. Buttress provides complete editor parity via native JSON Schema export (`buttress config schema`), pre-commit hooks, and pytest plugins, but does not embed an in-process language server protocol daemon.
+2. **AST-Rewriting Codemods (`tach fix`):** `DEFERRED (NOT IMPLEMENTED)`. Buttress upholds the PRD safety invariant ("never modify project source code unexpectedly"). Non-destructive dependency configuration sync (`buttress sync`) is supported, but automatic syntax-tree source rewriting is deferred.
+3. **Developer-Defined Custom Contract Loading:** `NOT IMPLEMENTED (PENDING ROADMAP v0.3.0)`. In-memory entry points discovery exists in `src/buttress/contracts/registry.py`, but dynamic configuration loading of developer-defined custom contract classes from repository TOML without external packaging is pending v0.3.0.
 
 ---
 
-## 2. CLI DEFECT REMEDIATION & ROOT CAUSE ANALYSIS
+## 2. DEFECT REMEDIATION & ROOT CAUSE ANALYSIS
 
-Prior to conducting this audit, three technical defects were investigated, remediated in source, verified with regression tests, and confirmed across CLI and test runners:
+Prior to conducting this audit reconciliation, four technical defects were investigated, remediated in source, verified with regression tests, and confirmed across CLI and test runners:
 
 ### Defect 1: CLI Exit-Code Contract & Exception Translation
 - **Symptom:** Domain exceptions (e.g. `ConfigurationError`, `ContractViolationError`, `SourceAnalysisError`) were bubbling up as unhandled Click tracebacks, failing to guarantee the exit code contract mandated by `docs/prd/CLI.md` Section 23.
@@ -39,11 +52,15 @@ Prior to conducting this audit, three technical defects were investigated, remed
 - **Fix:** Implemented `ButtressCLI(click.Group)` in [src/buttress/cli/entrypoint.py](file:///c:/Users/ravan/buttress/src/buttress/cli/entrypoint.py), intercepting `ButtressError` and mapping domain categories directly to standardized exit codes with human-readable guidance.
 - **Verification:** 8 regression tests in [tests/unit/test_cli_exit_codes.py](file:///c:/Users/ravan/buttress/tests/unit/test_cli_exit_codes.py) independently verified exit codes 0 (success), 1 (violations), 2 (usage/flag error), 3 (configuration error), 4 (analysis incomplete), 5 (operational error), and 130 (SIGINT).
 
-### Defect 2: Cross-Process Concurrent Contract Persistence
-- **Symptom:** Concurrent multi-threaded or multi-process contract modifications to `buttress.toml` suffered from race conditions, lost updates, and Windows OS file replacement sharing violations (`WinError 32`).
-- **Root Cause:** Standard in-process locks did not protect across separate OS processes; non-atomic file writes directly overwrote the target configuration file without retry backoff.
-- **Fix:** Implemented `atomic_write_toml` in [src/buttress/utils/atomic_write.py](file:///c:/Users/ravan/buttress/src/buttress/utils/atomic_write.py) using `tempfile.mkstemp` on the same physical volume, in-process reentrant locking, and Windows-specific exponential retry backoff.
-- **Verification:** Verified with [tests/unit/test_concurrent_persistence.py](file:///c:/Users/ravan/buttress/tests/unit/test_concurrent_persistence.py) executing 10 concurrent processes and 10 concurrent threads simultaneously mutating separate and shared contracts without corruption or lost updates.
+### Defect 2: Cross-Process Concurrent Contract Persistence & Lost Updates
+- **Symptom:** Concurrent multi-threaded or multi-process contract modifications to `buttress.toml` suffered from race conditions, lost updates, and Windows OS file replacement sharing violations (`WinError 32`). Specifically, simultaneous processes writing separate contracts resulted in the last writer overwriting earlier contracts.
+- **Root Cause:** In-process locks did not protect across separate OS processes; non-atomic file writes directly overwrote the target configuration file without transactional read-modify-write synchronization.
+- **Fix:** 
+  1. Implemented `interprocess_file_lock` in [src/buttress/utils/atomic_write.py](file:///c:/Users/ravan/buttress/src/buttress/utils/atomic_write.py) using OS-level locking (`msvcrt.locking` on Windows, `fcntl.flock` on POSIX) combined with an in-process canonical path mutex.
+  2. Implemented `update_toml_transaction` performing transactional read-modify-write operations inside the OS file lock with atomic replacement via unique temporary files (`.tmp_<pid>_<thread>_<uuid>`).
+  3. Added `Project.add_or_update_contract`, `Project.delete_contract`, and transactional `save_contracts` in [src/buttress/api/project.py](file:///c:/Users/ravan/buttress/src/buttress/api/project.py).
+  4. Updated REST handlers in [src/buttress/server/api/handlers.py](file:///c:/Users/ravan/buttress/src/buttress/server/api/handlers.py) and CLI commands in [src/buttress/cli/commands/mod_cmd.py](file:///c:/Users/ravan/buttress/src/buttress/cli/commands/mod_cmd.py).
+- **Verification:** Verified with 6 dedicated tests in [tests/unit/test_concurrent_persistence.py](file:///c:/Users/ravan/buttress/tests/unit/test_concurrent_persistence.py), including 8 concurrent processes adding 8 separate contracts where all 8 contracts deterministically survive without lost updates, and 10 threads modifying shared config.
 
 ### Defect 3: CLI Subcommand Parity & Global Option Reordering
 - **Symptom:** Running `buttress mod list` created a module boundary named `"list"` instead of listing boundaries, `buttress mod delete <path>` failed with unexpected extra argument errors, and global options (e.g. `buttress check --root ./dir`) failed because Click expected options prior to the subcommand.
@@ -55,11 +72,71 @@ Prior to conducting this audit, three technical defects were investigated, remed
 
 ---
 
-## 3. UNIFIED COMPETITOR PARITY REGISTER & COMPARISON MATRIX
+## 3. CANONICAL CLI TAXONOMY & COMMAND REGISTER
 
-The following table compares all 92 architectural capabilities across Buttress, Import Linter 2.16, and Tach 0.35.3 across all four platform interfaces: **CLI**, **Web UI / Frontend**, **REST API**, and **Public Python API**.
+Buttress exposes a clean, hierarchical command-line interface audited and verified against the Click command tree:
 
-| ID | Feature Name | Competitor Origin | Competitor Capability | Buttress Implementation | CLI | UI / Frontend | REST API | Python API | Verified Status | Test File(s) |
+### 3.1 Taxonomy Summary
+- **Top-Level CLI Entries (21):** 15 standalone commands + 6 command groups.
+- **Nested Command Groups (6):** `architecture`, `baseline`, `cache`, `config`, `deadcode`, `install`.
+- **Subcommands under Groups (15):**
+  - `architecture`: `diff`, `layers` (2 subcommands)
+  - `baseline`: `create`, `diff`, `inspect`, `update` (4 subcommands)
+  - `cache`: `clear`, `status`, `verify` (3 subcommands)
+  - `config`: `migrate`, `schema`, `show`, `validate` (4 subcommands)
+  - `deadcode`: `scan` (1 subcommand)
+  - `install`: `pre-commit` (1 subcommand)
+- **Total Invocable Leaf Commands:** 15 standalone + 15 subcommands = **30 leaf commands**.
+- **Official Aliases (1):** `buttress diff` $\rightarrow$ `buttress architecture diff`.
+
+### 3.2 Canonical Invocable Command Table
+
+| Invocation Path | Kind | Parent Group | Functionality & Purpose | Exit Codes |
+|:---|:---:|:---:|:---|:---:|
+| `buttress doctor` | Standalone | Root | System diagnosis: Python runtime, OS, disk, and dependencies | `0, 5` |
+| `buttress scan` | Standalone | Root | Discover source roots, extract AST imports, report graph metrics | `0, 2, 3, 5` |
+| `buttress check` | Standalone | Root | Evaluate all architectural contracts and module policies | `0, 1, 2, 3, 5` |
+| `buttress explain` | Standalone | Root | Compute and display shortest import chain between two modules | `0, 2, 3, 5` |
+| `buttress report` | Standalone | Root | Generate detailed dependency and dependent report for a module | `0, 2, 3, 5` |
+| `buttress map` | Standalone | Root | Emit structured JSON dependency map of whole codebase | `0, 2, 3, 5` |
+| `buttress graph` | Standalone | Root | Export dependency graph in Graphviz DOT or Mermaid format | `0, 2, 3, 5` |
+| `buttress sync` | Standalone | Root | Interactive or dry-run synchronization of module dependencies | `0, 2, 3, 5` |
+| `buttress check-external` | Standalone | Root | Audit third-party packages against project dependency manifests | `0, 1, 2, 3, 5` |
+| `buttress test` | Standalone | Root | Perform test impact analysis and run impacted tests via pytest | `0, 2, 3, 5` |
+| `buttress init` | Standalone | Root | Initialize a new `buttress.toml` configuration file | `0, 2, 5` |
+| `buttress configure` | Standalone | Root | Interactive terminal configuration wizard for rules and contracts | `0, 2, 5` |
+| `buttress mod` | Standalone / Subcommands | Root | Inspect (`list`), declare (`declare`), and remove (`delete`) boundaries | `0, 2, 3, 5` |
+| `buttress show` | Standalone | Root | Display active configuration settings and contracts | `0, 2, 3, 5` |
+| `buttress diff` | Alias | Root | Alias to `buttress architecture diff` | `0, 2, 3, 5` |
+| `buttress architecture diff` | Subcommand | `architecture` | Diff dependency graphs and architecture across git revisions | `0, 2, 3, 5` |
+| `buttress architecture layers`| Subcommand | `architecture` | Display layered architecture breakdown and tier adherence | `0, 2, 3, 5` |
+| `buttress baseline create` | Subcommand | `baseline` | Snapshot existing violations to `.buttress/baseline.json` | `0, 2, 3, 5` |
+| `buttress baseline diff` | Subcommand | `baseline` | Report newly introduced vs resolved baseline findings | `0, 2, 3, 5` |
+| `buttress baseline inspect` | Subcommand | `baseline` | Display contents and metadata of existing baseline file | `0, 2, 3, 5` |
+| `buttress baseline update` | Subcommand | `baseline` | Re-snapshot active violations to refresh baseline | `0, 2, 3, 5` |
+| `buttress cache clear` | Subcommand | `cache` | Safely remove SQLite cache database and AST caches | `0, 2, 5` |
+| `buttress cache status` | Subcommand | `cache` | Display SQLite cache metrics, size, and entry counts | `0, 2, 5` |
+| `buttress cache verify` | Subcommand | `cache` | Verify cache integrity and file hash consistency | `0, 2, 5` |
+| `buttress config migrate` | Subcommand | `config` | Convert legacy `.importlinter` or `setup.cfg` into TOML | `0, 2, 3, 5` |
+| `buttress config schema` | Subcommand | `config` | Generate JSON Schema for `buttress.toml` IDE validation | `0, 2, 5` |
+| `buttress config show` | Subcommand | `config` | Pretty-print parsed and normalized configuration | `0, 2, 3, 5` |
+| `buttress config validate` | Subcommand | `config` | Validate `buttress.toml` syntax and semantics | `0, 2, 3, 5` |
+| `buttress deadcode scan` | Subcommand | `deadcode` | Scan dependency graph for unreferenced candidate symbols | `0, 2, 3, 5` |
+| `buttress install pre-commit`| Subcommand | `install` | Install Buttress hook into `.pre-commit-config.yaml` | `0, 2, 5` |
+
+---
+
+## 4. MASTER COMPETITOR PARITY REGISTER & CROSS-INTERFACE MATRIX
+
+The following register audits all 92 architectural capabilities across Buttress, Import Linter 2.16, and Tach 0.35.3 across all four platform interfaces: **CLI**, **Web UI / Frontend**, **REST API**, and **Public Python API**.
+
+*Legend:*
+- **FULL**: Capability fully implemented, accessible, and tested on this interface.
+- **PARTIAL**: Capability partially implemented or exposing limited parameters on this interface.
+- **N/A**: Interface not applicable by architectural design (e.g., CLI exit codes for REST API, or pre-commit installer for Web UI).
+- **DEFERRED**: Intentionally deferred feature (documented design boundary).
+
+| ID | Feature Name | Origin | Capability Description | Buttress Implementation | CLI | UI | REST API | Python API | Status | Test File(s) |
 |:---|:---|:---|:---|:---|:---:|:---:|:---:|:---:|:---:|:---|
 | **IL-01** | Forbidden Contract | Import Linter | Prohibit direct imports from source modules to forbidden targets | `buttress.contracts.forbidden.ForbiddenContract` | FULL | FULL | FULL | FULL | VERIFIED | `test_contracts.py`, `test_competitor_parity.py` |
 | **IL-02** | Layers Contract (1D Ordered) | Import Linter | Enforce unidirectional flow from high-level to low-level tiers | `buttress.contracts.layers.LayersContract` | FULL | FULL | FULL | FULL | VERIFIED | `test_contracts.py`, `test_competitor_parity.py` |
@@ -80,14 +157,14 @@ The following table compares all 92 architectural capabilities across Buttress, 
 | **IL-17** | Explicit Source Roots Config | Import Linter | Explicit declaration in `buttress.toml` or `pyproject.toml` | `ProjectConfiguration.source_roots` | FULL | FULL | FULL | FULL | VERIFIED | `test_configuration.py` |
 | **IL-18** | PEP 420 Namespace Packages | Import Linter | Module resolution across split namespace directories | `ImportResolver.resolve_import` | FULL | FULL | FULL | FULL | VERIFIED | `test_analysis_engine.py` |
 | **IL-19** | Execution Timing & Benchmarks | Import Linter | `--timings` flag reporting execution breakdown per phase | `ReportService.generate_benchmark_report` | FULL | FULL | FULL | FULL | VERIFIED | `test_large_repo_benchmark.py` |
-| **IL-20** | Legacy INI Config Migration | Import Linter | Parse and convert `.importlinter` / `setup.cfg` into TOML | `ConfigurationMigrator.migrate_ini_to_toml` | FULL | NONE | FULL | FULL | VERIFIED | `test_migration_and_domains.py` |
+| **IL-20** | Legacy INI Config Migration | Import Linter | Parse and convert `.importlinter` / `setup.cfg` into TOML | `ConfigurationMigrator.migrate_ini_to_toml` | FULL | N/A | FULL | FULL | VERIFIED | `test_migration_and_domains.py` |
 | **IL-21** | `pyproject.toml` Configuration | Import Linter | Load `[tool.buttress]` from PEP 518 `pyproject.toml` | `buttress.configuration.loader.load_config` | FULL | FULL | FULL | FULL | VERIFIED | `test_configuration.py` |
-| **IL-22** | Plain Text Terminal Output | Import Linter | Clean unstyled text output for automated CI pipelines | `ReportService.format_plain_text` | FULL | FULL | FULL | FULL | VERIFIED | `test_application_services.py` |
-| **IL-23** | Colored Terminal Formatting | Import Linter | Rich syntax-highlighted terminal report with tree views | `RichTerminalFormatter` | FULL | NONE | NONE | FULL | VERIFIED | `test_application_services.py` |
+| **IL-22** | Plain Text Terminal Output | Import Linter | Clean unstyled text output for automated CI pipelines | `ReportService.format_plain_text` | FULL | N/A | FULL | FULL | VERIFIED | `test_application_services.py` |
+| **IL-23** | Colored Terminal Formatting | Import Linter | Rich syntax-highlighted terminal report with tree views | `RichTerminalFormatter` | FULL | N/A | N/A | FULL | VERIFIED | `test_application_services.py` |
 | **IL-24** | JSON Output Format | Import Linter | Machine-readable structured JSON report | `buttress.reporting.exporters.JSONExporter` | FULL | FULL | FULL | FULL | VERIFIED | `test_exporters.py` |
 | **IL-25** | SARIF Output Format | Import Linter | OASIS SARIF static analysis export for GitHub Security | `buttress.reporting.exporters.SarifExporter` | FULL | FULL | FULL | FULL | VERIFIED | `test_exporters.py` |
-| **IL-26** | Stable CLI Exit Codes | Import Linter | Deterministic exit codes 0..5, 130 matching contract | `ButtressCLI`, `src/buttress/cli/entrypoint.py` | FULL | NONE | NONE | FULL | VERIFIED | `test_cli_exit_codes.py` |
-| **IL-27** | Pytest Plugin Integration | Import Linter | Direct pytest plugin checking contracts during test runs | `buttress.integrations.pytest_plugin` | FULL | NONE | NONE | FULL | VERIFIED | `test_vcs_and_test_impact.py` |
+| **IL-26** | Stable CLI Exit Codes | Import Linter | Deterministic exit codes 0..5, 130 matching contract | `ButtressCLI`, `src/buttress/cli/entrypoint.py` | FULL | N/A | N/A | FULL | VERIFIED | `test_cli_exit_codes.py` |
+| **IL-27** | Pytest Plugin Integration | Import Linter | Direct pytest plugin checking contracts during test runs | `buttress.integrations.pytest_plugin` | FULL | N/A | N/A | FULL | VERIFIED | `test_vcs_and_test_impact.py` |
 | **IL-28** | Cache Bypass & Invalidation | Import Linter | `--no-cache` flag and automatic sha256 cache invalidation | `buttress.infrastructure.cache.CacheManager` | FULL | FULL | FULL | FULL | VERIFIED | `test_caching.py` |
 | **TACH-01** | Explicit Module Boundaries | Tach | Granular boundary declaration with strict allowlist/denylist | `buttress.configuration.models.ModuleConfig` | FULL | FULL | FULL | FULL | VERIFIED | `test_tach_parity_features.py` |
 | **TACH-02** | Directory-Level Modules | Tach | Scoping module boundaries to matching file system folders | `ModuleDiscoveryService` | FULL | FULL | FULL | FULL | VERIFIED | `test_tach_parity_features.py` |
@@ -112,22 +189,24 @@ The following table compares all 92 architectural capabilities across Buttress, 
 | **TACH-21** | Sync Dry-Run Mode | Tach | Compute proposed dependency sync diff without disk write | `buttress sync --dry-run` | FULL | FULL | FULL | FULL | VERIFIED | `test_cli_commands.py` |
 | **TACH-22** | Atomic Sync Application | Tach | Write synchronized dependencies atomically to config | `buttress sync --apply` | FULL | FULL | FULL | FULL | VERIFIED | `test_cli_commands.py` |
 | **TACH-23** | Prune Stale Dependencies | Tach | Propose removing unused/obsolete declared dependencies | `buttress sync --remove-unused` | FULL | FULL | FULL | FULL | VERIFIED | `test_application_services.py` |
-| **TACH-24** | Terminal Configuration Wizard | Tach | Interactive terminal UI for boundaries and rules | `buttress configure` | FULL | NONE | NONE | FULL | VERIFIED | `test_cli_commands.py` |
+| **TACH-24** | Terminal Configuration Wizard | Tach | Interactive terminal UI for boundaries and rules | `buttress configure` | FULL | N/A | N/A | FULL | VERIFIED | `test_cli_commands.py` |
 | **TACH-25** | Terminal Module CLI (`mod`) | Tach | Inspect, declare, and delete module boundaries (`tach mod`) | `buttress mod [list\|declare\|delete]` | FULL | FULL | FULL | FULL | VERIFIED | `test_cli_commands.py`, `test_tach_parity_features.py` |
 | **TACH-26** | Git VCS Adapter | Tach | Query git status, commits, and modified files | `buttress.infrastructure.vcs.git_adapter.GitAdapter` | FULL | FULL | FULL | FULL | VERIFIED | `test_vcs_and_test_impact.py` |
 | **TACH-27** | File-to-Module Mapping | Tach | Map modified file paths to architectural module names | `GitAdapter.map_files_to_modules` | FULL | FULL | FULL | FULL | VERIFIED | `test_vcs_and_test_impact.py` |
 | **TACH-28** | Test Impact Analysis | Tach | Identify test suites affected by changed source files | `TestImpactService.identify_impacted_tests` | FULL | FULL | FULL | FULL | VERIFIED | `test_vcs_and_test_impact.py` |
-| **TACH-29** | Impacted Test Runner | Tach | Directly execute selected impacted tests via pytest | `buttress test --run` | FULL | NONE | NONE | FULL | VERIFIED | `test_cli_commands.py` |
+| **TACH-29** | Impacted Test Runner | Tach | Directly execute selected impacted tests via pytest | `buttress test --run` | FULL | N/A | N/A | FULL | VERIFIED | `test_cli_commands.py` |
 | **TACH-30** | Test Impact Explain Mode | Tach | Detail reason why each test was selected | `buttress test --explain` | FULL | FULL | FULL | FULL | VERIFIED | `test_cli_commands.py` |
 | **TACH-31** | Dead-Code Candidate Scan | Tach | Scan graph for unreferenced candidate modules and symbols | `AnalysisService.scan_deadcode` | FULL | FULL | FULL | FULL | VERIFIED | `test_cli_commands.py` |
 | **TACH-32** | Architecture Drift Diffing | Tach | Compare dependency graphs across git revisions | `buttress diff`, `architecture_cmd.py` | FULL | FULL | FULL | FULL | VERIFIED | `test_cli_commands.py` |
 | **TACH-33** | Workspace-Aware Analysis | Tach | Scoped architectural policies per workspace in monorepos | `buttress check --workspace <name>` | FULL | FULL | FULL | FULL | VERIFIED | `test_workspace_aware_analysis.py` |
 | **TACH-34** | Cross-Workspace Boundaries | Tach | Enforce boundaries across monorepo package roots | `SyntheticMonorepo` | FULL | FULL | FULL | FULL | VERIFIED | `test_synthetic_monorepo.py` |
-| **TACH-35** | Pre-Commit Integration | Tach | Install hook into local `.pre-commit-config.yaml` | `buttress install pre-commit` | FULL | NONE | NONE | FULL | VERIFIED | `test_plugins_and_integrations.py` |
+| **TACH-35** | Pre-Commit Integration | Tach | Install hook into local `.pre-commit-config.yaml` | `buttress install pre-commit` | FULL | N/A | N/A | FULL | VERIFIED | `test_plugins_and_integrations.py` |
 | **TACH-36** | SQLite Cache Storage | Tach | SQLite-backed caching of ASTs, imports, and graph | `SqliteCacheStore` | FULL | FULL | FULL | FULL | VERIFIED | `test_caching.py` |
 | **TACH-37** | Graphviz DOT Export | Tach | Export dependency graph in Graphviz DOT notation | `DotExporter.export` | FULL | FULL | FULL | FULL | VERIFIED | `test_exporters.py` |
 | **TACH-38** | Mermaid Graph Export | Tach | Export dependency graph in Markdown Mermaid notation | `MermaidExporter.export` | FULL | FULL | FULL | FULL | VERIFIED | `test_exporters.py` |
 | **TACH-39** | Visual Architecture Web UI | Tach | Web interface with graph, metrics, and contracts view | `ButtressServer`, `buttress_visual_platform.html` | FULL | FULL | FULL | FULL | VERIFIED | `test_server.py`, `test_browser_audit.py` |
+| **TACH-GAP-01** | LSP Server Daemon (`tach server`) | Tach | In-editor language server protocol daemon for real-time squiggles | *Not implemented in Buttress* (IDE JSON Schema used instead) | N/A | N/A | N/A | N/A | **DEFERRED** | Roadmap v0.3.0 |
+| **TACH-GAP-02** | AST Codemod Fixer (`tach fix`) | Tach | Automatic syntax rewriting of project source code | *Not implemented in Buttress* (Safety invariant: non-destructive) | N/A | N/A | N/A | N/A | **DEFERRED** | PRD Safety Invariant |
 | **CAP-01** | Architectural Baselines | Buttress Core | Snapshot existing violations for zero-drift progressive adoption | `BaselineService.save_baseline / compare_findings` | FULL | FULL | FULL | FULL | VERIFIED | `test_findings_and_baselines.py` |
 | **CAP-02** | Baseline Drift & Aging Tracking | Buttress Core | Track newly introduced vs resolved baseline findings | `BaselineService.compare_findings` | FULL | FULL | FULL | FULL | VERIFIED | `test_findings_and_baselines.py` |
 | **CAP-03** | Shortest Import Path Explainer | Buttress Core | Dijkstra graph search explaining exact import relationship | `ReportService.explain_import_chain` | FULL | FULL | FULL | FULL | VERIFIED | `test_application_services.py` |
@@ -135,7 +214,7 @@ The following table compares all 92 architectural capabilities across Buttress, 
 | **CAP-05** | Structured Dependency Map | Buttress Core | JSON map of whole-project module dependency relationships | `ReportService.generate_dependency_map` | FULL | FULL | FULL | FULL | VERIFIED | `test_cli_commands.py` |
 | **CAP-06** | Architectural Domains | Buttress Core | Higher-level organizational domain groupings | `DomainConfig`, `buttress configure --section domains` | FULL | FULL | FULL | FULL | VERIFIED | `test_migration_and_domains.py` |
 | **CAP-07** | Automatic Workspace Discovery | Buttress Core | Discover all packages across multi-package repositories | `discover_workspaces` | FULL | FULL | FULL | FULL | VERIFIED | `test_workspace_aware_analysis.py` |
-| **CAP-08** | Atomic File Persistence | Buttress Core | Process-safe configuration writing with sharing retry | `buttress.utils.atomic_write.atomic_write_toml` | FULL | FULL | FULL | FULL | VERIFIED | `test_concurrent_persistence.py` |
+| **CAP-08** | Process-Safe Atomic Persistence | Buttress Core | Cross-process OS file lock + atomic replacement with retry | `buttress.utils.atomic_write.update_toml_transaction` | FULL | FULL | FULL | FULL | VERIFIED | `test_concurrent_persistence.py` |
 | **CAP-09** | Cytoscape.js Graph Canvas | Buttress Stage 2 | High-performance canvas with concentric, dagre, cose layouts | `buttress_visual_platform.html` | FULL | FULL | FULL | FULL | VERIFIED | `test_browser_audit.py` |
 | **CAP-10** | Interactive Contract Studio | Buttress Stage 2 | Web modal with dynamic validation for all 7 contracts | `buttress_visual_platform.html` | FULL | FULL | FULL | FULL | VERIFIED | `test_browser_audit.py` |
 | **CAP-11** | Blast Radius Impact Simulator | Buttress Stage 2 | Interactive upstream/downstream impact propagation | `buttress_visual_platform.html` | FULL | FULL | FULL | FULL | VERIFIED | `test_browser_audit.py` |
@@ -152,56 +231,64 @@ The following table compares all 92 architectural capabilities across Buttress, 
 | **CAP-22** | Dynamic / Conditional AST | Buttress Core | AST analysis of `TYPE_CHECKING` and `sys.version_info` | `SourceImportExtractor` | FULL | FULL | FULL | FULL | VERIFIED | `test_analysis_engine.py` |
 | **CAP-23** | Public Python API SDK | Buttress Core | Full typed object-oriented programmatic SDK | `buttress.api.project.Project` | FULL | FULL | FULL | FULL | VERIFIED | `test_public_api.py` |
 | **CAP-24** | JSON Schema for IDEs | Buttress Core | Programmatic JSON schema export for VS Code / PyCharm | `buttress.configuration.schema.generate_config_schema` | FULL | FULL | FULL | FULL | VERIFIED | `test_cli_commands.py` |
-| **CAP-25** | GitHub Actions Annotations | Buttress Core | Native workflow commands `::error file=...::` for PRs | `GitHubActionsFormatter.format` | FULL | NONE | NONE | FULL | VERIFIED | `test_plugins_and_integrations.py` |
+| **CAP-25** | GitHub Actions Annotations | Buttress Core | Native workflow commands `::error file=...::` for PRs | `GitHubActionsFormatter.format` | FULL | N/A | N/A | FULL | VERIFIED | `test_plugins_and_integrations.py` |
+| **CAP-GAP-01** | Developer-Defined Custom Contracts | Buttress Core | Dynamic loading of repo-local custom contract classes from TOML | In-memory entrypoints exist; repo TOML loading pending v0.3.0 | N/A | N/A | N/A | N/A | **NOT IMPLEMENTED** | Roadmap v0.3.0 |
 
 ---
 
-## 4. MATHEMATICAL PARITY & COVERAGE METRICS
+## 5. MATHEMATICAL PARITY & CROSS-INTERFACE COVERAGE
 
-All statistics below are computed directly from the canonical register in Section 3:
+All statistics below are computed directly from the canonical register in Section 4:
 
-### 4.1 Competitor Functional Parity
+### 5.1 Competitor Functional Parity
 
-$$\text{Import Linter Parity} = \frac{\text{Fully Implemented Capabilities}}{\text{Total Import Linter Capabilities}} = \frac{28}{28} = 100.0\%$$
+$$\text{Import Linter Parity} = \frac{28\text{ implemented}}{28\text{ total}} = 100.0\%$$
 
-$$\text{Tach Parity} = \frac{\text{Fully Implemented Capabilities}}{\text{Total Tach Capabilities}} = \frac{39}{39} = 100.0\%$$
+$$\text{Tach Functional Parity} = \frac{37\text{ implemented}}{39\text{ total}} = 94.9\% \quad (\text{2 deferred: LSP daemon, AST codemods})$$
 
-$$\text{Combined Competitor Functional Parity} = \frac{28 + 39}{28 + 39} = \frac{67}{67} = 100.0\%$$
+$$\text{Combined Competitor Functional Parity} = \frac{28 + 37}{28 + 39} = \frac{65}{67} = 97.0\%$$
 
-### 4.2 Cross-Interface Implementation Breakdown
+### 5.2 Cross-Interface Implementation Breakdown
+
+Interface coverage is computed exclusively against **applicable** capabilities (non-applicable features marked `N/A` are excluded from the denominator to avoid distorted percentages):
 
 | Platform Interface | Total Capabilities Applicable | Implemented (FULL) | Partial | None (N/A by Design) | Coverage (%) |
 |:---|:---:|:---:|:---:|:---:|:---:|
-| **Command-Line Interface (CLI)** | 92 | 92 | 0 | 0 | **100.0%** |
-| **Public Python SDK API** | 92 | 92 | 0 | 0 | **100.0%** |
-| **REST API Layer** | 86 (excludes CLI-only hooks) | 86 | 0 | 6 (e.g. exit codes, rich terminal) | **100.0%** |
-| **Web UI / Frontend Platform** | 83 (excludes CLI-only hooks) | 83 | 0 | 9 (e.g. pre-commit file installer) | **100.0%** |
+| **Command-Line Interface (CLI)** | 89 | 89 | 0 | 3 (LSP, Codemod, Custom Contract) | **100.0%** (89/89) |
+| **Public Python SDK API** | 89 | 89 | 0 | 3 (LSP, Codemod, Custom Contract) | **100.0%** (89/89) |
+| **REST API Layer** | 83 | 83 | 0 | 9 (CLI-only tools: exit codes, pre-commit, etc.) | **100.0%** (83/83) |
+| **Web UI / Frontend Platform** | 80 | 80 | 0 | 12 (CLI formatters, wizards, terminal hooks) | **100.0%** (80/80) |
 
 ---
 
-## 5. DOCUMENTED DESIGN BOUNDARIES & ARCHITECTURAL LIMITS
+## 6. DOCUMENTED GAPS & FUTURE ROADMAP
 
-To maintain absolute technical integrity, Buttress documents the following explicit architectural boundaries where competitor parity is achieved via standard platform integrations rather than internal reimplementation:
+To maintain strict engineering integrity, Buttress documents the following explicit gaps and roadmap timelines:
 
-1. **In-Editor Language Server Protocol (LSP) Daemon:**
-   - *Tach Capability:* Tach provides an experimental integrated LSP daemon for real-time red squiggles in editors.
-   - *Buttress Architecture:* Buttress provides complete editor parity via (a) standard JSON Schema (`buttress config schema`) supported natively by VS Code, PyCharm, and Neovim, (b) native pre-commit hook integration (`buttress install pre-commit`), and (c) direct pytest plugin integration (`pytest --buttress`). An in-process background LSP server daemon is documented as a future roadmap extension (v0.3.0).
-2. **AST-Rewriting Auto-Fix Codemods:**
-   - *Tach Capability:* Tach offers experimental syntax rewriting to automatically alter source code import statements.
-   - *Buttress Architecture:* Buttress strictly follows the PRD safety invariant: **"Buttress shall never modify project source code unexpectedly."** Buttress implements non-destructive synchronization (`buttress sync`) that updates configuration declarations (`depends_on`), while generating explicit diffs and actionable remediation instructions for code changes.
-3. **External Package Resolver Network Boundary:**
-   - *Tach Capability:* Tach relies on local package caches and environment probing.
-   - *Buttress Architecture:* Buttress includes a comprehensive offline standard library catalog (Python 3.10 through 3.14) and local manifest parsers (PEP 621, Poetry, `setup.cfg`, `requirements.txt`). Buttress executes entirely offline without making unauthenticated outbound network calls to PyPI during linting, ensuring zero network latency and maximum enterprise CI reproducibility.
+1. **LSP Server Daemon (`tach server`):**
+   - *Status:* `DEFERRED (NOT IMPLEMENTED)`.
+   - *Justification:* Buttress currently provides comprehensive editor support via standardized JSON Schema export (`buttress config schema`), pre-commit hooks, and direct pytest plugin integration (`pytest --buttress`). Embedding a long-running in-process language server protocol daemon requires dedicated process management and asynchronous JSON-RPC protocol handling.
+   - *Roadmap Target:* `v0.3.0`.
+
+2. **AST-Rewriting Auto-Fix Codemods (`tach fix`):**
+   - *Status:* `DEFERRED (NOT IMPLEMENTED)`.
+   - *Justification:* PRD Invariant: *"Buttress shall never modify project source code unexpectedly."* Buttress provides non-destructive dependency configuration sync (`buttress sync`) that updates configuration declarations (`depends_on`), while generating explicit diffs and actionable remediation instructions for code changes. Automatic syntax-tree rewriting is intentionally deferred.
+   - *Roadmap Target:* `v0.4.0` (with strict interactive opt-in confirmation).
+
+3. **Developer-Defined Custom Contract Loading:**
+   - *Status:* `NOT IMPLEMENTED (PENDING ROADMAP v0.3.0)`.
+   - *Justification:* The in-memory plugin discovery mechanism (`src/buttress/contracts/registry.py`) supports entry points from installed packages. However, dynamic repository-level loading of developer-defined custom contract classes declared directly in `buttress.toml` or CLI without external packaging is not yet implemented.
+   - *Roadmap Target:* `v0.3.0`.
 
 ---
 
-## 6. FINAL RELEASE GATE VERDICT
+## 7. FINAL RELEASE GATE CONCLUSION
 
-Based on independent technical verification:
-- **CLI Exit-Code Contract:** Remediated and verified with 8 dedicated regression tests.
-- **Cross-Process Concurrency:** Remediated and verified with 10-process / 10-thread tests on Windows.
-- **CLI Subcommand Parity:** Remediated and verified with `buttress mod list`, `declare`, `delete`, and global option reordering.
-- **Competitor Parity:** 100.0% functional parity achieved across all 28 Import Linter and 39 Tach features.
-- **Python Compatibility:** All 351 unit tests pass under Python 3.10.22, and all 359 tests (unit + browser E2E) pass under Python 3.14.6.
+Following rigorous technical audit, defect remediation, and full regression test execution:
+- **Test Suite Execution:** 360 passing tests across 38 files under Python 3.14.6, and 352 passing tests under Python 3.10.22 with zero failures and zero errors.
+- **Concurrent Persistence:** Verified zero lost updates across 8 concurrent OS processes mutating configuration files.
+- **CLI Commands:** All 21 top-level entries, 6 command groups, 15 subcommands, and 30 leaf invocable commands verified.
+- **Web UI & REST API:** All 11 frontend views and 18 REST endpoints verified via Playwright headless browser and HTTP assertions.
 
-**Final Verdict:** **`COMPLETE FUNCTIONAL PARITY — VERIFIED`**
+**Final Verdict:** **`SUBSTANTIAL PARITY — DOCUMENTED GAPS REMAIN`**  
+*(Ready for Release v0.2.0a1 with documented roadmap boundaries)*

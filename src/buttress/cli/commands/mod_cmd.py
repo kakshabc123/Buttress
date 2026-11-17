@@ -158,13 +158,22 @@ def mod_cmd(
         if not target_module:
             err_console.print("[bold red]Error:[/bold red] Module path required for delete.")
             sys.exit(2)
-        initial_len = len(existing_modules)
-        new_modules = [m for m in existing_modules if m.get("path") != target_module]
-        if len(new_modules) == initial_len:
+        found = [False]
+
+        def _modify_delete(raw: dict) -> None:
+            t_dict = raw.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw
+            curr_mods = t_dict.get("modules", [])
+            initial_len = len(curr_mods)
+            new_mods = [m for m in curr_mods if m.get("path") != target_module]
+            if len(new_mods) < initial_len:
+                found[0] = True
+            t_dict["modules"] = new_mods
+
+        from buttress.utils.atomic_write import update_toml_transaction
+        update_toml_transaction(config_file, _modify_delete)
+        if not found[0]:
             console.print(f"[yellow]Module boundary '{target_module}' was not found in configuration.[/yellow]")
             return
-        target_dict["modules"] = new_modules
-        _save_toml(config_file, raw_data)
         console.print(f"[bold green]✓ Successfully removed module boundary '{target_module}'.[/bold green]")
         return
 
@@ -235,12 +244,15 @@ def mod_cmd(
     if mod_domain:
         new_entry["domain"] = mod_domain
 
-    # Update list
-    filtered_modules = [m for m in existing_modules if m.get("path") != target_path]
-    filtered_modules.append(new_entry)
-    target_dict["modules"] = filtered_modules
+    def _modify_add(raw: dict) -> None:
+        t_dict = raw.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw
+        curr_mods = t_dict.get("modules", [])
+        filtered_modules = [m for m in curr_mods if m.get("path") != target_path]
+        filtered_modules.append(new_entry)
+        t_dict["modules"] = filtered_modules
 
-    _save_toml(config_file, raw_data)
+    from buttress.utils.atomic_write import update_toml_transaction
+    update_toml_transaction(config_file, _modify_add)
     console.print(f"[bold green]✓ Successfully configured module boundary '{target_path}' in {config_file.name}.[/bold green]\n")
 
 
