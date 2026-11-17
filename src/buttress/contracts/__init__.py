@@ -18,7 +18,7 @@ from buttress.contracts.layers import LayersContract
 from buttress.contracts.module_policy import ModulePolicyContract
 from buttress.contracts.protected import ProtectedContract
 from buttress.contracts.public_interface import PublicInterfaceContract
-from buttress.contracts.registry import ContractRegistry
+from buttress.contracts.registry import ContractMetadata, ContractRegistry
 
 __all__ = [
     "BaseContract",
@@ -33,5 +33,6 @@ __all__ = [
     "AcyclicSiblingsContract",
     "ModulePolicyContract",
     "PublicInterfaceContract",
+    "ContractMetadata",
     "ContractRegistry",
 ]

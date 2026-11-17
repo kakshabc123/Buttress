@@ -5,10 +5,11 @@ Adheres strictly to CONTRACTS.md Section 9 and ARCHITECTURE.md Layer 6.
 
 from __future__ import annotations
 
-from typing import Any, Type
+from dataclasses import dataclass, field
+from typing import Any, Optional, Sequence, Type
 
 from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
-from buttress.contracts.base import BaseContract
+from buttress.contracts.base import BaseContract, ContractBase
 from buttress.contracts.forbidden import ForbiddenContract
 from buttress.contracts.independence import IndependenceContract
 from buttress.contracts.layers import LayersContract
@@ -19,20 +20,113 @@ from buttress.domain.exceptions import UnknownContractTypeError
 from buttress.domain.finding import Severity
 
 
+@dataclass(frozen=True)
+class ContractMetadata:
+    """Introspective metadata describing a built-in or custom contract type."""
+
+    contract_type: str
+    contract_cls: Type[BaseContract]
+    is_builtin: bool
+    description: str = ""
+    required_fields: tuple[str, ...] = ()
+    optional_fields: tuple[str, ...] = ()
+    source: str = "builtin"
+
+    @property
+    def class_name(self) -> str:
+        return self.contract_cls.__name__
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "contract_type": self.contract_type,
+            "class_name": self.contract_cls.__name__,
+            "is_builtin": self.is_builtin,
+            "description": self.description,
+            "required_fields": list(self.required_fields),
+            "optional_fields": list(self.optional_fields),
+            "source": self.source,
+        }
+
+
 class ContractRegistry:
     """Central registry for all built-in and plugin-provided contract evaluators."""
 
-    def __init__(self) -> None:
-        self._registry: dict[str, Type[BaseContract]] = {
-            "forbidden": ForbiddenContract,
-            "protected": ProtectedContract,
-            "layers": LayersContract,
-            "independence": IndependenceContract,
-            "acyclic_siblings": AcyclicSiblingsContract,
-            "module_policy": ModulePolicyContract,
-            "public_interface": PublicInterfaceContract,
-        }
-        self._discover_entry_points()
+    def __init__(self, discover_entrypoints: bool = True) -> None:
+        self._registry: dict[str, Type[BaseContract]] = {}
+        self._metadata: dict[str, ContractMetadata] = {}
+
+        # Register standard built-in contracts
+        self._register_builtins()
+
+        # Discover entrypoints if enabled
+        if discover_entrypoints:
+            self._discover_entry_points()
+
+    def _register_builtins(self) -> None:
+        """Register the 7 canonical built-in contracts."""
+        builtins: list[tuple[str, Type[BaseContract], str, tuple[str, ...], tuple[str, ...]]] = [
+            (
+                "forbidden",
+                ForbiddenContract,
+                "Prohibits direct or indirect dependency relationships from source modules to forbidden targets.",
+                ("source_modules", "forbidden_modules"),
+                ("allow_indirect", "as_packages", "ignore_imports"),
+            ),
+            (
+                "protected",
+                ProtectedContract,
+                "Ensures modules within protected packages can only be imported by explicitly authorized clients.",
+                ("packages", "allowed_importers"),
+                ("ignore_imports",),
+            ),
+            (
+                "layers",
+                LayersContract,
+                "Enforces strict unidirectional downward architecture flow across declared layers.",
+                ("layers",),
+                ("containers", "optional_layers", "exhaustive", "closed", "dimensions", "ignore_imports"),
+            ),
+            (
+                "independence",
+                IndependenceContract,
+                "Enforces mutual isolation among a group of peer packages or domain modules.",
+                ("modules",),
+                ("ignore_imports",),
+            ),
+            (
+                "acyclic_siblings",
+                AcyclicSiblingsContract,
+                "Asserts absence of circular dependencies among peer subpackages under a parent package root.",
+                ("parent_package",),
+                ("recursive", "max_depth", "ignore_imports"),
+            ),
+            (
+                "module_policy",
+                ModulePolicyContract,
+                "Enforces explicit module boundaries, depends_on allowlists, cannot_depend_on, and visibility.",
+                (),
+                ("policies", "ignore_imports"),
+            ),
+            (
+                "public_interface",
+                PublicInterfaceContract,
+                "Restricts cross-module imports to symbols explicitly exported in __all__ or declared interfaces.",
+                ("module_path", "public_interface"),
+                ("exclusive", "ignore_imports"),
+            ),
+        ]
+
+        for c_type, cls, desc, req, opt in builtins:
+            self.register(
+                contract_type=c_type,
+                contract_cls=cls,
+                is_builtin=True,
+                description=desc,
+                required_fields=req,
+                optional_fields=opt,
+                source="builtin",
+                allow_override=True,
+            )
 
     def _discover_entry_points(self) -> None:
         """Discover external custom contract plugins registered via buttress.contracts entry points."""
@@ -48,15 +142,80 @@ class ContractRegistry:
                 try:
                     contract_cls = ep.load()
                     if issubclass(contract_cls, BaseContract):
-                        self.register(ep.name, contract_cls)
+                        self.register(
+                            contract_type=ep.name,
+                            contract_cls=contract_cls,
+                            is_builtin=False,
+                            source=f"entrypoint:{ep.name}",
+                        )
                 except Exception:
                     pass
         except Exception:
             pass
 
-    def register(self, contract_type: str, contract_cls: Type[BaseContract]) -> None:
-        """Register a new built-in or custom contract type."""
-        self._registry[contract_type.lower()] = contract_cls
+    def register(
+        self,
+        contract_type: str,
+        contract_cls: Type[BaseContract],
+        *,
+        is_builtin: bool = False,
+        description: Optional[str] = None,
+        required_fields: Optional[Sequence[str]] = None,
+        optional_fields: Optional[Sequence[str]] = None,
+        source: str = "custom",
+        allow_override: bool = False,
+    ) -> None:
+        """Register a new built-in or custom contract evaluator class."""
+        norm_type = contract_type.strip().lower()
+        if not norm_type:
+            raise ValueError("Contract type identifier cannot be empty.")
+
+        if not issubclass(contract_cls, BaseContract):
+            raise TypeError(
+                f"Contract class '{contract_cls.__name__}' must inherit from BaseContract or ContractBase."
+            )
+
+        # Duplicate and collision prevention
+        if norm_type in self._registry and not allow_override:
+            existing_meta = self._metadata.get(norm_type)
+            if existing_meta and existing_meta.is_builtin:
+                raise ValueError(
+                    f"Cannot overwrite built-in contract type '{norm_type}' with custom class '{contract_cls.__name__}'."
+                )
+            raise ValueError(
+                f"Contract type '{norm_type}' is already registered by class '{self._registry[norm_type].__name__}'."
+            )
+
+        # Introspect description and fields from class attributes if not explicitly provided
+        doc = (contract_cls.__doc__ or "").strip().split("\n")[0]
+        desc = description or getattr(contract_cls, "description", "") or doc or f"Contract evaluator for '{norm_type}'"
+        req = tuple(required_fields if required_fields is not None else getattr(contract_cls, "required_fields", ()))
+        opt = tuple(optional_fields if optional_fields is not None else getattr(contract_cls, "optional_fields", ()))
+
+        meta = ContractMetadata(
+            contract_type=norm_type,
+            contract_cls=contract_cls,
+            is_builtin=is_builtin,
+            description=desc,
+            required_fields=req,
+            optional_fields=opt,
+            source=source,
+        )
+
+        self._registry[norm_type] = contract_cls
+        self._metadata[norm_type] = meta
+
+    def unregister(self, contract_type: str) -> bool:
+        """Unregister a custom contract type (for clean isolation). Built-ins cannot be unregistered."""
+        norm_type = contract_type.strip().lower()
+        if norm_type not in self._registry:
+            return False
+        meta = self._metadata.get(norm_type)
+        if meta and meta.is_builtin:
+            raise ValueError(f"Cannot unregister built-in contract type '{norm_type}'.")
+        del self._registry[norm_type]
+        del self._metadata[norm_type]
+        return True
 
     def get_contract_class(self, contract_type: str) -> Type[BaseContract]:
         """Lookup contract class by type string."""
@@ -68,10 +227,32 @@ class ContractRegistry:
             )
         return cls
 
+    def get_metadata(self, contract_type: str) -> Optional[ContractMetadata]:
+        """Lookup metadata for a contract type."""
+        return self._metadata.get(contract_type.lower())
+
+    def list_types(self) -> list[str]:
+        """Return sorted list of all registered contract types."""
+        return sorted(self._registry.keys())
+
+    def list_metadata(self) -> list[ContractMetadata]:
+        """Return list of metadata for all registered contract types."""
+        return [self._metadata[k] for k in sorted(self._metadata.keys())]
+
+    def is_builtin(self, contract_type: str) -> bool:
+        """Return True if contract type is a built-in evaluator."""
+        meta = self._metadata.get(contract_type.lower())
+        return meta.is_builtin if meta else False
+
+    def is_registered(self, contract_type: str) -> bool:
+        """Return True if contract type is registered."""
+        return contract_type.lower() in self._registry
+
     def create_contract(self, config_dict: dict[str, Any]) -> BaseContract:
         """Factory method building a typed contract instance from configuration dictionary."""
         c_type = config_dict.get("type", "").lower()
         cls = self.get_contract_class(c_type)
+        meta = self.get_metadata(c_type)
 
         # Extract common metadata fields
         name = config_dict["name"]
@@ -81,6 +262,14 @@ class ContractRegistry:
         rationale = config_dict.get("rationale")
         team_owner = config_dict.get("team_owner")
         ignore_imports = config_dict.get("ignore_imports", [])
+
+        # Validate required fields if specified in metadata
+        if meta and meta.required_fields:
+            missing = [f for f in meta.required_fields if f not in config_dict]
+            if missing:
+                raise ValueError(
+                    f"Contract '{name}' of type '{c_type}' is missing required field(s): {', '.join(missing)}"
+                )
 
         if c_type == "forbidden":
             return ForbiddenContract(
@@ -156,7 +345,24 @@ class ContractRegistry:
                 team_owner=team_owner,
             )
 
-        # Fallback for generic/plugin contracts
-        extra_kwargs = {k: v for k, v in config_dict.items() if k not in ("name", "type")}
-        return cls(name=name, **extra_kwargs)
+        # Custom / Plugin contract initialization
+        extra_kwargs = {
+            k: v for k, v in config_dict.items()
+            if k not in ("name", "type", "severity", "guidance", "rationale", "team_owner", "ignore_imports")
+        }
 
+        # Check if constructor accepts standard metadata kwargs
+        try:
+            return cls(
+                name=name,
+                contract_type=c_type,
+                severity=severity,
+                guidance=guidance,
+                rationale=rationale,
+                team_owner=team_owner,
+                ignore_imports=ignore_imports,
+                **extra_kwargs,
+            )
+        except TypeError:
+            # Fallback for simpler custom contracts accepting name and custom kwargs
+            return cls(name=name, **extra_kwargs)

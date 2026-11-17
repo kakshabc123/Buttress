@@ -49,37 +49,43 @@ def interprocess_file_lock(
     """
     lock_file = lock_path.resolve()
     lock_file.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR)
     start_time = time.monotonic()
     locked = False
+    fd = None
 
     try:
-        if sys.platform == "win32":
-            import msvcrt
+        flags = os.O_CREAT | os.O_RDWR
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
 
-            while not locked:
-                try:
+        while not locked:
+            try:
+                if fd is None:
+                    fd = os.open(str(lock_file), flags)
+
+                if sys.platform == "win32":
+                    import msvcrt
                     msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                     locked = True
-                except OSError:
-                    if time.monotonic() - start_time > timeout:
-                        raise TimeoutError(f"Timed out acquiring interprocess lock on {lock_file}")
-                    time.sleep(poll_interval)
-        else:
-            import fcntl
-
-            while not locked:
-                try:
+                else:
+                    import fcntl
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     locked = True
-                except (BlockingIOError, OSError):
-                    if time.monotonic() - start_time > timeout:
-                        raise TimeoutError(f"Timed out acquiring interprocess lock on {lock_file}")
-                    time.sleep(poll_interval)
+            except (BlockingIOError, OSError, PermissionError):
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    fd = None
+
+                if time.monotonic() - start_time > timeout:
+                    raise TimeoutError(f"Timed out acquiring interprocess lock on {lock_file}")
+                time.sleep(poll_interval)
 
         yield
     finally:
-        if locked:
+        if locked and fd is not None:
             try:
                 if sys.platform == "win32":
                     import msvcrt
@@ -89,11 +95,11 @@ def interprocess_file_lock(
                     fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
                 pass
-        os.close(fd)
-        try:
-            lock_file.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def update_toml_transaction(
