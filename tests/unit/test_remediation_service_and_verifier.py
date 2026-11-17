@@ -94,3 +94,84 @@ def test_remediation_end_to_end_repair_and_verification(test_repo: Path):
     # Check project again: violation should be back
     active_reverted, _, _ = project.check()
     assert len(active_reverted) == 1
+
+
+def test_service_create_plan_blocks_conflicting_proposals(test_repo: Path):
+    """Verify that create_plan marks conflicting proposals as BLOCKED so Fix All cannot apply them."""
+    from buttress.remediation.service import RemediationService
+    from buttress.remediation.models import FileEdit, RemediationProposal, RemediationScope
+    from buttress.remediation.rules.base import BaseRemediationRule
+
+    service = RemediationService()
+
+    # Create dummy finding
+    from buttress.domain.finding import Finding, Severity
+    from buttress.domain.module import SourceLocation
+
+    f1 = Finding(
+        id="f1",
+        rule_name="rule1",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Violation 1",
+        location=SourceLocation(file_path=Path("sample/core.py"), line=1, column=0),
+    )
+    f2 = Finding(
+        id="f2",
+        rule_name="rule2",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Violation 2",
+        location=SourceLocation(file_path=Path("sample/core.py"), line=1, column=0),
+    )
+
+    class MockRuleA(BaseRemediationRule):
+        rule_id = "rule_a"
+        name = "Rule A"
+        def can_remediate(self, f, ctx): return True
+        def evaluate(self, f, ctx):
+            return RemediationProposal(
+                proposal_id=f"prop_{f.id}_a",
+                finding_id=f.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Fix A",
+                file_path="sample/core.py",
+                edits=(FileEdit(Path("sample/core.py"), start_line=1, start_col=0, end_line=3, end_col=0, replacement=""),),
+            )
+
+    class MockRuleB(BaseRemediationRule):
+        rule_id = "rule_b"
+        name = "Rule B"
+        def can_remediate(self, f, ctx): return True
+        def evaluate(self, f, ctx):
+            return RemediationProposal(
+                proposal_id=f"prop_{f.id}_b",
+                finding_id=f.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Fix B",
+                file_path="sample/core.py",
+                edits=(FileEdit(Path("sample/core.py"), start_line=2, start_col=0, end_line=4, end_col=0, replacement=""),),
+            )
+
+    service.registry.register(MockRuleA())
+    service.registry.register(MockRuleB())
+
+    class DummyProject:
+        project_root = test_repo
+
+    plan = service.create_plan(findings=[f1, f2], project=DummyProject(), scope=RemediationScope.PROJECT)
+    assert plan.has_conflicts
+    assert len(plan.conflicts) > 0
+
+    # Conflicting proposals must be blocked with a reason
+    for prop in plan.proposals:
+        assert prop.fixability == FixabilityStatus.BLOCKED
+        assert prop.blocked_reason is not None
+        assert "Conflicting edits" in prop.blocked_reason
+
+    # Eligible proposals for Fix All must be empty because all were conflicting!
+    assert len(plan.eligible_proposals) == 0

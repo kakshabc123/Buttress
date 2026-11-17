@@ -54,7 +54,9 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
         if not node:
             return False
 
-        target_sym = extract_imported_symbol(node, finding.location.line, finding.target_module)
+        target_sym = extract_imported_symbol(
+            node, finding.location.line, target_module=finding.target_module, message=finding.message
+        )
         if not target_sym:
             return False
 
@@ -100,7 +102,9 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
                 blocked_reason="AST node missing at coordinates.",
             )
 
-        target_sym = extract_imported_symbol(node, finding.location.line, finding.target_module)
+        target_sym = extract_imported_symbol(
+            node, finding.location.line, target_module=finding.target_module, message=finding.message
+        )
         if not target_sym:
             return RemediationProposal(
                 proposal_id=f"prop_{finding.id}",

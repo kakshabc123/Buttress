@@ -84,9 +84,6 @@ class SourceCodeTransformer:
 
         result = "\n".join(lines)
 
-        # Remove trailing redundant blank lines if whole-line removal left duplicates
-        result = re.sub(r"\n{3,}", "\n\n", result)
-
         if line_ending == "\r\n":
             result = result.replace("\n", "\r\n")
 

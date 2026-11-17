@@ -30,15 +30,38 @@ class FunctionUsageFinder(ast.NodeVisitor):
         self.used_outside_functions = False
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        # Decorators, default arguments, and annotations execute at definition time (module import time)
+        for dec in node.decorator_list:
+            self.visit(dec)
+        for default in node.args.defaults + [d for d in node.args.kw_defaults if d]:
+            self.visit(default)
+        if node.returns:
+            self.visit(node.returns)
+        for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+            if arg.annotation:
+                self.visit(arg.annotation)
+
         prev = self.current_function
         self.current_function = node
-        self.generic_visit(node)
+        for stmt in node.body:
+            self.visit(stmt)
         self.current_function = prev
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        for dec in node.decorator_list:
+            self.visit(dec)
+        for default in node.args.defaults + [d for d in node.args.kw_defaults if d]:
+            self.visit(default)
+        if node.returns:
+            self.visit(node.returns)
+        for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+            if arg.annotation:
+                self.visit(arg.annotation)
+
         prev = self.current_function
         self.current_function = node
-        self.generic_visit(node)
+        for stmt in node.body:
+            self.visit(stmt)
         self.current_function = prev
 
     def visit_Name(self, node: ast.Name) -> None:
@@ -92,7 +115,9 @@ class LazyImportWrapperRule(BaseRemediationRule):
         if not node:
             return False
 
-        target_sym = extract_imported_symbol(node, finding.location.line, finding.target_module)
+        target_sym = extract_imported_symbol(
+            node, finding.location.line, target_module=finding.target_module, message=finding.message
+        )
         if not target_sym:
             return False
 
@@ -143,7 +168,9 @@ class LazyImportWrapperRule(BaseRemediationRule):
                 blocked_reason="AST node missing at coordinates.",
             )
 
-        target_sym = extract_imported_symbol(node, finding.location.line, finding.target_module)
+        target_sym = extract_imported_symbol(
+            node, finding.location.line, target_module=finding.target_module, message=finding.message
+        )
         if not target_sym:
             return RemediationProposal(
                 proposal_id=f"prop_{finding.id}",

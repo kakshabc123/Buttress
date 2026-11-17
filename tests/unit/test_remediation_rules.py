@@ -198,3 +198,141 @@ def test_lazy_import_wrapper_rule(tmp_path: Path, mock_context):
     proposal = rule.evaluate(finding, mock_context)
     assert proposal.fixability == FixabilityStatus.AUTOMATIC
     assert "    import sibling_mod" in proposal.diff.modified_content
+
+
+def test_remove_unused_forbidden_import_preserves_string_forward_references(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "from models import User\n\n"
+        "def get_user() -> 'User':\n"
+        "    return None\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_user",
+        rule_name="forbidden_boundary",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden direct import: 'pkg.mod' imports 'models.User'.",
+        location=loc,
+        import_chain=("pkg.mod", "models.User"),
+    )
+
+    rule = RemoveUnusedForbiddenImportRule()
+    # Should NOT be classified as unused because 'User' is referenced in string forward annotation
+    assert not rule.can_remediate(finding, mock_context)
+
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.MANUAL
+    assert "in annotations" in proposal.explanation
+
+
+def test_remove_unused_forbidden_import_preserves_dunder_all_exports(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "from models import ExportedClass\n\n"
+        "__all__ = ['ExportedClass']\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_export",
+        rule_name="forbidden_boundary",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden direct import: 'pkg.mod' imports 'models.ExportedClass'.",
+        location=loc,
+        import_chain=("pkg.mod", "models.ExportedClass"),
+    )
+
+    rule = RemoveUnusedForbiddenImportRule()
+    assert not rule.can_remediate(finding, mock_context)
+
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.MANUAL
+    assert "at runtime" in proposal.explanation
+
+
+def test_extract_imported_symbol_multi_symbol_matching():
+    import ast
+    from buttress.remediation.rules.ast_utils import extract_imported_symbol
+
+    source = "from pkg.utils import good_sym, bad_sym\n"
+    tree = ast.parse(source)
+    node = tree.body[0]
+
+    # Target module matching bad_sym
+    sym = extract_imported_symbol(node, target_line=1, target_module="pkg.utils.bad_sym")
+    assert sym == "bad_sym"
+
+    # Message mentioning bad_sym
+    sym_msg = extract_imported_symbol(
+        node,
+        target_line=1,
+        message="Forbidden import: 'caller' imports 'bad_sym' from 'pkg.utils'",
+    )
+    assert sym_msg == "bad_sym"
+
+
+def test_lazy_import_wrapper_rule_rejects_decorator_usage(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "import sibling_mod\n\n"
+        "@sibling_mod.logged\n"
+        "def compute_result():\n"
+        "    return 42\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_dec",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular sibling cycle detected",
+        location=loc,
+        import_chain=("pkg.mod", "sibling_mod"),
+    )
+
+    rule = LazyImportWrapperRule()
+    # Should NOT be remediated lazily because decorator executes at module import time
+    assert not rule.can_remediate(finding, mock_context)
+
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.MANUAL
+    assert "module-level" in proposal.explanation
+
+
+def test_lazy_import_wrapper_rule_rejects_default_arg_usage(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "import sibling_mod\n\n"
+        "def compute_result(limit=sibling_mod.MAX_ITEMS):\n"
+        "    return limit * 2\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_def",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular sibling cycle detected",
+        location=loc,
+        import_chain=("pkg.mod", "sibling_mod"),
+    )
+
+    rule = LazyImportWrapperRule()
+    assert not rule.can_remediate(finding, mock_context)
+
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.MANUAL

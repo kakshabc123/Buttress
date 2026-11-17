@@ -191,3 +191,75 @@ def test_rollback_rejects_subsequent_user_edits(temp_project: Path):
     # Rollback must be rejected to prevent destroying newer user work!
     with pytest.raises(RollbackConflictError, match="modified after this transaction was applied"):
         mgr.rollback_transaction(record.tx_id)
+
+
+def test_transaction_backup_mirrored_paths_no_collision(tmp_path: Path):
+    """Verify that file paths with ambiguous flattened names do not collide in backup storage."""
+    proj = tmp_path / "collision_project"
+    proj.mkdir()
+    (proj / "a").mkdir()
+    (proj / "a_b").mkdir()
+
+    file1 = proj / "a" / "b_c.py"
+    file2 = proj / "a_b" / "c.py"
+
+    content1 = "import bad_a\n\ndef func_a(): pass\n"
+    content2 = "import bad_b\n\ndef func_b(): pass\n"
+
+    file1.write_text(content1, encoding="utf-8")
+    file2.write_text(content2, encoding="utf-8")
+
+    hash1 = TransactionManager.compute_file_hash(content1)
+    hash2 = TransactionManager.compute_file_hash(content2)
+
+    p1 = RemediationProposal(
+        proposal_id="p1",
+        finding_id="f1",
+        rule_id="r1",
+        rule_name="Fix A",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Fix file 1",
+        file_path="a/b_c.py",
+        source_hash_before=hash1,
+        edits=(
+            FileEdit(Path("a/b_c.py"), start_line=1, start_col=0, end_line=2, end_col=0, replacement=""),
+        ),
+    )
+    p2 = RemediationProposal(
+        proposal_id="p2",
+        finding_id="f2",
+        rule_id="r2",
+        rule_name="Fix B",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Fix file 2",
+        file_path="a_b/c.py",
+        source_hash_before=hash2,
+        edits=(
+            FileEdit(Path("a_b/c.py"), start_line=1, start_col=0, end_line=2, end_col=0, replacement=""),
+        ),
+    )
+
+    plan = RemediationPlan(
+        plan_id="plan_col",
+        created_at=100.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(p1, p2),
+    )
+
+    mgr = TransactionManager(project_root=proj)
+    record = mgr.apply_plan(plan)
+
+    backup_dir = Path(record.backup_path)
+    # Both distinct backups must exist without collision
+    backup1 = backup_dir / "a" / "b_c.py.bak"
+    backup2 = backup_dir / "a_b" / "c.py.bak"
+
+    assert backup1.is_file()
+    assert backup2.is_file()
+    assert backup1.read_text(encoding="utf-8") == content1
+    assert backup2.read_text(encoding="utf-8") == content2
+
+    # Verify rollback restores both cleanly
+    mgr.rollback_transaction(record.tx_id)
+    assert file1.read_text(encoding="utf-8") == content1
+    assert file2.read_text(encoding="utf-8") == content2

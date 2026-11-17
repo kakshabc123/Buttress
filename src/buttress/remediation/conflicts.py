@@ -18,7 +18,7 @@ class ConflictDetector:
         by_file: dict[str, list[RemediationProposal]] = defaultdict(list)
 
         for p in proposals:
-            if p.file_path:
+            if p.file_path and p.edits:
                 by_file[p.file_path].append(p)
 
         for file_path, file_proposals in by_file.items():
@@ -43,17 +43,56 @@ class ConflictDetector:
         return conflicts
 
     @staticmethod
+    def find_conflicting_proposals(proposals: Sequence[RemediationProposal]) -> dict[str, list[str]]:
+        """Identify which proposals conflict with other proposals by proposal_id."""
+        conflicts_by_id: dict[str, list[str]] = defaultdict(list)
+        by_file: dict[str, list[RemediationProposal]] = defaultdict(list)
+
+        for p in proposals:
+            if p.file_path and p.edits:
+                by_file[p.file_path].append(p)
+
+        for file_path, file_proposals in by_file.items():
+            if len(file_proposals) <= 1:
+                continue
+
+            for i in range(len(file_proposals)):
+                p1 = file_proposals[i]
+                for j in range(i + 1, len(file_proposals)):
+                    p2 = file_proposals[j]
+
+                    for e1 in p1.edits:
+                        for e2 in p2.edits:
+                            if ConflictDetector._edits_overlap(e1, e2):
+                                msg1 = (
+                                    f"Proposal '{p1.proposal_id}' ({p1.rule_name}, lines {e1.start_line}-{e1.end_line}) "
+                                    f"overlaps with proposal '{p2.proposal_id}' ({p2.rule_name}, lines {e2.start_line}-{e2.end_line})"
+                                )
+                                msg2 = (
+                                    f"Proposal '{p2.proposal_id}' ({p2.rule_name}, lines {e2.start_line}-{e2.end_line}) "
+                                    f"overlaps with proposal '{p1.proposal_id}' ({p1.rule_name}, lines {e1.start_line}-{e1.end_line})"
+                                )
+                                conflicts_by_id[p1.proposal_id].append(msg1)
+                                conflicts_by_id[p2.proposal_id].append(msg2)
+
+        return dict(conflicts_by_id)
+
+    @staticmethod
     def _edits_overlap(e1: FileEdit, e2: FileEdit) -> bool:
-        """Check if two file edits overlap in line/column spans."""
-        # Check line overlap
-        if e1.end_line < e2.start_line or e2.end_line < e1.start_line:
+        """Check if two file edits overlap in line/column spans [start, end)."""
+        # Normalize so e1 starts before or at e2
+        if (e1.start_line, e1.start_col) > (e2.start_line, e2.start_col):
+            e1, e2 = e2, e1
+
+        # If e1 ends before e2 starts
+        if e1.end_line < e2.start_line:
             return False
 
-        # If on the same line, check column span
-        if e1.start_line == e2.start_line and e1.end_line == e2.end_line:
-            return not (e1.end_col <= e2.start_col or e2.end_col <= e1.start_col)
+        # If e1 ends on the same line that e2 starts
+        if e1.end_line == e2.start_line:
+            return e1.end_col > e2.start_col
 
-        # Overlapping multi-line ranges
+        # e1 ends on a line strictly after e2 starts -> overlap
         return True
 
     @staticmethod

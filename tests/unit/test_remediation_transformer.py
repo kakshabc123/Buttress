@@ -113,3 +113,21 @@ def test_transformer_rejects_syntax_errors():
     )
     with pytest.raises(SourceTransformationError, match="Transformation produced invalid Python syntax"):
         SourceCodeTransformer.apply_edits(source, [invalid_edit])
+
+
+def test_transformer_preserves_multiline_docstring_blank_lines():
+    """Verify that apply_edits does NOT mutate or collapse multi-line strings or docstrings elsewhere."""
+    source = (
+        'import unwanted\n\n'
+        '"""\n'
+        'Heading line.\n\n\n\n'
+        'Paragraph after 3 blank lines.\n'
+        '"""\n\n'
+        'def main():\n'
+        '    return 0\n'
+    )
+    modified, edits = SourceCodeTransformer.remove_import(Path("test.py"), source, target_line=1)
+    assert "import unwanted" not in modified
+    # Exact multi-line string content with consecutive newlines preserved
+    assert "Heading line.\n\n\n\nParagraph after 3 blank lines." in modified
+    assert "def main():" in modified

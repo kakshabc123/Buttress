@@ -120,3 +120,71 @@ def test_conflict_detector_non_overlapping():
     assert not plan.has_conflicts
     assert plan.total_files == 1
     assert plan.total_violations == 2
+
+
+def test_conflict_detector_adjacent_lines_no_false_positive():
+    """Verify that adjacent consecutive line edits do NOT register as overlapping conflicts."""
+    p1 = RemediationProposal(
+        proposal_id="p1",
+        finding_id="f1",
+        rule_id="r1",
+        rule_name="Rule 1",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Delete line 1",
+        file_path="src/a.py",
+        edits=(
+            FileEdit(Path("src/a.py"), start_line=1, start_col=0, end_line=2, end_col=0, replacement=""),
+        ),
+    )
+    p2 = RemediationProposal(
+        proposal_id="p2",
+        finding_id="f2",
+        rule_id="r2",
+        rule_name="Rule 2",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Delete line 2",
+        file_path="src/a.py",
+        edits=(
+            FileEdit(Path("src/a.py"), start_line=2, start_col=0, end_line=3, end_col=0, replacement=""),
+        ),
+    )
+
+    conflicts = ConflictDetector.detect_conflicts([p1, p2])
+    assert len(conflicts) == 0
+
+    conflicts_by_id = ConflictDetector.find_conflicting_proposals([p1, p2])
+    assert len(conflicts_by_id) == 0
+
+
+def test_conflict_detector_find_conflicting_proposals_mapping():
+    """Verify find_conflicting_proposals returns proposal IDs mapped to detailed conflict reasons."""
+    p1 = RemediationProposal(
+        proposal_id="p1",
+        finding_id="f1",
+        rule_id="r1",
+        rule_name="Rule 1",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Overlap edit 1",
+        file_path="src/a.py",
+        edits=(
+            FileEdit(Path("src/a.py"), start_line=5, start_col=0, end_line=8, end_col=0, replacement=""),
+        ),
+    )
+    p2 = RemediationProposal(
+        proposal_id="p2",
+        finding_id="f2",
+        rule_id="r2",
+        rule_name="Rule 2",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Overlap edit 2",
+        file_path="src/a.py",
+        edits=(
+            FileEdit(Path("src/a.py"), start_line=7, start_col=0, end_line=10, end_col=0, replacement=""),
+        ),
+    )
+
+    conflicts_by_id = ConflictDetector.find_conflicting_proposals([p1, p2])
+    assert "p1" in conflicts_by_id
+    assert "p2" in conflicts_by_id
+    assert any("p2" in msg for msg in conflicts_by_id["p1"])
+    assert any("p1" in msg for msg in conflicts_by_id["p2"])

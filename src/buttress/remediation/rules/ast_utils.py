@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import ast
-from typing import Optional, Set
+import re
+from typing import Any, Optional, Set
 
 
 class SymbolUsageVisitor(ast.NodeVisitor):
@@ -93,6 +94,33 @@ class SymbolUsageVisitor(ast.NodeVisitor):
                 self.runtime_references += 1
         self.generic_visit(node)
 
+    def visit_Constant(self, node: ast.Constant) -> None:
+        # Forward reference string annotations (e.g. `def foo() -> "User":`)
+        if isinstance(node.value, str) and self._in_annotation:
+            if re.search(r"\b" + re.escape(self.target_symbol) + r"\b", node.value):
+                self.total_references += 1
+                self.annotation_references += 1
+        self.generic_visit(node)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        # Detect __all__ exports which count as runtime references
+        is_all = any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets)
+        if is_all:
+            self._check_all_export(node.value)
+        self.generic_visit(node)
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> None:
+        if isinstance(node.target, ast.Name) and node.target.id == "__all__":
+            self._check_all_export(node.value)
+        self.generic_visit(node)
+
+    def _check_all_export(self, value_node: ast.AST) -> None:
+        if isinstance(value_node, (ast.List, ast.Tuple, ast.Set)):
+            for elt in value_node.elts:
+                if isinstance(elt, ast.Constant) and elt.value == self.target_symbol:
+                    self.total_references += 1
+                    self.runtime_references += 1
+
 
 def analyze_symbol_usage(tree: ast.AST, symbol: str) -> SymbolUsageVisitor:
     """Analyze references of a symbol within an AST."""
@@ -105,18 +133,61 @@ def analyze_symbol_usage(tree: ast.AST, symbol: str) -> SymbolUsageVisitor:
     return visitor
 
 
-def extract_imported_symbol(node: ast.AST, target_line: int, target_module: Optional[str] = None) -> Optional[str]:
+def extract_imported_symbol(
+    node: ast.AST,
+    target_line: int,
+    target_module: Optional[str] = None,
+    target_symbol: Optional[str] = None,
+    message: Optional[str] = None,
+) -> Optional[str]:
     """Identify the specific imported symbol or alias at the target line."""
     if isinstance(node, ast.Import):
-        for alias in node.names:
-            if target_module and (alias.name == target_module or alias.name.endswith("." + target_module)):
-                return alias.asname or alias.name.split(".")[0]
+        # 1. Match explicit target_symbol
+        if target_symbol:
+            for alias in node.names:
+                if alias.asname == target_symbol or alias.name == target_symbol:
+                    return alias.asname or alias.name.split(".")[0]
+        # 2. Match target_module
+        if target_module:
+            for alias in node.names:
+                if alias.name == target_module or alias.name.endswith("." + target_module):
+                    return alias.asname or alias.name.split(".")[0]
+        # 3. Match message
+        if message:
+            for alias in node.names:
+                if f"'{alias.name}'" in message or (alias.asname and f"'{alias.asname}'" in message):
+                    return alias.asname or alias.name.split(".")[0]
+        # 4. Fallback to first
         if node.names:
             return node.names[0].asname or node.names[0].name.split(".")[0]
+
     elif isinstance(node, ast.ImportFrom):
+        # 1. Match explicit target_symbol
+        if target_symbol:
+            for alias in node.names:
+                if alias.asname == target_symbol or alias.name == target_symbol:
+                    return alias.asname or alias.name
+
+        # 2. Match target_module leaf
+        if target_module:
+            leaf = target_module.split(".")[-1]
+            for alias in node.names:
+                if alias.asname == leaf or alias.name == leaf:
+                    return alias.asname or alias.name
+
+        # 3. Match symbol name quoted in violation message
+        if message:
+            for alias in node.names:
+                sym = alias.asname or alias.name
+                if f"'{sym}'" in message or f"'{alias.name}'" in message:
+                    return sym
+
+        # 4. Single imported symbol
         if len(node.names) == 1:
             return node.names[0].asname or node.names[0].name
+
+        # 5. Multiple symbols: return first
         for alias in node.names:
-            # Check symbol
             return alias.asname or alias.name
+
     return None

@@ -93,6 +93,11 @@ class TransactionManager:
         """Calculate deterministic SHA-256 hash for file content."""
         return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
+    def _get_backup_file_path(self, tx_backup_dir: Path, rel_path: str) -> Path:
+        """Compute the mirrored backup path within the transaction backup directory."""
+        norm_path = Path(rel_path.replace("\\", "/"))
+        return tx_backup_dir / norm_path.parent / (norm_path.name + ".bak")
+
     def apply_plan(
         self,
         plan: RemediationPlan,
@@ -147,8 +152,9 @@ class TransactionManager:
             original_contents[rel_path] = current_content
             original_hashes[rel_path] = current_hash
 
-            # Save backup snapshot
-            backup_file = tx_backup_dir / (rel_path.replace("/", "_").replace("\\", "_") + ".bak")
+            # Save backup snapshot with mirrored path to prevent collisions
+            backup_file = self._get_backup_file_path(tx_backup_dir, rel_path)
+            backup_file.parent.mkdir(parents=True, exist_ok=True)
             backup_file.write_text(current_content, encoding="utf-8")
 
             # Transform content in memory
@@ -222,9 +228,14 @@ class TransactionManager:
 
         # 2. Restore Files from Backup Atomically
         for rel_path in record.modified_files:
-            backup_file = tx_backup_dir / (rel_path.replace("/", "_").replace("\\", "_") + ".bak")
+            backup_file = self._get_backup_file_path(tx_backup_dir, rel_path)
             if not backup_file.is_file():
-                raise RemediationTransactionError(f"Missing backup file for '{rel_path}' in {tx_backup_dir}", tx_id=tx_id)
+                # Backward compatibility fallback for legacy flattened backup files
+                legacy_file = tx_backup_dir / (rel_path.replace("/", "_").replace("\\", "_") + ".bak")
+                if legacy_file.is_file():
+                    backup_file = legacy_file
+                else:
+                    raise RemediationTransactionError(f"Missing backup file for '{rel_path}' in {tx_backup_dir}", tx_id=tx_id)
 
             backup_content = backup_file.read_text(encoding="utf-8")
             abs_path = self._resolve_safe_path(rel_path)

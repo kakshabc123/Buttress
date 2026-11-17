@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
 import uuid
@@ -119,12 +120,27 @@ class RemediationService:
 
         # Detect conflicts among all proposals
         conflicts = ConflictDetector.detect_conflicts(proposals)
+        conflicts_by_id = ConflictDetector.find_conflicting_proposals(proposals)
+
+        resolved_proposals = []
+        for prop in proposals:
+            if prop.proposal_id in conflicts_by_id:
+                reason = "; ".join(conflicts_by_id[prop.proposal_id])
+                resolved_proposals.append(
+                    dataclasses.replace(
+                        prop,
+                        fixability=FixabilityStatus.BLOCKED,
+                        blocked_reason=f"Conflicting edits with another proposal: {reason}",
+                    )
+                )
+            else:
+                resolved_proposals.append(prop)
 
         plan = RemediationPlan(
             plan_id=f"plan_{int(time.time())}_{uuid.uuid4().hex[:6]}",
             created_at=time.time(),
             scope=scope,
-            proposals=tuple(proposals),
+            proposals=tuple(resolved_proposals),
             conflicts=tuple(conflicts),
         )
         return plan
