@@ -113,28 +113,22 @@ Buttress development milestones:
 
 ## Documentation
 
-Full architectural specifications and audit reports are available in [`docs/`](docs/):
-- [Four-Pillar Comprehensive Audit Report](docs/BUTTRESS_COMPREHENSIVE_AUDIT.md)
-- [Pillar 1: Core Engine & Graph Algorithms Audit](docs/DEEP_AUDIT_CORE_ENGINE.md)
-- [Pillar 2: Browser UI, Viewports & Accessibility Audit](docs/DEEP_AUDIT_UI_UX.md)
-- [Pillar 2: Interactive Component Matrix](docs/DEEP_AUDIT_INTERACTION_MATRIX.md)
-- [Pillar 3: Test Quality & Mutation Verification](docs/DEEP_AUDIT_TEST_QUALITY.md)
-- [Pillar 3: Code Coverage & Branch Analysis](docs/DEEP_AUDIT_TEST_COVERAGE.md)
-- [Pillar 4: Security Hardening & Threat Analysis](docs/DEEP_AUDIT_SECURITY.md)
-- [Pillar 4: Performance Benchmarks & Scale Analysis](docs/DEEP_AUDIT_PERFORMANCE.md)
-- [Pillar 4: Release Readiness & Packaging](docs/DEEP_AUDIT_RELEASE_READINESS.md)
-- [Architecture & Hexagonal Design](docs/ARCHITECTURE.md)
-- [Feature Specification](docs/FEATURES.md)
-- [Competitor Parity (Import Linter & Tach)](docs/COMPETITOR_FEATURE_PARITY.md)
-- [Import Discovery Engine](docs/IMPORT_DISCOVERY.md)
-- [Contract & Policy Semantics](docs/CONTRACTS.md)
-- [Configuration Reference](docs/CONFIGURATION.md)
-- [CLI Reference](docs/CLI.md)
-- [Python API Reference](docs/API.md)
-- [Integrations (Pytest, Pre-commit, CI/CD)](docs/INTEGRATIONS.md)
-- [Testing & Quality Assurance](docs/TESTING_&_QUALITY.md)
-- [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
-- [Implementation Status](docs/IMPLEMENTATION_STATUS.md)
+Full architectural specifications and product requirements are available in [`docs/prd/`](docs/prd/):
+- [Product Overview](docs/prd/OVERVIEW.md)
+- [Architecture & Hexagonal Design](docs/prd/ARCHITECTURE.md)
+- [Feature Specification (P01–P73)](docs/prd/FEATURES.md)
+- [Competitor Feature Parity (Import Linter & Tach)](docs/prd/COMPETITOR_FEATURE_PARITY.md)
+- [Import Discovery Engine](docs/prd/IMPORT_DISCOVERY.md)
+- [Contract & Policy Semantics](docs/prd/CONTRACTS.md)
+- [Configuration Reference](docs/prd/CONFIGURATION.md)
+- [CLI Reference](docs/prd/CLI.md)
+- [Python API Reference](docs/prd/API.md)
+- [Integrations (Pytest, Pre-commit, CI/CD)](docs/prd/INTEGRATIONS.md)
+- [Testing & Quality Assurance](docs/prd/TESTING_&_QUALITY.md)
+- [Roadmap & Releases](docs/prd/ROADMAP_&_RELEASES.md)
+- [Rules & Specifications](docs/prd/RULES.MD)
+- [Stage 2 Architecture](docs/prd/STAGE_2_ARCHITECTURE.md)
+- [Stage 2 Design System](docs/prd/STAGE_2_DESIGN_SYSTEM.md)
 
 ---
 
