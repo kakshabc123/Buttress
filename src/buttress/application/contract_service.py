@@ -157,7 +157,13 @@ class ContractService:
                 c_type = getattr(contract, "contract_type", "custom")
                 import logging
                 from pathlib import Path
-                from buttress.domain.finding import Finding, Severity, SourceLocation, compute_finding_fingerprint
+
+                from buttress.domain.finding import (
+                    Finding,
+                    Severity,
+                    compute_finding_fingerprint,
+                )
+                from buttress.domain.module import SourceLocation
 
                 logger = logging.getLogger("buttress.contracts")
                 logger.debug(

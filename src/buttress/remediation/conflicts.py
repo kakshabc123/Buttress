@@ -65,11 +65,11 @@ class ConflictDetector:
                         for e2 in p2.edits:
                             if ConflictDetector._edits_overlap(e1, e2):
                                 msg1 = (
-                                    f"Proposal '{p1.proposal_id}' ({p1.rule_name}, lines {e1.start_line}-{e1.end_line}) "
+                                    f"Conflict in '{file_path}': proposal '{p1.proposal_id}' ({p1.rule_name}, lines {e1.start_line}-{e1.end_line}) "
                                     f"overlaps with proposal '{p2.proposal_id}' ({p2.rule_name}, lines {e2.start_line}-{e2.end_line})"
                                 )
                                 msg2 = (
-                                    f"Proposal '{p2.proposal_id}' ({p2.rule_name}, lines {e2.start_line}-{e2.end_line}) "
+                                    f"Conflict in '{file_path}': proposal '{p2.proposal_id}' ({p2.rule_name}, lines {e2.start_line}-{e2.end_line}) "
                                     f"overlaps with proposal '{p1.proposal_id}' ({p1.rule_name}, lines {e1.start_line}-{e1.end_line})"
                                 )
                                 conflicts_by_id[p1.proposal_id].append(msg1)

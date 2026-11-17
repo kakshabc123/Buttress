@@ -12,29 +12,26 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import pytest
 from pathlib import Path
 
+import pytest
+
+from buttress.api.project import Project
+from buttress.configuration.loader import load_config
+from buttress.contracts.forbidden import ForbiddenContract
+from buttress.contracts.layers import LayersContract
 from buttress.domain.exceptions import (
     CacheCorruptionError,
     ConfigurationError,
-    CyclicGraphError,
     UnknownContractTypeError,
 )
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import SourceLocation
-from buttress.contracts.forbidden import ForbiddenContract
-from buttress.contracts.layers import LayersContract
-from buttress.contracts.independence import IndependenceContract
-from buttress.infrastructure.cache.sqlite_store import SqliteCacheStore
 from buttress.infrastructure.cache.manager import CacheManager
-from buttress.infrastructure.cache.models import CachedFileAnalysis
-from buttress.configuration.loader import load_config
-from buttress.api.project import Project
-from buttress.server.server import ButtressServer
+from buttress.infrastructure.cache.sqlite_store import SqliteCacheStore
 from buttress.server.router import Request
-
+from buttress.server.server import ButtressServer
 
 # ==============================================================================
 # 1. CACHE CORRUPTION & RESILIENCE TESTS
@@ -69,14 +66,6 @@ class TestCacheCorruptionAndResilience:
         assert result is None
 
         # Subsequent put_cached_file should succeed because DB was cleanly reset
-        analysis = CachedFileAnalysis.from_analysis(
-            file_path=Path("src/module_a.py"),
-            content_hash="abc123hash",
-            mtime=1234567.0,
-            size_bytes=100,
-            raw_imports=[],
-            suppressions=[],
-        )
         manager.put_cached_file(
             file_path=Path("src/module_a.py"),
             content_hash="abc123hash",
@@ -362,8 +351,8 @@ class TestMutationSensitivity:
         assert len(contract.evaluate(graph_ok)) == 0
 
     def test_security_traversal_error_structured_attributes(self, tmp_path: Path) -> None:
-        from buttress.server.security import verify_sandbox_path
         from buttress.domain.exceptions import SecurityTraversalError
+        from buttress.server.security import verify_sandbox_path
 
         root = tmp_path / "sandbox"
         root.mkdir()

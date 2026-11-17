@@ -5,7 +5,6 @@ Adheres strictly to CLI.md Section 15 and FEATURES.md Section 16.
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from typing import Optional

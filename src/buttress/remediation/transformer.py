@@ -175,8 +175,6 @@ class SourceCodeTransformer:
             )
         else:
             # Delete full line(s)
-            # If removing this line leaves a trailing empty newline or it's the last line
-            replacement = ""
             # If the next line exists and is empty and previous line is empty, avoid double blank line
             end_col = len(lines[end_line - 1])
             # If there's a trailing newline, consume it by replacing with empty string
@@ -243,7 +241,7 @@ class SourceCodeTransformer:
         )
 
         # 2. Insert inside existing TYPE_CHECKING block or create a new block
-        indented_import = "\n".join("    " + l.strip() for l in import_stmt_lines)
+        indented_import = "\n".join("    " + line.strip() for line in import_stmt_lines)
 
         if existing_type_checking_if:
             # Append indented import to the end of the existing IF block body

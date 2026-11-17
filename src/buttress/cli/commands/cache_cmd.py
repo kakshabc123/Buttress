@@ -6,7 +6,6 @@ Adheres strictly to CLI.md Section 20 and FEATURES.md Section 25.3 (EXT-11).
 from __future__ import annotations
 
 import shutil
-from pathlib import Path
 
 import click
 from rich.console import Console
@@ -29,7 +28,7 @@ def cache_group() -> None:
 def cache_status(ctx: ApplicationContext) -> None:
     """Display cache location, entry counts, and disk space usage."""
     cache_dir = ctx.cache_dir
-    console.print(f"\n[bold cyan]Buttress Analysis Cache Status[/bold cyan]\n")
+    console.print("\n[bold cyan]Buttress Analysis Cache Status[/bold cyan]\n")
 
     if not cache_dir.exists():
         console.print(f"Cache location: [yellow]{cache_dir}[/yellow] (Not yet created / empty)\n")

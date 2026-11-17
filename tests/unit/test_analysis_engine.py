@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from buttress.analysis.discovery import SourceInventoryScanner
 from buttress.analysis.external import ExternalDependencyResolver
 from buttress.analysis.extractor import extract_inline_suppressions, extract_source_imports
 from buttress.analysis.interfaces import extract_public_interface

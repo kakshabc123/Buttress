@@ -13,23 +13,19 @@ Covers:
 
 from __future__ import annotations
 
-import os
-import sys
 import time
 import tracemalloc
-import pytest
 from pathlib import Path
 
+import pytest
+
+from buttress.api.project import Project
 from buttress.domain.exceptions import SecurityTraversalError
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import SourceLocation
-from buttress.server.security import is_loopback_host, validate_origin
+from buttress.server.security import validate_origin
 from buttress.server.server import ButtressServer
-from buttress.api.project import Project
-from buttress.analysis.scanner import ProjectScanner
-from buttress.infrastructure.cache.manager import CacheManager
-
 
 # ==============================================================================
 # 1. SECURITY CONTROLS VERIFICATION
@@ -191,6 +187,7 @@ class TestPerformanceBenchmarksAcrossTiers:
 
         assert len(cycles) == 0
         assert len(topo) == 500
+        assert t_build < 1.0, f"500-node graph build too slow: {t_build:.3f}s"
         assert t_cycles < 0.15, f"500-node cycle detection too slow: {t_cycles:.3f}s"
         assert t_topo < 0.15, f"500-node topological sort too slow: {t_topo:.3f}s"
         assert peak < 50 * 1024 * 1024, f"Peak memory exceeded 50MB: {peak / (1024*1024):.2f}MB"
@@ -214,6 +211,7 @@ class TestPerformanceBenchmarksAcrossTiers:
 
         assert len(cycles) == 0
         assert len(topo) == 1000
+        assert t_build < 2.0, f"1,000-node graph build too slow: {t_build:.3f}s"
         assert t_cycles < 0.35, f"1,000-node cycle detection too slow: {t_cycles:.3f}s"
         assert t_topo < 0.35, f"1,000-node topological sort too slow: {t_topo:.3f}s"
 
@@ -232,6 +230,11 @@ class TestPerformanceBenchmarksAcrossTiers:
 
         t2 = time.perf_counter()
         topo = graph.topological_sort()
+        t_topo = time.perf_counter() - t2
+
+        assert len(cycles) == 0
+        assert len(topo) == 2000
+        assert t_build < 4.0, f"2,000-node graph build too slow: {t_build:.3f}s"
         t_topo = time.perf_counter() - t2
 
         t3 = time.perf_counter()

@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
 from buttress.api.project import Project
 from buttress.application.contract_service import ContractService
 from buttress.contracts.base import ContractBase, ContractResult
-from buttress.contracts.forbidden import ForbiddenContract
-from buttress.contracts.registry import ContractRegistry
-from buttress.domain.finding import Finding, Severity, SourceLocation
-from buttress.domain.graph import DependencyGraph, ImportStatement
+from buttress.domain.finding import Severity, SourceLocation
+from buttress.domain.graph import DependencyGraph
 
 
 class SimplePassingCustomContract(ContractBase):

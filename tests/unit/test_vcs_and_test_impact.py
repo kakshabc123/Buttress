@@ -6,8 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from buttress.application.test_impact_service import TestImpactResult, TestImpactService
-from buttress.configuration.models import ButtressConfig
-from buttress.domain.graph import DependencyGraph, ImportSite
+from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import (
     Module,

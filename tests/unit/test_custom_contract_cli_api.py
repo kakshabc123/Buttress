@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
 from click.testing import CliRunner
 
 from buttress.cli.entrypoint import cli

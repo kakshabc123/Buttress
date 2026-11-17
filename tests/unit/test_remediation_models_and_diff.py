@@ -1,6 +1,7 @@
 """Unit tests for remediation domain models, diff generator, and conflict detector."""
 
 from pathlib import Path
+
 import pytest
 
 from buttress.remediation.conflicts import ConflictDetector
@@ -11,7 +12,6 @@ from buttress.remediation.models import (
     RemediationPlan,
     RemediationProposal,
     RemediationScope,
-    SafetyClassification,
 )
 
 

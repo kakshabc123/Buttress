@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
 from buttress.contracts.forbidden import ForbiddenContract
 from buttress.contracts.independence import IndependenceContract
@@ -22,7 +20,7 @@ from buttress.contracts.public_interface import PublicInterfaceContract
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import SourceLocation
-from buttress.domain.policy import DeprecatedDependency, ModulePolicy
+from buttress.domain.policy import ModulePolicy
 
 
 def _make_stmt(src: str, tgt: str, line: int = 1, col: int = 0, symbol: str | None = None) -> ImportStatement:

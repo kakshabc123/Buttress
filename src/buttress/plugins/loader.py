@@ -10,9 +10,8 @@ import hashlib
 import importlib
 import importlib.util
 import inspect
-import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any, Optional, Sequence, Type
 
 from buttress.contracts.base import BaseContract, ContractBase
@@ -49,12 +48,12 @@ class PluginLoader:
         if self.project_root and not self.allow_external_paths:
             try:
                 resolved.relative_to(self.project_root)
-            except ValueError:
+            except ValueError as exc:
                 raise SecurityTraversalError(
                     path=str(file_path),
                     base_dir=str(self.project_root),
                     reason=f"Plugin file path '{file_path}' resolves outside project root '{self.project_root}'.",
-                )
+                ) from exc
 
         if not resolved.exists():
             raise PluginLoadError(
@@ -203,7 +202,7 @@ class PluginLoader:
 
         # 3. Automatic discovery: inspect module attributes for BaseContract subclasses
         discovered: list[Type[BaseContract]] = []
-        for name, obj in inspect.getmembers(module):
+        for _name, obj in inspect.getmembers(module):
             if (
                 inspect.isclass(obj)
                 and issubclass(obj, BaseContract)
@@ -229,7 +228,7 @@ class PluginLoader:
                 if hasattr(module, "register_remediations") and callable(module.register_remediations):
                     module.register_remediations(self.remediation_registry)
 
-                for name, obj in inspect.getmembers(module):
+                for _name, obj in inspect.getmembers(module):
                     if (
                         inspect.isclass(obj)
                         and issubclass(obj, BaseRemediationRule)

@@ -1,9 +1,6 @@
 """Unit tests for SQLite metadata caching and incremental analysis (Milestone 10)."""
 
 from pathlib import Path
-from unittest.mock import MagicMock
-
-import pytest
 
 from buttress.analysis.scanner import ProjectScanner
 from buttress.configuration.models import ButtressConfig

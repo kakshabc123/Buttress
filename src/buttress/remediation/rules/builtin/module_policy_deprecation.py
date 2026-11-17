@@ -67,7 +67,7 @@ class ModulePolicyDeprecationRule(BaseRemediationRule):
             )
 
         try:
-            tree = ast.parse(source)
+            ast.parse(source)
         except SyntaxError as exc:
             return RemediationProposal(
                 proposal_id=f"prop_{finding.id}",

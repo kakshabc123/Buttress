@@ -3,14 +3,12 @@
 import json
 from pathlib import Path
 
-from buttress.domain.contract import EvaluationSummary
 from buttress.domain.finding import Finding, Severity
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.module import SourceLocation
 from buttress.infrastructure.exporters.dot import export_graphviz_dot
 from buttress.infrastructure.exporters.json_export import (
     export_graph_json,
-    export_report_json,
 )
 from buttress.infrastructure.exporters.mermaid import export_mermaid
 from buttress.infrastructure.exporters.sarif import export_sarif
@@ -50,7 +48,6 @@ class TestExporters:
             rationale="Domain core must remain decoupled from presentation layer.",
             team_owner="Core Architecture",
         )
-        summary = EvaluationSummary()
 
         sarif_str = export_sarif([finding])
         data = json.loads(sarif_str)

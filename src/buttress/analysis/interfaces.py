@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from typing import Optional
 
 
 def extract_public_interface(code_text: str, file_path: Path) -> list[str]:

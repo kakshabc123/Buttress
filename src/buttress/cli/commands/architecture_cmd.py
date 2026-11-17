@@ -6,8 +6,6 @@ Adheres strictly to CLI.md Section 19 and FEATURES.md Section 25.3 (EXT-09).
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import Optional
 
 import click
 from rich.console import Console

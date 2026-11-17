@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
-from buttress.application.contract_service import ContractService
 from buttress.contracts.registry import ContractRegistry
-from buttress.domain.finding import Severity
 from buttress.domain.graph import DependencyGraph, ImportStatement
 from buttress.domain.import_statement import ImportKind
 from buttress.domain.module import SourceLocation

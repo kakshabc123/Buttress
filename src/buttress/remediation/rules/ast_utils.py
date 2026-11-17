@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
-from typing import Any, Optional, Set
+from typing import Optional
 
 
 class SymbolUsageVisitor(ast.NodeVisitor):
@@ -125,7 +125,7 @@ class SymbolUsageVisitor(ast.NodeVisitor):
 def analyze_symbol_usage(tree: ast.AST, symbol: str) -> SymbolUsageVisitor:
     """Analyze references of a symbol within an AST."""
     visitor = SymbolUsageVisitor(symbol)
-    for node in tree.body:
+    for node in getattr(tree, "body", []):
         # Skip import statements themselves
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             continue

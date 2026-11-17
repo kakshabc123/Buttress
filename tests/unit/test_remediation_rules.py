@@ -1,6 +1,7 @@
 """Unit tests for built-in architectural remediation rules."""
 
 from pathlib import Path
+
 import pytest
 
 from buttress.domain.finding import Finding, Severity
@@ -260,6 +261,7 @@ def test_remove_unused_forbidden_import_preserves_dunder_all_exports(tmp_path: P
 
 def test_extract_imported_symbol_multi_symbol_matching():
     import ast
+
     from buttress.remediation.rules.ast_utils import extract_imported_symbol
 
     source = "from pkg.utils import good_sym, bad_sym\n"

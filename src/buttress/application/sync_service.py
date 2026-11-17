@@ -7,12 +7,10 @@ Adheres strictly to FEATURES.md Section 8 and CLI.md Section 8 (buttress sync).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-import tomli_w
-
-from buttress.configuration.loader import extract_buttress_section, load_raw_toml
-from buttress.configuration.models import ButtressConfig, ModuleConfig
+from buttress.configuration.loader import load_raw_toml
+from buttress.configuration.models import ButtressConfig
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.module import Project
 

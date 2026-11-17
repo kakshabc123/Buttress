@@ -16,16 +16,16 @@ Verifies 10 comprehensive architectural scenarios through the local HTTP server:
 from __future__ import annotations
 
 import json
-import urllib.request
 import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Generator
 
 import pytest
 
 from buttress.api.project import Project
-from buttress.configuration.models import ButtressConfig
-from buttress.domain.graph import DependencyGraph, DependencyEdge
+from buttress.domain.exceptions import ConfigurationError
+from buttress.domain.graph import DependencyEdge, DependencyGraph
 from buttress.server.server import ButtressServer
 
 
@@ -220,7 +220,7 @@ severity = "error"
         cfg_file = tmp_path / "buttress.toml"
         cfg_file.write_text("invalid toml syntax [[[", encoding="utf-8")
 
-        with pytest.raises(Exception):
+        with pytest.raises(ConfigurationError):
             Project.open(tmp_path)
 
     def test_scenario_7_project_without_contracts(self, tmp_path: Path) -> None:
@@ -246,8 +246,8 @@ severity = "error"
         _, base_url, _ = clean_project
         req = urllib.request.Request(f"{base_url}api/v1/modules/%2e%2e%2foutside")
         try:
-            with urllib.request.urlopen(req) as resp:
-                assert False, "Expected 404 for non-existent module"
+            with urllib.request.urlopen(req):
+                raise AssertionError("Expected 404 for non-existent module")
         except urllib.error.HTTPError as exc:
             assert exc.code in (400, 404)
 

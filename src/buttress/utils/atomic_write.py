@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Any, Callable, Generator, Optional
 
 import tomli_w
-try:
+
+if sys.version_info >= (3, 11):
     import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib  # type: ignore[no-redef]
+else:
+    import tomli as tomllib
 
 # Per-canonical-path thread locks to serialize in-process concurrent writers
 _PATH_LOCKS: dict[str, threading.RLock] = {}
@@ -71,7 +72,7 @@ def interprocess_file_lock(
                     import fcntl
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     locked = True
-            except (BlockingIOError, OSError, PermissionError):
+            except (BlockingIOError, OSError, PermissionError) as exc:
                 if fd is not None:
                     try:
                         os.close(fd)
@@ -80,7 +81,7 @@ def interprocess_file_lock(
                     fd = None
 
                 if time.monotonic() - start_time > timeout:
-                    raise TimeoutError(f"Timed out acquiring interprocess lock on {lock_file}")
+                    raise TimeoutError(f"Timed out acquiring interprocess lock on {lock_file}") from exc
                 time.sleep(poll_interval)
 
         yield
@@ -146,7 +147,7 @@ def atomic_write_bytes(
     initial_backoff: float = 0.01,
 ) -> None:
     """Atomically write binary data to target_path using unique temporary files and retry backoff.
-    
+
     Guarantees:
     1. Cross-thread serialization via canonical path mutex.
     2. Zero temporary file collisions across threads and processes (unique PID + thread ID + UUID).

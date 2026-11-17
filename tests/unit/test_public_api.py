@@ -17,7 +17,6 @@ from buttress.api import (
     synchronize_dependencies,
 )
 from buttress.contracts.forbidden import ForbiddenContract
-from buttress.domain.finding import Severity
 
 
 @pytest.fixture

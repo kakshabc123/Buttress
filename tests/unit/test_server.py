@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-import urllib.request
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -220,7 +220,7 @@ class TestServerEndpoints:
         req = urllib.request.Request(f"{base_url}api/v1/project", data=b"{}", method="PUT")
         try:
             with urllib.request.urlopen(req) as resp:
-                assert False, f"Expected 405 Method Not Allowed, got {resp.status}"
+                raise AssertionError(f"Expected 405 Method Not Allowed, got {resp.status}")
         except urllib.error.HTTPError as exc:
             assert exc.code == 405
             data = json.loads(exc.read().decode("utf-8"))
@@ -249,8 +249,8 @@ class TestServerEndpoints:
         _, base_url = running_server
         req = urllib.request.Request(f"{base_url}index.html%00.png")
         try:
-            with urllib.request.urlopen(req) as resp:
-                assert False, "Expected HTTP error for null byte injection"
+            with urllib.request.urlopen(req):
+                raise AssertionError("Expected HTTP error for null byte injection")
         except urllib.error.HTTPError as exc:
             assert exc.code == 400
 

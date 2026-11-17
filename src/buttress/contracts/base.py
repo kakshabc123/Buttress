@@ -7,13 +7,21 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from abc import ABC, abstractmethod
 from typing import Any, Optional, Sequence
 
-from buttress.domain.contract import BaseContract, ContractResult
+from buttress.domain.contract import BaseContract as BaseContract
+from buttress.domain.contract import ContractResult as ContractResult
 from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
-from buttress.domain.graph import DependencyGraph
 from buttress.domain.module import SourceLocation
+
+__all__ = [
+    "BaseContract",
+    "ContractBase",
+    "ContractResult",
+    "IgnoreRule",
+    "create_unmatched_ignore_findings",
+    "expand_module_patterns",
+]
 
 
 class IgnoreRule:
@@ -155,7 +163,7 @@ class ContractBase(BaseContract):
         ignore_imports: Optional[Sequence[str]] = None,
         **extra_kwargs: Any,
     ) -> None:
-        effective_type = contract_type or getattr(self, "contract_type", "custom")
+        effective_type = str(contract_type or getattr(self, "contract_type", "custom"))
         super().__init__(
             name,
             contract_type=effective_type,

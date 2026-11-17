@@ -7,6 +7,7 @@ workspace scoping, circular dependencies, and contract enforcement at scale.
 from __future__ import annotations
 
 from pathlib import Path
+
 import pytest
 from click.testing import CliRunner
 
@@ -14,7 +15,7 @@ from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
 from buttress.cli.entrypoint import cli
 from buttress.configuration.loader import load_config
-from buttress.configuration.models import ButtressConfig, WorkspaceConfig
+from buttress.configuration.models import WorkspaceConfig
 
 
 @pytest.fixture(scope="module")

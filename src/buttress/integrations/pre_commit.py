@@ -8,7 +8,6 @@ Adheres strictly to INTEGRATIONS.md Section 4 and TACH-32 / IL-38.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
 
 DEFAULT_PRE_COMMIT_CONFIG = """repos:
   - repo: local

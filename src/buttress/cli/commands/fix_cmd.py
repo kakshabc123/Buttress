@@ -6,7 +6,6 @@ Provides interactive and automated preview, application, and rollback of archite
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import Optional
 
 import click
@@ -17,7 +16,7 @@ from rich.table import Table
 
 from buttress.api.project import Project
 from buttress.application.context import ApplicationContext
-from buttress.remediation.models import FixabilityStatus, RemediationScope, VerificationStatus
+from buttress.remediation.models import FixabilityStatus, VerificationStatus
 
 console = Console()
 err_console = Console(stderr=True)

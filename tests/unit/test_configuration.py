@@ -12,7 +12,7 @@ from buttress.configuration.discovery import (
     find_config_file,
 )
 from buttress.configuration.loader import load_config
-from buttress.configuration.models import ButtressConfig, ContractType
+from buttress.configuration.models import ButtressConfig
 from buttress.configuration.precedence import resolve_project_configuration
 from buttress.configuration.schema import export_json_schema, generate_json_schema
 from buttress.configuration.validator import validate_configuration_semantics

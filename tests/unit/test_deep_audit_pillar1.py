@@ -13,15 +13,8 @@ Validates:
 
 from __future__ import annotations
 
-import ast
-import json
-import os
-import shutil
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 import networkx as nx
 import pytest
@@ -30,18 +23,14 @@ from click.testing import CliRunner
 from buttress.analysis.extractor import extract_source_imports
 from buttress.api.project import Project
 from buttress.cli.entrypoint import cli
-from buttress.configuration.loader import load_config
-from buttress.domain.contract import ContractResult, Severity
 from buttress.domain.exceptions import (
-    ButtressError,
     ConfigurationError,
     CyclicGraphError,
     PythonSyntaxAnalysisError,
 )
-from buttress.domain.graph import DependencyGraph, ImportSite
+from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import SourceLocation
-
 
 # ==============================================================================
 # 1.3 GRAPH ALGORITHMS & TARJAN SCC WITH NETWORKX ORACLE

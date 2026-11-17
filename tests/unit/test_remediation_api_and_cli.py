@@ -2,11 +2,11 @@
 
 import json
 from pathlib import Path
+
 import pytest
 from click.testing import CliRunner
 
 from buttress.api.project import Project
-from buttress.application.context import ApplicationContext
 from buttress.cli.entrypoint import cli
 from buttress.server.api.handlers import register_api_routes
 from buttress.server.router import Request, Router

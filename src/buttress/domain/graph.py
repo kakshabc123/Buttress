@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Iterator, Optional
+from typing import Any, Optional
 
 from buttress.domain.exceptions import CyclicGraphError
 from buttress.domain.import_statement import ImportStatement
@@ -527,7 +527,7 @@ class DependencyGraph:
                 if matched_tgts:
                     filtered_edges[src] = matched_tgts
 
-        return DependencyGraph(nodes=filtered_nodes, edges=filtered_edges)
+        return DependencyGraph(nodes=set(filtered_nodes), edges=filtered_edges)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize graph to dictionary for JSON export."""

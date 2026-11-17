@@ -16,8 +16,6 @@ from buttress.application.contract_service import ContractService
 from buttress.application.report_service import ReportService
 from buttress.application.sync_service import SyncService
 from buttress.application.test_impact_service import TestImpactResult, TestImpactService
-from buttress.configuration.discovery import find_config_file
-from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
 from buttress.configuration.precedence import resolve_project_configuration
 from buttress.domain.baseline import Baseline, BaselineComparisonResult
@@ -25,7 +23,6 @@ from buttress.domain.contract import EvaluationSummary
 from buttress.domain.finding import Finding
 from buttress.domain.graph import DependencyGraph
 from buttress.remediation.models import (
-    FixabilityStatus,
     RemediationPlan,
     RemediationProposal,
     RemediationScope,

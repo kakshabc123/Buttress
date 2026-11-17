@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
 from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
 from buttress.domain.graph import DependencyGraph

@@ -1,6 +1,7 @@
 """Integration test for RemediationService and PostFixVerifier on a real Python project."""
 
 from pathlib import Path
+
 import pytest
 
 from buttress.api.project import Project
@@ -98,9 +99,9 @@ def test_remediation_end_to_end_repair_and_verification(test_repo: Path):
 
 def test_service_create_plan_blocks_conflicting_proposals(test_repo: Path):
     """Verify that create_plan marks conflicting proposals as BLOCKED so Fix All cannot apply them."""
-    from buttress.remediation.service import RemediationService
     from buttress.remediation.models import FileEdit, RemediationProposal, RemediationScope
     from buttress.remediation.rules.base import BaseRemediationRule
+    from buttress.remediation.service import RemediationService
 
     service = RemediationService()
 

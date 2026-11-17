@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+
 from buttress.remediation.models import RemediationDiff
 
 

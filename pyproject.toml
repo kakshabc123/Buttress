@@ -100,6 +100,10 @@ asyncio_default_fixture_loop_scope = "function"
 line-length = 100
 target-version = "py310"
 
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E501"]
+
 [tool.mypy]
 python_version = "3.10"
 strict = true
@@ -111,4 +115,9 @@ no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true
 warn_return_any = true
+
+[[tool.mypy.overrides]]
+module = ["tomli"]
+ignore_missing_imports = true
+
 

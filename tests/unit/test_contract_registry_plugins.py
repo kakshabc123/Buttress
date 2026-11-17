@@ -1,8 +1,9 @@
 """Unit tests for Milestone M3: Contract Registry & Custom Registration."""
 
 import pytest
+
 from buttress.contracts.base import ContractBase
-from buttress.contracts.registry import ContractMetadata, ContractRegistry
+from buttress.contracts.registry import ContractRegistry
 from buttress.domain.exceptions import UnknownContractTypeError
 from buttress.domain.finding import Severity
 from buttress.domain.graph import DependencyGraph

@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import abc
-from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any
 
 from buttress.domain.finding import Finding
 from buttress.remediation.models import (
-    FileEdit,
-    FixabilityStatus,
     RemediationProposal,
     SafetyClassification,
 )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional, Sequence
+from typing import Any, Optional
 
 from buttress.domain.finding import Finding
 from buttress.remediation.rules.base import BaseRemediationRule

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from buttress.domain.baseline import Baseline, BaselineEntry
+from buttress.domain.baseline import Baseline
 from buttress.domain.finding import (
     Finding,
     Severity,
@@ -104,8 +104,8 @@ class TestFindingsAndFingerprints:
         assert restored.contains(f.fingerprint)
 
     def test_custom_baseline_path_resolution(self, tmp_path: Path) -> None:
-        from buttress.configuration.models import ButtressConfig
         from buttress.api.project import Project
+        from buttress.configuration.models import ButtressConfig
 
         # Default path
         cfg_default = ButtressConfig()

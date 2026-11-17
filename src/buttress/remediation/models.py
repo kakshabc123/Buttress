@@ -6,8 +6,6 @@ transactions, and verification outcomes.
 
 from __future__ import annotations
 
-import hashlib
-import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path

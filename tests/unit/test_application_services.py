@@ -4,11 +4,10 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import pytest
 from rich.console import Console
 
 from buttress.analysis.scanner import ScanResult
-from buttress.application.analysis_service import AnalysisService, ExternalCheckResult
+from buttress.application.analysis_service import AnalysisService
 from buttress.application.baseline_service import BaselineService
 from buttress.application.context import ApplicationContext
 from buttress.application.contract_service import ContractService
@@ -17,9 +16,9 @@ from buttress.application.sync_service import SyncService
 from buttress.configuration.models import ButtressConfig, ModuleConfig
 from buttress.domain.contract import ContractResult, EvaluationSummary
 from buttress.domain.finding import Finding, Severity
-from buttress.domain.graph import DependencyGraph, ImportSite
+from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
-from buttress.domain.module import Module, ModuleId, Project, SourceFile, SourceLocation, SourceRoot
+from buttress.domain.module import Project, SourceLocation
 from buttress.domain.suppression import Suppression, SuppressionKind
 
 

@@ -6,15 +6,14 @@ Adheres strictly to INTEGRATIONS.md Section 3 and FEATURES.md Section 25.2 (TACH
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from buttress.analysis.scanner import ProjectScanner
 from buttress.configuration.discovery import find_config_file
 from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
-from buttress.domain.graph import DependencyGraph
 from buttress.infrastructure.vcs.git_adapter import GitAdapter
 
 
@@ -191,8 +190,8 @@ class TestImpactService:
 
         for test_file in all_test_files:
             # Find module corresponding to this test file
-            for mod_name, mod in project.modules.items():
-                if any(s.path.resolve() == test_file.resolve() for s in mod.source_files):
+            for mod_name, module_obj in project.modules.items():
+                if any(s.path.resolve() == test_file.resolve() for s in module_obj.source_files):
                     # Check if this test module depends on any affected module
                     deps = graph.transitive_dependencies(mod_name)
                     if any(dep in affected_modules for dep in deps):

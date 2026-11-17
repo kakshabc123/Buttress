@@ -6,14 +6,12 @@ from pathlib import Path
 import pytest
 
 from buttress.domain.finding import Finding, Severity
-from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import (
     Module,
     ModuleId,
     Project,
     SourceFile,
     SourceLocation,
-    SourceRoot,
 )
 from buttress.domain.policy import ModulePolicy
 from buttress.domain.suppression import (

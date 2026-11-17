@@ -21,7 +21,6 @@ def build_layer_tree(
     container_info = f" in {', '.join(containers)}" if containers else ""
     root = Tree(f"[bold cyan]{rule_name}[/bold cyan][dim]{container_info}[/dim]")
 
-    n = len(layers)
     for idx, layer in enumerate(layers):
         layer_num = idx + 1
         allowed_targets = layers[idx + 1 :]
@@ -30,7 +29,7 @@ def build_layer_tree(
         else:
             desc = "[dim](base layer: cannot import higher layers)[/dim]"
 
-        layer_node = root.add(
+        root.add(
             f"[bold yellow][Layer {layer_num}][/bold yellow] [bold white]{layer}[/bold white] {desc}"
         )
 

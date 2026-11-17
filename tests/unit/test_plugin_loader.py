@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+
 import pytest
 
-from buttress.contracts.base import BaseContract, ContractBase, ContractResult
 from buttress.contracts.registry import ContractRegistry
 from buttress.domain.exceptions import PluginLoadError, SecurityTraversalError
-from buttress.domain.graph import DependencyGraph
 from buttress.plugins.loader import PluginLoader
 
 

@@ -70,7 +70,7 @@ def deadcode_scan(
         scan_result = analysis_service.scan_project(ctx, config, workspace=workspace)
     except ValueError as exc:
         console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
-        raise click.exceptions.Exit(2)
+        raise click.exceptions.Exit(2) from exc
 
     graph = scan_result.graph
 

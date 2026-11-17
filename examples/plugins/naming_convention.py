@@ -8,11 +8,10 @@ Enforces that modules within specified package patterns adhere to architectural 
 from __future__ import annotations
 
 import fnmatch
-from pathlib import Path
 from typing import Any, Sequence
 
 from buttress.contracts.base import ContractBase, ContractResult
-from buttress.domain.finding import Finding, Severity, SourceLocation
+from buttress.domain.finding import Finding, Severity
 from buttress.domain.graph import DependencyGraph
 
 

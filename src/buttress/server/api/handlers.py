@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from buttress.api.project import Project
-from buttress.application.context import ApplicationContext
-from buttress.domain.exceptions import ButtressError, SecurityTraversalError
-from buttress.server.router import Request, Response, Router, error_response, json_response, text_response
+from buttress.server.router import (
+    Request,
+    Response,
+    Router,
+    error_response,
+    json_response,
+    text_response,
+)
 
 
 def register_api_routes(router: Router, project: Project) -> None:
@@ -54,7 +58,7 @@ def register_api_routes(router: Router, project: Project) -> None:
     def post_scan(req: Request) -> Response:
         """Trigger project scan and rebuild dependency graph."""
         try:
-            force = req.query_param("force", "false").lower() == "true"
+            force = (req.query_param("force", "false") or "false").lower() == "true"
             scan_res = project.scan(force=force)
             graph = project.graph
             modules = list(graph.nodes) if graph else []
@@ -247,7 +251,6 @@ def register_api_routes(router: Router, project: Project) -> None:
                 return error_response("Contract 'name' is required", status_code=400)
             ctype = body.get("type", "forbidden")
 
-            existing_contracts = list(project.config.contracts or [])
             new_contract = {
                 "name": name,
                 "type": ctype,
@@ -444,7 +447,7 @@ def register_api_routes(router: Router, project: Project) -> None:
     def get_report_export(req: Request) -> Response:
         """Generate and export reports in standard formats."""
         try:
-            fmt = req.query_param("format", "json").lower()
+            fmt = (req.query_param("format", "json") or "json").lower()
             if fmt == "json":
                 content = project.export_report("json")
                 return json_response(json.loads(content))
@@ -524,7 +527,7 @@ def register_api_routes(router: Router, project: Project) -> None:
     def get_remediation_plan(req: Request) -> Response:
         """Evaluate architectural findings and compute remediation proposals and conflict matrix."""
         try:
-            scope = req.query_param("scope", "project")
+            scope = req.query_param("scope", "project") or "project"
             file_filter = req.query_param("file")
             contract_filter = req.query_param("contract")
             rule_filter = req.query_param("rule")

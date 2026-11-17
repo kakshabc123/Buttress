@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import multiprocessing
 import threading
-import time
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -23,8 +21,6 @@ from buttress.api.project import Project
 from buttress.configuration.loader import load_raw_toml
 from buttress.utils.atomic_write import (
     atomic_write_bytes,
-    atomic_write_json,
-    atomic_write_toml,
 )
 
 
@@ -122,7 +118,7 @@ def test_concurrent_processes_contract_persistence(tmp_path: Path):
         results = pool.starmap(_process_worker, args)
 
     failures = [err for code, err in results if code != 0]
-    assert len(failures) == 0, f"Some process workers failed:\n" + "\n".join(failures)
+    assert len(failures) == 0, "Some process workers failed:\n" + "\n".join(failures)
 
     # Verify valid TOML persisted and ALL 8 contracts from all 8 processes survived
     persisted = load_raw_toml(cfg_file)
@@ -152,7 +148,7 @@ def test_concurrent_processes_identical_and_separate_contracts(tmp_path: Path):
         results = pool.starmap(_shared_process_worker, args)
 
     failures = [err for code, err in results if code != 0]
-    assert len(failures) == 0, f"Process workers failed:\n" + "\n".join(failures)
+    assert len(failures) == 0, "Process workers failed:\n" + "\n".join(failures)
 
     persisted = load_raw_toml(cfg_file)
     assert "contracts" in persisted
@@ -185,7 +181,7 @@ def test_failed_write_preserves_valid_configuration(tmp_path: Path):
     class Unserializable:
         pass
 
-    with pytest.raises(Exception):
+    with pytest.raises((TypeError, ValueError)):
         proj.save_contracts([{"name": "broken", "unserializable": Unserializable()}])
 
     # In-memory contracts must NOT diverge; must still equal initial contracts

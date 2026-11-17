@@ -12,7 +12,7 @@ from buttress.analysis.external import ExternalDependencyResolver
 from buttress.analysis.stdlib import is_stdlib_module
 from buttress.domain.exceptions import InvalidRelativeImportError
 from buttress.domain.import_statement import ImportKind, ImportStatement
-from buttress.domain.module import Module, Project
+from buttress.domain.module import Project
 
 
 class ImportResolver:

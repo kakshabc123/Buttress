@@ -4,15 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from buttress.domain.graph import DependencyGraph, ImportSite
+from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import (
-    Module,
-    ModuleId,
-    Project,
-    SourceFile,
     SourceLocation,
-    SourceRoot,
 )
 
 

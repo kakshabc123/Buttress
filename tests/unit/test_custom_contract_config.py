@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+
 import pytest
 
 from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
-from buttress.configuration.validator import validate_configuration_semantics
-from buttress.contracts.registry import ContractRegistry
 from buttress.domain.exceptions import (
     ConflictingConfigurationError,
     UnknownContractTypeError,
 )
-from buttress.plugins.loader import PluginLoader
 
 
 def test_config_model_supports_plugins_field() -> None:

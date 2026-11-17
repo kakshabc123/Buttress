@@ -4,20 +4,17 @@ from __future__ import annotations
 
 import mimetypes
 import os
-import socket
-import sys
 import threading
 import urllib.parse
 import webbrowser
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Optional
 
 from buttress.api.project import Project
+from buttress.domain.exceptions import SecurityTraversalError
 from buttress.server.api.handlers import register_api_routes
 from buttress.server.router import Request, Response, Router, error_response
-from buttress.domain.exceptions import SecurityTraversalError
 from buttress.server.security import is_loopback_host, validate_origin
 
 
@@ -229,8 +226,9 @@ class ButtressServer:
     def start_background(self) -> str:
         """Start server in daemon background thread."""
         url = self.start(auto_port=True)
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        self._thread.start()
+        if self._server:
+            self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+            self._thread.start()
         return url
 
     def stop(self) -> None:
@@ -250,11 +248,11 @@ def start_server(
     """Start Buttress visual server and optionally launch browser."""
     server = ButtressServer(project, host=host, port=port)
     url = server.start(auto_port=True)
-    print(f"\n  [Buttress Visual Platform]")
+    print("\n  [Buttress Visual Platform]")
     print(f"  Project: {project.name}")
     print(f"  Workspace: {project.root}")
     print(f"  Server running at: {url}")
-    print(f"  Press Ctrl+C to stop.\n")
+    print("  Press Ctrl+C to stop.\n")
 
     if open_browser:
         webbrowser.open(url)

@@ -9,7 +9,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -31,7 +31,7 @@ def load_raw_toml(file_path: Path) -> dict[str, Any]:
     for attempt in range(max_attempts):
         try:
             content = file_path.read_text(encoding="utf-8")
-            return tomllib.loads(content)
+            return cast(dict[str, Any], tomllib.loads(content))
         except OSError as exc:
             last_exc = exc
             if attempt < max_attempts - 1:
@@ -70,7 +70,7 @@ def extract_buttress_section(raw_data: dict[str, Any], file_path: Path) -> dict[
                 resource=str(file_path),
                 remediation="Add [tool.buttress] to your pyproject.toml or use a standalone buttress.toml.",
             )
-        return tool_section["buttress"]
+        return cast(dict[str, Any], tool_section["buttress"])
     return raw_data
 
 
@@ -170,7 +170,7 @@ def load_config(
     except ValidationError as exc:
         errors_summary = []
         for err in exc.errors():
-            loc = " -> ".join(str(l) for l in err["loc"])
+            loc = " -> ".join(str(part) for part in err["loc"])
             errors_summary.append(f"{loc}: {err['msg']}")
         raise ConfigurationError(
             f"Validation error in configuration '{canonical_path}':\n" + "\n".join(errors_summary),

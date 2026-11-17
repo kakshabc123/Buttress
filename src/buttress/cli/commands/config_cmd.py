@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import click
 from rich.console import Console
@@ -114,10 +114,10 @@ def config_migrate(
     output_file: Optional[Path],
 ) -> None:
     """Migrate legacy Import Linter or Tach configuration to buttress.toml."""
-    try:
+    if sys.version_info >= (3, 11):
         import tomllib
-    except ModuleNotFoundError:
-        import tomli as tomllib  # type: ignore[no-redef]
+    else:
+        import tomli as tomllib
 
     if not import_linter_file and not tach_file:
         err_console.print("[bold red]Error:[/bold red] Specify either --from-import-linter or --from-tach.")

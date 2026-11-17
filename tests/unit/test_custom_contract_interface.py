@@ -1,7 +1,6 @@
 """Tests for Milestone M2: Custom Contract Interface and Public Abstractions."""
 
-import pytest
-from buttress.contracts.base import ContractBase, BaseContract
+from buttress.contracts.base import BaseContract, ContractBase
 from buttress.domain.finding import Severity
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement

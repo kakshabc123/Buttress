@@ -16,7 +16,6 @@ from buttress.contracts.forbidden import ForbiddenContract
 from buttress.contracts.independence import IndependenceContract
 from buttress.contracts.layers import LayersContract
 from buttress.contracts.module_policy import ModulePolicyContract
-from buttress.contracts.protected import ProtectedContract
 from buttress.contracts.public_interface import PublicInterfaceContract
 from buttress.domain.policy import ModulePolicy
 

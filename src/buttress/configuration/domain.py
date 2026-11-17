@@ -7,17 +7,18 @@ Adheres strictly to CONFIGURATION.md Section 21, ARCHITECTURE.md Section 8, and 
 
 from __future__ import annotations
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib  # type: ignore[no-redef]
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Optional, Sequence
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 from buttress.configuration.models import ModuleConfig
 from buttress.domain.exceptions import ConfigurationError
-from buttress.domain.policy import ModulePolicy
 
 
 @dataclass(frozen=True)
@@ -64,7 +65,7 @@ class DomainConfigDiscovery:
                 except Exception as exc:
                     raise ConfigurationError(
                         f"Failed to load domain configuration from '{file_path}': {exc}",
-                        file_path=file_path,
+                        resource=str(file_path),
                         remediation="Check domain TOML syntax and structure.",
                     ) from exc
 

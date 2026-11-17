@@ -5,22 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
-import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Optional, Sequence
 
 from buttress.domain.exceptions import ButtressError, SecurityTraversalError
-from buttress.remediation.conflicts import ConflictDetector
 from buttress.remediation.models import (
     FileEdit,
     RemediationPlan,
-    RemediationProposal,
     TransactionRecord,
 )
-from buttress.remediation.transformer import SourceCodeTransformer, SourceTransformationError
+from buttress.remediation.transformer import SourceCodeTransformer
 from buttress.utils.atomic_write import atomic_write
 
 logger = logging.getLogger(__name__)
@@ -79,12 +75,12 @@ class TransactionManager:
 
         try:
             resolved.relative_to(self.project_root)
-        except ValueError:
+        except ValueError as exc:
             raise SecurityTraversalError(
                 path=str(file_path),
                 base_dir=str(self.project_root),
                 reason=f"File path '{file_path}' resolves outside project root '{self.project_root}'.",
-            )
+            ) from exc
 
         return resolved
 

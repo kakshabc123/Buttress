@@ -5,7 +5,6 @@ Adheres strictly to CLI.md Section 13 and FEATURES.md Section 8 (TACH-18).
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Optional
 
 import click
@@ -82,7 +81,7 @@ def sync_cmd(
         scan_result = analysis_service.scan_project(ctx, config, workspace=workspace)
     except ValueError as exc:
         err_console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
-        raise click.exceptions.Exit(2)
+        raise click.exceptions.Exit(2) from exc
 
     proposals = sync_service.compute_sync_proposals(
         scan_result.project,
@@ -184,7 +183,7 @@ def sync_cmd(
         if changed:
             console.print(f"\n[bold green]✓ Successfully updated {config_file.name} with synchronized dependencies.[/bold green]\n")
         else:
-            console.print(f"\n[bold green]✓ Configuration is already perfectly synchronized with source code.[/bold green]\n")
+            console.print("\n[bold green]✓ Configuration is already perfectly synchronized with source code.[/bold green]\n")
     else:
         console.print("\n[yellow]No configuration changes were applied (dry run).[/yellow]")
         console.print("[dim]Run with [bold]--apply[/bold] or [bold]--interactive[/bold] to update configuration file.[/dim]\n")

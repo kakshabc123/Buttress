@@ -8,10 +8,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Any, Optional
 
 import click
-import tomli_w
 from rich.console import Console
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
@@ -19,7 +18,6 @@ from rich.table import Table
 from buttress.application.context import ApplicationContext
 from buttress.configuration.discovery import find_config_file
 from buttress.configuration.loader import load_config, load_raw_toml
-from buttress.configuration.models import ModuleConfig
 
 console = Console()
 err_console = Console(stderr=True)
@@ -114,7 +112,7 @@ def mod_cmd(
     is_pyproject = config_file.name == "pyproject.toml"
     target_dict = raw_data.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw_data
 
-    existing_modules: list[dict] = target_dict.get("modules", [])
+    existing_modules: list[dict[str, Any]] = target_dict.get("modules", [])
 
     # Normalize action / path keywords:
     is_list_action = list_all or (action_or_path in ("list", "ls"))
@@ -160,7 +158,7 @@ def mod_cmd(
             sys.exit(2)
         found = [False]
 
-        def _modify_delete(raw: dict) -> None:
+        def _modify_delete(raw: dict[str, Any]) -> None:
             t_dict = raw.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw
             curr_mods = t_dict.get("modules", [])
             initial_len = len(curr_mods)
@@ -230,7 +228,7 @@ def mod_cmd(
         sys.exit(1)
 
     # Build entry dictionary
-    new_entry: dict = {"path": target_path}
+    new_entry: dict[str, Any] = {"path": target_path}
     if mod_depends:
         new_entry["depends_on"] = sorted(mod_depends)
     if mod_cannot:
@@ -244,7 +242,7 @@ def mod_cmd(
     if mod_domain:
         new_entry["domain"] = mod_domain
 
-    def _modify_add(raw: dict) -> None:
+    def _modify_add(raw: dict[str, Any]) -> None:
         t_dict = raw.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw
         curr_mods = t_dict.get("modules", [])
         filtered_modules = [m for m in curr_mods if m.get("path") != target_path]
@@ -256,7 +254,7 @@ def mod_cmd(
     console.print(f"[bold green]✓ Successfully configured module boundary '{target_path}' in {config_file.name}.[/bold green]\n")
 
 
-def _save_toml(path: Path, data: dict) -> None:
+def _save_toml(path: Path, data: dict[str, Any]) -> None:
     from buttress.utils.atomic_write import atomic_write_toml
 
     atomic_write_toml(path, data)

@@ -7,19 +7,17 @@ Adheres strictly to ARCHITECTURE.md Layer 2 and CLI.md / FEATURES.md Section 14.
 
 from __future__ import annotations
 
-import json
+from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from rich.console import Console
 from rich.table import Table
-from rich.panel import Panel
 
 from buttress.domain.contract import EvaluationSummary
 from buttress.domain.finding import Finding, Severity
 from buttress.domain.graph import DependencyGraph
 from buttress.infrastructure.exporters.dot import export_graphviz_dot
 from buttress.infrastructure.exporters.json_export import (
-    export_graph_json,
     export_report_json,
 )
 from buttress.infrastructure.exporters.mermaid import export_mermaid

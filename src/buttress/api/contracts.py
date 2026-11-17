@@ -5,13 +5,13 @@ Adheres strictly to API.md Section 7.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
 
 from buttress.api.analysis import scan_project
 from buttress.application.contract_service import ContractService
-from buttress.domain.contract import BaseContract, ContractResult, EvaluationSummary
+from buttress.domain.contract import BaseContract, EvaluationSummary
 from buttress.domain.finding import Finding, Severity
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.suppression import Suppression

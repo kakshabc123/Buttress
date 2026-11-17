@@ -10,7 +10,6 @@ import ast
 import io
 import tokenize
 from pathlib import Path
-from typing import Optional
 
 from buttress.domain.exceptions import PythonSyntaxAnalysisError
 from buttress.domain.import_statement import ImportKind, ImportStatement

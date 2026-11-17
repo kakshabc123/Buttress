@@ -6,23 +6,16 @@ canonical distribution/import mapping, undeclared/uninstalled package diagnostic
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
-import pytest
 from click.testing import CliRunner
 
 from buttress.analysis.manifest_parser import (
-    DISTRIBUTION_TO_IMPORTS,
-    DeclaredDependencies,
     ManifestParser,
-    normalize_distribution_name,
-    normalize_import_name,
 )
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
 from buttress.cli.commands.check_external_cmd import check_external_cmd
-from buttress.configuration.models import ButtressConfig
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import Project, SourceLocation

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import pytest
 
 from buttress.contracts.base import BaseContract
 from buttress.contracts.forbidden import ForbiddenContract

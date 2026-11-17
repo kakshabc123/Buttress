@@ -13,7 +13,7 @@ from buttress.contracts.protected import ProtectedContract
 from buttress.contracts.public_interface import PublicInterfaceContract
 from buttress.contracts.registry import ContractRegistry
 from buttress.domain.exceptions import UnknownContractTypeError
-from buttress.domain.graph import DependencyGraph, ImportSite
+from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import SourceLocation
 from buttress.domain.policy import ModulePolicy
@@ -246,9 +246,6 @@ class TestModulePolicyContract:
 class TestPublicInterfaceContract:
     def test_public_interface_enforcement(self) -> None:
         loc = SourceLocation(Path("src/caller.py"), 10, 0)
-        # caller imports non-public internal function from myapp.api
-        site_bad = ImportSite(location=loc, symbol="internal_secret_func")
-        site_good = ImportSite(location=loc, symbol="PublicService")
 
         # Mock direct import
         stmt_good = ImportStatement(

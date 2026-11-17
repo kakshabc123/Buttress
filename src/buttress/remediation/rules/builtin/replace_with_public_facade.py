@@ -12,7 +12,6 @@ from buttress.domain.finding import Finding
 from buttress.remediation.diff import DiffGenerator
 from buttress.remediation.models import (
     FixabilityStatus,
-    RemediationOption,
     RemediationProposal,
     SafetyClassification,
 )
@@ -77,7 +76,7 @@ class ReplaceWithPublicFacadeRule(BaseRemediationRule):
             )
 
         try:
-            tree = ast.parse(source)
+            ast.parse(source)
         except SyntaxError as exc:
             return RemediationProposal(
                 proposal_id=f"prop_{finding.id}",

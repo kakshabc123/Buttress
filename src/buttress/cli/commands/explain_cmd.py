@@ -6,7 +6,6 @@ Adheres strictly to CLI.md Section 9 and FEATURES.md Section 14.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Optional
 
 import click
@@ -100,7 +99,7 @@ def explain_cmd(
             "target": target_module,
             "connected": bool(chain),
             "chain": chain,
-            "length": max(0, len(chain) - 1),
+            "length": max(0, len(chain) - 1) if chain else 0,
         }, indent=2))
     else:
         console.print(f"\n[bold cyan]{explanation}[/bold cyan]\n")

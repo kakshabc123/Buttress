@@ -8,9 +8,7 @@ Adheres strictly to CONFIGURATION.md Section 23 and FEATURES.md Section 25.1 (IL
 from __future__ import annotations
 
 import configparser
-import io
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import tomli_w
 

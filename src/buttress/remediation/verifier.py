@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import logging
-from pathlib import Path
 from typing import Any, Sequence
 
 from buttress.domain.finding import Finding
@@ -25,7 +24,6 @@ class PostFixVerifier:
     ) -> VerificationResult:
         """Execute post-fix verification on project."""
         target_fps = {f.fingerprint for f in target_findings if f.fingerprint}
-        target_ids = {f.id for f in target_findings}
         prior_fps = {f.fingerprint for f in prior_findings if f.fingerprint}
 
         # 1. Parse verification: ensure all modified files parse as valid Python AST

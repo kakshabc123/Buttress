@@ -11,11 +11,11 @@ import importlib
 import importlib.metadata
 import inspect
 import sys
-from typing import Optional, Sequence, Type
+from typing import Any, Optional, Sequence, Type, cast
 
 from buttress.contracts.base import BaseContract
 from buttress.contracts.registry import ContractRegistry
-from buttress.domain.exceptions import ButtressError, PluginLoadError
+from buttress.domain.exceptions import PluginLoadError
 
 
 class PluginManager:
@@ -78,11 +78,11 @@ class PluginManager:
 
         try:
             cls = getattr(mod, attr_name)
-        except AttributeError:
-            raise PluginLoadError(target, f"Module '{module_name}' has no attribute '{attr_name}'.")
+        except AttributeError as exc:
+            raise PluginLoadError(target, f"Module '{module_name}' has no attribute '{attr_name}'.") from exc
 
         self.validate_contract_class(cls, target)
-        return cls
+        return cast(Type[BaseContract], cls)
 
     def register_contract_class(
         self,

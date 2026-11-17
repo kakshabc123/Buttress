@@ -1,15 +1,12 @@
 """Unit tests for custom plugin contract and remediation rule extensions."""
 
 from pathlib import Path
+
 import pytest
 
-from buttress.contracts.base import BaseContract
-from buttress.domain.contract import ContractResult
 from buttress.domain.finding import Finding, Severity
-from buttress.domain.graph import DependencyGraph
 from buttress.plugins.loader import PluginLoader
-from buttress.remediation.models import FixabilityStatus, RemediationProposal, SafetyClassification
-from buttress.remediation.rules.base import BaseRemediationRule
+from buttress.remediation.models import FixabilityStatus
 from buttress.remediation.rules.registry import RemediationRuleRegistry
 
 

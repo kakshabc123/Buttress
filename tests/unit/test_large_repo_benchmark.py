@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from buttress.contracts.forbidden import ForbiddenContract
-from buttress.contracts.layers import LayersContract
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import SourceLocation

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional, Sequence
 
 import click
 from rich.console import Console
@@ -153,7 +153,7 @@ class ButtressCLI(click.Group):
             _handle_buttress_error(exc, verbose=verbose)
         except KeyboardInterrupt:
             err_console.print("\n[yellow]Execution interrupted by user.[/yellow]")
-            raise click.exceptions.Exit(130)
+            raise click.exceptions.Exit(130) from None
         except Exception as exc:
             verbose = False
             if ctx.obj and hasattr(ctx.obj, "verbose"):

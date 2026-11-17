@@ -33,7 +33,8 @@ def get_distribution_map() -> dict[str, list[str]]:
     # package discovery from distribution files and names.
     try:
         for dist in metadata.distributions():
-            dist_name = dist.metadata.get("Name") or getattr(dist, "name", "")
+            meta = dist.metadata
+            dist_name = meta["Name"] if meta and "Name" in meta else getattr(dist, "name", "")
             if not dist_name:
                 continue
 

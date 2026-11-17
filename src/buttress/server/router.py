@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import json
-import mimetypes
 import re
 import urllib.parse
 from dataclasses import dataclass, field
-from http import HTTPStatus
-from pathlib import Path
 from typing import Any, Callable, Optional
 
 
@@ -154,7 +151,7 @@ class Router:
                 if method == request.method:
                     path_params = {
                         k: urllib.parse.unquote(v)
-                        for k, v in zip(param_names, match.groups())
+                        for k, v in zip(param_names, match.groups(), strict=False)
                     }
                     request.path_params = path_params
                     return handler(request)

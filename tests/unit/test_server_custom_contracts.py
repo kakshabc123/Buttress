@@ -4,15 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import urllib.request
-import pytest
 
 from buttress.api.project import Project
 from buttress.configuration.models import ButtressConfig
-from buttress.contracts.base import ContractBase
 from buttress.server.api.handlers import register_api_routes
 from buttress.server.router import Request, Router
-from buttress.server.server import ButtressServer
 
 
 def test_api_get_contract_types_direct(tmp_path: Path) -> None:

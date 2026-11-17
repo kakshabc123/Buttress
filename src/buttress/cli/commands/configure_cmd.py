@@ -5,21 +5,15 @@ Adheres strictly to CLI.md Section 6 and FEATURES.md Section 25.2 (TACH-20).
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Optional
-
 import click
-import tomli_w
 from rich.console import Console
 from rich.table import Table
 
 from buttress.application.context import ApplicationContext
 from buttress.configuration.discovery import (
-    discover_project_packages,
-    discover_source_roots,
     find_config_file,
 )
-from buttress.configuration.loader import load_config, load_raw_toml
+from buttress.configuration.loader import load_config
 
 console = Console()
 err_console = Console(stderr=True)
@@ -55,7 +49,6 @@ def configure_cmd(
         raise click.exceptions.Exit(3)
 
     config = load_config(config_file)
-    raw_data = load_raw_toml(config_file)
 
     console.print(f"\n[bold cyan]Buttress Configuration Editor ({config_file.name})[/bold cyan]\n")
     console.print(f"Target Section: [bold magenta]{section.upper()}[/bold magenta]\n")
@@ -141,8 +134,8 @@ def configure_cmd(
                         dim_containers = ", ".join(dim_data.get("containers", [])) or "[dim]<root>[/dim]"
                         dim_closed = "Yes" if dim_data.get("closed") else "No"
                         dim_optional = set(dim_data.get("optional_layers", []))
-                        for idx, l in enumerate(dim_layers):
-                            l_name = ", ".join(l) if isinstance(l, list) else str(l)
+                        for idx, layer_item in enumerate(dim_layers):
+                            l_name = ", ".join(layer_item) if isinstance(layer_item, list) else str(layer_item)
                             is_opt = "Yes" if l_name in dim_optional else "No"
                             table.add_row(dim_name, str(idx), l_name, dim_containers, dim_closed, is_opt)
                 else:
@@ -150,8 +143,8 @@ def configure_cmd(
                     containers = ", ".join(c.get("containers", [])) or "[dim]<root>[/dim]"
                     closed = "Yes" if c.get("closed") else "No"
                     opt_set = set(c.get("optional_layers", []))
-                    for idx, l in enumerate(layers_list):
-                        l_name = ", ".join(l) if isinstance(l, list) else str(l)
+                    for idx, layer_item in enumerate(layers_list):
+                        l_name = ", ".join(layer_item) if isinstance(layer_item, list) else str(layer_item)
                         is_opt = "Yes" if l_name in opt_set else "No"
                         table.add_row("1D (default)", str(idx), l_name, containers, closed, is_opt)
 
@@ -225,8 +218,8 @@ def configure_cmd(
             for c in layer_contracts:
                 for dim_name, dim_data in c["dimensions"].items():
                     layers_str = " -> ".join(
-                        ", ".join(l) if isinstance(l, list) else str(l)
-                        for l in dim_data.get("layers", [])
+                        ", ".join(layer_item) if isinstance(layer_item, list) else str(layer_item)
+                        for layer_item in dim_data.get("layers", [])
                     )
                     containers_str = ", ".join(dim_data.get("containers", [])) or "[dim]<root>[/dim]"
                     closed_str = "Yes" if dim_data.get("closed") else "No"

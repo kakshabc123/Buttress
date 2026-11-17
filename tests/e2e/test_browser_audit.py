@@ -12,18 +12,13 @@ Covers:
 
 from __future__ import annotations
 
-import json
-import os
-import shutil
-import subprocess
-import time
 from pathlib import Path
 from typing import Generator
 
 import pytest
 
 pytest.importorskip("playwright", reason="playwright is required for live browser E2E tests")
-from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
+from playwright.sync_api import Browser, sync_playwright
 
 from buttress.api.project import Project
 from buttress.server.server import ButtressServer
@@ -151,7 +146,7 @@ class TestBrowserAuditAndInteractionMatrix:
             page = context.new_page()
             page.goto(url, wait_until="networkidle")
 
-            for route, name in self.VIEWS:
+            for route, _name in self.VIEWS:
                 # Navigate via hash
                 page.evaluate(f"window.location.hash = '#{route}'")
                 page.wait_for_timeout(300)  # Brief settling
@@ -274,6 +269,7 @@ class TestBrowserAuditAndInteractionMatrix:
         page.wait_for_timeout(200)
 
         sidebar = page.locator(".sidebar")
+        assert sidebar.is_visible()
         overlay = page.locator(".mobile-overlay")
         assert overlay.is_visible()
 

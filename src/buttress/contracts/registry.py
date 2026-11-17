@@ -5,11 +5,11 @@ Adheres strictly to CONTRACTS.md Section 9 and ARCHITECTURE.md Layer 6.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Optional, Sequence, Type
+from dataclasses import dataclass
+from typing import Any, Optional, Sequence, Type, cast
 
 from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
-from buttress.contracts.base import BaseContract, ContractBase
+from buttress.contracts.base import BaseContract
 from buttress.contracts.forbidden import ForbiddenContract
 from buttress.contracts.independence import IndependenceContract
 from buttress.contracts.layers import LayersContract
@@ -361,16 +361,20 @@ class ContractRegistry:
         }
 
         # Check if constructor accepts standard metadata kwargs
+        factory: Any = cls
         try:
-            return cls(
-                name=name,
-                contract_type=c_type,
-                severity=severity,
-                guidance=guidance,
-                rationale=rationale,
-                team_owner=team_owner,
-                ignore_imports=ignore_imports,
-                **extra_kwargs,
+            return cast(
+                BaseContract,
+                factory(
+                    name=name,
+                    contract_type=c_type,
+                    severity=severity,
+                    guidance=guidance,
+                    rationale=rationale,
+                    team_owner=team_owner,
+                    ignore_imports=ignore_imports,
+                    **extra_kwargs,
+                ),
             )
         except TypeError:
             # Fallback for simpler custom contracts accepting name and custom kwargs

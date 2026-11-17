@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from buttress.domain.exceptions import CacheCorruptionError, CacheError
+from buttress.domain.exceptions import CacheCorruptionError
 from buttress.infrastructure.cache.models import CachedFileAnalysis
 
 

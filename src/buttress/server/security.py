@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Optional
 
 from buttress.domain.exceptions import SecurityTraversalError
-from buttress.utils.path_utils import is_safe_subpath, validate_safe_path
 
 
 def is_loopback_host(host: str) -> bool:
@@ -42,15 +41,15 @@ def validate_origin(origin_header: Optional[str], allowed_host: str, allowed_por
         parsed = urllib.parse.urlparse(origin_header)
         origin_hostname = parsed.hostname or ""
         origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        
+
         # Origin must be loopback
         if not is_loopback_host(origin_hostname):
             return False
-            
+
         # If allowed port is specified, verify port match
         if allowed_port and origin_port != allowed_port:
             return False
-            
+
         return True
     except Exception:
         return False
@@ -66,9 +65,9 @@ def verify_sandbox_path(target_path: Path, project_root: Path) -> Path:
     try:
         resolved_target.relative_to(resolved_root)
         return resolved_target
-    except ValueError:
+    except ValueError as exc:
         raise SecurityTraversalError(
             path=str(target_path),
             base_dir=str(project_root),
             reason=f"Path '{target_path}' attempts to traverse outside project root '{project_root}'.",
-        )
+        ) from exc

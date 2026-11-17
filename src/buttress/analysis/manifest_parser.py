@@ -200,7 +200,7 @@ class ManifestParser:
         # PEP 735 [dependency-groups]
         dep_groups = data.get("dependency-groups", {})
         if isinstance(dep_groups, dict):
-            for group, req_list in dep_groups.items():
+            for _group, req_list in dep_groups.items():
                 for req_item in req_list:
                     if isinstance(req_item, str):
                         name = self._extract_req_name(req_item)
@@ -221,7 +221,7 @@ class ManifestParser:
             # Poetry group dependencies [tool.poetry.group.<name>.dependencies]
             p_groups = poetry.get("group", {})
             if isinstance(p_groups, dict):
-                for group_name, group_data in p_groups.items():
+                for _group_name, group_data in p_groups.items():
                     if isinstance(group_data, dict):
                         g_deps = group_data.get("dependencies", {})
                         if isinstance(g_deps, dict):
@@ -323,7 +323,7 @@ class ManifestParser:
         if " #" in clean:
             clean = clean.split(" #", 1)[0].strip()
 
-        if Requirement:
+        if Requirement is not None:
             try:
                 req = Requirement(clean)
                 return normalize_distribution_name(req.name)

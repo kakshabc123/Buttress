@@ -8,9 +8,7 @@ Adheres strictly to ARCHITECTURE.md Section 4 and EXT-19.
 from __future__ import annotations
 
 import os
-import re
-from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Optional, Sequence
+from pathlib import Path
 
 from buttress.domain.exceptions import SecurityTraversalError
 from buttress.domain.module import ModuleId
@@ -102,7 +100,7 @@ def path_to_module_id(file_path: Path | str, source_root: Path | str) -> ModuleI
         mod_parts = list(parts[:-1]) + [stem]
 
     if not mod_parts:
-        raise ValueError(f"Root __init__ at source root cannot form a valid module name.")
+        raise ValueError("Root __init__ at source root cannot form a valid module name.")
 
     return ModuleId(".".join(mod_parts))
 

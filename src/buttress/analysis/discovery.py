@@ -17,7 +17,6 @@ from buttress.domain.module import (
     ModuleId,
     Project,
     SourceFile,
-    SourceRoot,
 )
 
 
@@ -102,17 +101,17 @@ class SourceInventoryScanner:
 
             # Check relative path against exclusion spec
             rel_project = path.relative_to(self.project_root).as_posix()
-            rel_source = path.relative_to(source_root).as_posix()
-            if self.spec.match_file(rel_project) or self.spec.match_file(rel_source):
+            rel_source_posix = path.relative_to(source_root).as_posix()
+            if self.spec.match_file(rel_project) or self.spec.match_file(rel_source_posix):
                 continue
 
-            rel_source = path.relative_to(source_root)
+            rel_source_path = path.relative_to(source_root)
             is_stub = path.suffix == ".pyi"
             is_init = path.stem == "__init__"
 
             # Derive module name from relative path parts
             # e.g., ('myapp', 'domain', 'model.py') -> ('myapp', 'domain', 'model')
-            parts = list(rel_source.parts)
+            parts = list(rel_source_path.parts)
             if is_init:
                 parts = parts[:-1]
             else:

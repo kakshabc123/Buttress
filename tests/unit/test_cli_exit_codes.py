@@ -16,19 +16,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 from click.testing import CliRunner
 
-from buttress.cli.entrypoint import cli, main
-from buttress.domain.exceptions import (
-    ConfigurationError,
-    ContractEvaluationError,
-    ContractViolationError,
-    InfrastructureError,
-    ResolutionError,
-    SecurityTraversalError,
-    SourceAnalysisError,
-)
+from buttress.cli.entrypoint import cli
 
 
 def test_cli_exit_0_success():

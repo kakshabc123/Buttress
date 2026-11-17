@@ -16,7 +16,7 @@ from buttress.contracts.base import (
 )
 from buttress.domain.contract import BaseContract, ContractResult
 from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
-from buttress.domain.graph import DependencyGraph, DependencyEdge
+from buttress.domain.graph import DependencyEdge, DependencyGraph
 
 
 class AcyclicSiblingsContract(BaseContract):

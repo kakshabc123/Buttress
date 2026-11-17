@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from buttress.contracts.analyzer import ContractAnalyzer
 from buttress.contracts.forbidden import ForbiddenContract
 from buttress.contracts.layers import LayersContract
