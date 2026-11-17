@@ -27,6 +27,7 @@ from buttress.cli.commands.graph_cmd import graph_cmd
 from buttress.cli.commands.init_cmd import init_cmd
 from buttress.cli.commands.install_cmd import install_group
 from buttress.cli.commands.map_cmd import map_cmd
+from buttress.cli.commands.mod_cmd import mod_cmd
 from buttress.cli.commands.report_cmd import report_cmd
 from buttress.cli.commands.scan_cmd import scan_cmd
 from buttress.cli.commands.show_cmd import show
@@ -126,6 +127,7 @@ cli.add_command(report_cmd)
 cli.add_command(map_cmd)
 cli.add_command(graph_cmd)
 cli.add_command(sync_cmd)
+cli.add_command(mod_cmd)
 cli.add_command(check_external_cmd)
 cli.add_command(baseline_group)
 cli.add_command(test_cmd)

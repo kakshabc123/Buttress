@@ -1,0 +1,337 @@
+"""Dependency manifest discovery and parsing.
+
+Extracts declared external dependencies from pyproject.toml (PEP 621, Poetry, Flit)
+and requirements*.txt files, with canonical distribution and import name normalization.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional, Set
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
+try:
+    from packaging.requirements import Requirement
+except ImportError:
+    Requirement = None  # type: ignore[assignment,misc]
+
+# Known distribution name -> top-level import package names
+DISTRIBUTION_TO_IMPORTS: dict[str, list[str]] = {
+    "pyyaml": ["yaml"],
+    "pillow": ["pil"],
+    "beautifulsoup4": ["bs4"],
+    "opencv-python": ["cv2"],
+    "opencv-python-headless": ["cv2"],
+    "scikit-learn": ["sklearn"],
+    "python-dateutil": ["dateutil"],
+    "python-dotenv": ["dotenv"],
+    "python-jose": ["jose"],
+    "pyjwt": ["jwt"],
+    "pyserial": ["serial"],
+    "attrs": ["attr"],
+    "python-multipart": ["multipart"],
+    "protobuf": ["google.protobuf", "google"],
+    "google-api-python-client": ["googleapiclient"],
+    "google-auth": ["google.auth"],
+    "typing-extensions": ["typing_extensions"],
+    "pydantic-core": ["pydantic_core"],
+    "markupsafe": ["markupsafe"],
+    "jinja2": ["jinja2"],
+    "msgpack": ["msgpack"],
+    "gitpython": ["git"],
+}
+
+
+def normalize_distribution_name(name: str) -> str:
+    """Normalize distribution name per PEP 503."""
+    return re.sub(r"[-_.]+", "-", name).strip().lower()
+
+
+def normalize_import_name(name: str) -> str:
+    """Normalize import package name."""
+    return name.strip().lower().replace("-", "_")
+
+
+@dataclass
+class DeclaredDependencies:
+    """Container for parsed project dependency declarations."""
+
+    production: set[str] = field(default_factory=set)
+    optional: set[str] = field(default_factory=set)
+    development: set[str] = field(default_factory=set)
+    manifest_sources: list[Path] = field(default_factory=list)
+
+    @property
+    def all_declared(self) -> set[str]:
+        """All declared dependency names (normalized)."""
+        return self.production | self.optional | self.development
+
+    def contains(self, dist_or_import: str, include_optional: bool = True, include_dev: bool = True) -> bool:
+        """Check if distribution or import name matches any declared dependency."""
+        target_norm = normalize_distribution_name(dist_or_import)
+        target_imp = normalize_import_name(dist_or_import)
+
+        candidates = set(self.production)
+        if include_optional:
+            candidates |= self.optional
+        if include_dev:
+            candidates |= self.development
+
+        for declared in candidates:
+            dec_norm = normalize_distribution_name(declared)
+            if target_norm == dec_norm:
+                return True
+
+            # Check known distribution-to-import mapping
+            mapped_imports = DISTRIBUTION_TO_IMPORTS.get(dec_norm, [])
+            for imp in mapped_imports:
+                if target_imp == normalize_import_name(imp):
+                    return True
+
+            # Check reverse mapping
+            for dist_k, imp_list in DISTRIBUTION_TO_IMPORTS.items():
+                if target_norm == dist_k and dec_norm == normalize_distribution_name(dist_k):
+                    return True
+                if dec_norm == dist_k and target_imp in [normalize_import_name(x) for x in imp_list]:
+                    return True
+
+        return False
+
+
+class ManifestParser:
+    """Discovers and parses dependency declarations from project manifests."""
+
+    def __init__(self, workspace_root: Optional[Path] = None) -> None:
+        self.workspace_root = workspace_root or Path.cwd()
+
+    def discover_manifests(self, target_dir: Optional[Path] = None) -> list[Path]:
+        """Find supported dependency manifests in project root and immediate subdirs."""
+        search_dir = target_dir or self.workspace_root
+        manifests: list[Path] = []
+
+        # 1. pyproject.toml
+        pyproject = search_dir / "pyproject.toml"
+        if pyproject.is_file():
+            manifests.append(pyproject)
+
+        # 2. requirements*.txt
+        try:
+            for req in search_dir.glob("requirements*.txt"):
+                if req.is_file():
+                    manifests.append(req)
+            req_dir = search_dir / "requirements"
+            if req_dir.is_dir():
+                for req in req_dir.glob("*.txt"):
+                    if req.is_file():
+                        manifests.append(req)
+        except Exception:
+            pass
+
+        # 3. setup.cfg
+        setup_cfg = search_dir / "setup.cfg"
+        if setup_cfg.is_file():
+            manifests.append(setup_cfg)
+
+        return sorted(list(set(manifests)))
+
+    def parse_all(self, target_dir: Optional[Path] = None) -> DeclaredDependencies:
+        """Parse all discovered manifests in the workspace."""
+        manifests = self.discover_manifests(target_dir)
+        result = DeclaredDependencies()
+
+        for manifest in manifests:
+            try:
+                if manifest.name == "pyproject.toml":
+                    deps = self.parse_pyproject(manifest)
+                    result.production |= deps.production
+                    result.optional |= deps.optional
+                    result.development |= deps.development
+                    result.manifest_sources.append(manifest)
+                elif manifest.suffix == ".txt":
+                    deps = self.parse_requirements_file(manifest)
+                    result.production |= deps.production
+                    result.development |= deps.development
+                    result.manifest_sources.append(manifest)
+                elif manifest.name == "setup.cfg":
+                    deps = self.parse_setup_cfg(manifest)
+                    result.production |= deps.production
+                    result.optional |= deps.optional
+                    result.manifest_sources.append(manifest)
+            except Exception:
+                # Malformed manifests are recorded as inspected without crashing
+                result.manifest_sources.append(manifest)
+
+        return result
+
+    def parse_pyproject(self, path: Path) -> DeclaredDependencies:
+        """Parse pyproject.toml dependencies (PEP 621, Poetry, Flit, dependency-groups)."""
+        deps = DeclaredDependencies()
+        try:
+            content = path.read_text(encoding="utf-8")
+            data = tomllib.loads(content)
+        except Exception:
+            return deps
+
+        # PEP 621 [project.dependencies]
+        project = data.get("project", {})
+        for req_str in project.get("dependencies", []):
+            name = self._extract_req_name(req_str)
+            if name:
+                deps.production.add(name)
+
+        # PEP 621 [project.optional-dependencies]
+        opt_deps = project.get("optional-dependencies", {})
+        if isinstance(opt_deps, dict):
+            for group, req_list in opt_deps.items():
+                is_dev_group = group.lower() in {"dev", "development", "test", "tests", "testing", "lint", "ci"}
+                target_set = deps.development if is_dev_group else deps.optional
+                for req_str in req_list:
+                    name = self._extract_req_name(req_str)
+                    if name:
+                        target_set.add(name)
+
+        # PEP 735 [dependency-groups]
+        dep_groups = data.get("dependency-groups", {})
+        if isinstance(dep_groups, dict):
+            for group, req_list in dep_groups.items():
+                for req_item in req_list:
+                    if isinstance(req_item, str):
+                        name = self._extract_req_name(req_item)
+                        if name:
+                            deps.development.add(name)
+                    elif isinstance(req_item, dict) and "include-group" in req_item:
+                        pass
+
+        # Poetry [tool.poetry.dependencies]
+        poetry = data.get("tool", {}).get("poetry", {})
+        if isinstance(poetry, dict):
+            p_deps = poetry.get("dependencies", {})
+            if isinstance(p_deps, dict):
+                for pkg_name in p_deps:
+                    if pkg_name.lower() != "python":
+                        deps.production.add(normalize_distribution_name(pkg_name))
+
+            # Poetry group dependencies [tool.poetry.group.<name>.dependencies]
+            p_groups = poetry.get("group", {})
+            if isinstance(p_groups, dict):
+                for group_name, group_data in p_groups.items():
+                    if isinstance(group_data, dict):
+                        g_deps = group_data.get("dependencies", {})
+                        if isinstance(g_deps, dict):
+                            for pkg_name in g_deps:
+                                deps.development.add(normalize_distribution_name(pkg_name))
+
+        # Flit [tool.flit.metadata.requires]
+        flit_reqs = data.get("tool", {}).get("flit", {}).get("metadata", {}).get("requires", [])
+        for req_str in flit_reqs:
+            name = self._extract_req_name(req_str)
+            if name:
+                deps.production.add(name)
+
+        deps.manifest_sources.append(path)
+        return deps
+
+    def parse_requirements_file(
+        self,
+        path: Path,
+        visited: Optional[Set[Path]] = None,
+    ) -> DeclaredDependencies:
+        """Parse requirements.txt file with recursive -r inclusion support."""
+        deps = DeclaredDependencies()
+        visited = visited or set()
+        resolved_path = path.resolve()
+        if resolved_path in visited or not path.is_file():
+            return deps
+        visited.add(resolved_path)
+
+        is_dev = any(k in path.name.lower() for k in ["dev", "test", "ci", "tox"])
+
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except Exception:
+            return deps
+
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+
+            # Nested requirements: -r other.txt or --requirement other.txt
+            if line.startswith(("-r ", "--requirement ")):
+                parts = line.split(maxsplit=1)
+                if len(parts) == 2:
+                    sub_file = (path.parent / parts[1].strip()).resolve()
+                    sub_deps = self.parse_requirements_file(sub_file, visited)
+                    deps.production |= sub_deps.production
+                    deps.development |= sub_deps.development
+                continue
+
+            # Skip options (-f, -i, -c, --extra-index-url, etc.)
+            if line.startswith("-"):
+                continue
+
+            name = self._extract_req_name(line)
+            if name:
+                if is_dev:
+                    deps.development.add(name)
+                else:
+                    deps.production.add(name)
+
+        deps.manifest_sources.append(path)
+        return deps
+
+    def parse_setup_cfg(self, path: Path) -> DeclaredDependencies:
+        """Parse setup.cfg install_requires and extras_require."""
+        deps = DeclaredDependencies()
+        try:
+            import configparser
+            cfg = configparser.ConfigParser()
+            cfg.read(str(path), encoding="utf-8")
+            if cfg.has_section("options"):
+                install_reqs = cfg.get("options", "install_requires", fallback="")
+                for line in install_reqs.splitlines():
+                    name = self._extract_req_name(line)
+                    if name:
+                        deps.production.add(name)
+
+            if cfg.has_section("options.extras_require"):
+                for extra, val in cfg.items("options.extras_require"):
+                    is_dev = extra.lower() in {"dev", "test", "docs"}
+                    target_set = deps.development if is_dev else deps.optional
+                    for line in val.splitlines():
+                        name = self._extract_req_name(line)
+                        if name:
+                            target_set.add(name)
+        except Exception:
+            pass
+        return deps
+
+    def _extract_req_name(self, req_str: str) -> Optional[str]:
+        """Extract clean distribution name from requirement specification."""
+        clean = req_str.strip()
+        if not clean or clean.startswith("#"):
+            return None
+
+        # Inline comment removal
+        if " #" in clean:
+            clean = clean.split(" #", 1)[0].strip()
+
+        if Requirement:
+            try:
+                req = Requirement(clean)
+                return normalize_distribution_name(req.name)
+            except Exception:
+                pass
+
+        # Fallback regex extraction: name with optional extras [extra] followed by operators
+        m = re.match(r"^([A-Za-z0-9_\-\.]+)", clean)
+        if m:
+            return normalize_distribution_name(m.group(1))
+        return None

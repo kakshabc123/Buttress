@@ -6,12 +6,18 @@ Adheres strictly to ARCHITECTURE.md Layer 2.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
 from buttress.analysis.external import ExternalDependencyResolver
+from buttress.analysis.manifest_parser import (
+    DeclaredDependencies,
+    ManifestParser,
+    normalize_distribution_name,
+)
 from buttress.analysis.scanner import ProjectScanner, ScanResult
+from buttress.analysis.stdlib import is_stdlib_module
 from buttress.application.context import ApplicationContext
 from buttress.configuration.models import ButtressConfig
 
@@ -24,6 +30,8 @@ class ExternalCheckResult:
     used_external_modules: list[str]
     undeclared_modules: list[str]
     uninstalled_modules: list[str]
+    manifest_sources: list[str] = field(default_factory=list)
+    occurrences: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
 class AnalysisService:
@@ -41,6 +49,7 @@ class AnalysisService:
         self,
         context: ApplicationContext,
         config: ButtressConfig,
+        workspace: Optional[str] = None,
     ) -> ScanResult:
         """Scan project repository and return complete ScanResult domain container."""
         if self.scanner.cache_manager is None and context.cache_enabled:
@@ -49,37 +58,132 @@ class AnalysisService:
                 cache_dir=context.cache_dir,
                 enabled=context.cache_enabled,
             )
-        return self.scanner.scan(context.project_root, config)
+
+        # Handle workspace-specific filtering (FIX 4)
+        scan_root = context.project_root
+        scan_config = config
+        if workspace:
+            if not config.workspaces:
+                raise ValueError(f"No workspaces defined in configuration; cannot select '{workspace}'.")
+            matching_ws = [ws for ws in config.workspaces if ws.name == workspace]
+            if not matching_ws:
+                known = [ws.name for ws in config.workspaces]
+                raise ValueError(f"Workspace '{workspace}' not found in configuration. Available workspaces: {known}")
+            ws = matching_ws[0]
+            scan_root = (context.project_root / ws.path).resolve()
+            if not scan_root.is_dir():
+                raise ValueError(f"Workspace '{workspace}' root path '{ws.path}' does not exist or is not a directory.")
+            # Construct workspace-scoped config
+            update_fields: dict[str, Any] = {}
+            if ws.packages:
+                update_fields["project_packages"] = list(ws.packages)
+            if ws.source_roots:
+                update_fields["source_roots"] = list(ws.source_roots)
+            scan_config = config.model_copy(update=update_fields)
+
+        return self.scanner.scan(scan_root, scan_config)
 
     def check_external_dependencies(
         self,
         scan_result: ScanResult,
         declared_dependencies: Optional[list[str]] = None,
+        workspace_root: Optional[Path] = None,
+        include_optional: bool = True,
+        include_dev: bool = False,
+        strict_conditional: bool = False,
     ) -> ExternalCheckResult:
         """Analyze third-party module imports against declared project requirements."""
-        used_externals: set[str] = set()
-        uninstalled: set[str] = set()
+        # 1. Resolve declared dependencies from project manifests if not explicitly provided
+        root_dir = workspace_root or (scan_result.project.root_path if scan_result.project else Path.cwd())
+        manifest_sources: list[str] = []
 
+        if declared_dependencies is None:
+            parser = ManifestParser(root_dir)
+            declared_obj = parser.parse_all()
+            manifest_sources = [str(p) for p in declared_obj.manifest_sources]
+            declared_names = sorted(list(declared_obj.all_declared))
+        else:
+            declared_obj = DeclaredDependencies(
+                production={normalize_distribution_name(d) for d in declared_dependencies}
+            )
+            declared_names = sorted(list(declared_obj.production))
+
+        # 2. Identify internal project packages so they are not flagged as external
+        internal_roots: set[str] = set()
+        if scan_result.project:
+            internal_roots.update(scan_result.project.modules.keys())
+            if hasattr(scan_result.project, "packages"):
+                internal_roots.update(scan_result.project.packages)
+        for node in scan_result.graph.nodes:
+            internal_roots.add(node.split(".")[0])
+
+        used_externals: set[str] = set()
+        undeclared: set[str] = set()
+        occurrences: dict[str, list[dict[str, Any]]] = {}
+
+        # 3. Process discovered external imports
+        all_ext_stmts = list(getattr(scan_result, "external_imports", []))
+        for stmt in scan_result.imports:
+            root = stmt.target_module.split(".")[0]
+            if root not in internal_roots and not is_stdlib_module(root):
+                if stmt not in all_ext_stmts:
+                    all_ext_stmts.append(stmt)
+
+        for imp in all_ext_stmts:
+            root_name = imp.target_module.split(".")[0]
+            if root_name in internal_roots or is_stdlib_module(root_name):
+                continue
+
+            used_externals.add(root_name)
+            dist_name = self.external_resolver.get_distribution_name(root_name) or root_name
+
+            # Check whether either distribution name or root import name is declared
+            is_declared = declared_obj.contains(
+                dist_name,
+                include_optional=include_optional or imp.is_conditional,
+                include_dev=include_dev or imp.is_conditional,
+            ) or declared_obj.contains(
+                root_name,
+                include_optional=include_optional or imp.is_conditional,
+                include_dev=include_dev or imp.is_conditional,
+            )
+
+            if not is_declared:
+                undeclared.add(dist_name)
+                loc_info = {
+                    "source_module": imp.source_module,
+                    "target_module": imp.target_module,
+                    "file_path": str(imp.location.file_path) if imp.location else "",
+                    "line": imp.location.line if imp.location else 0,
+                    "column": imp.location.column if imp.location else 0,
+                }
+                occurrences.setdefault(dist_name, []).append(loc_info)
+
+        # 4. Check for uninstalled external modules
+        uninstalled: set[str] = set()
         for imp in scan_result.unresolved_imports:
             root_name = imp.target_module.split(".")[0]
+            if root_name in internal_roots or is_stdlib_module(root_name):
+                continue
+            # Skip conditional fallback imports unless strict_conditional is set
+            if imp.is_conditional and not strict_conditional:
+                continue
             if not self.external_resolver.is_installed_external(root_name):
                 uninstalled.add(root_name)
-
-        declared_set = set(declared_dependencies or [])
-        undeclared: set[str] = set()
-
-        for imp in scan_result.imports:
-            root_name = imp.target_module.split(".")[0]
-            if self.external_resolver.is_installed_external(root_name):
-                used_externals.add(root_name)
-                dist_name = self.external_resolver.get_distribution_name(root_name)
-                if dist_name and declared_set and dist_name.lower() not in {d.lower() for d in declared_set}:
-                    undeclared.add(dist_name)
+                loc_info = {
+                    "source_module": imp.source_module,
+                    "target_module": imp.target_module,
+                    "file_path": str(imp.location.file_path) if imp.location else "",
+                    "line": imp.location.line if imp.location else 0,
+                    "column": imp.location.column if imp.location else 0,
+                }
+                occurrences.setdefault(root_name, []).append(loc_info)
 
         return ExternalCheckResult(
-            declared_dependencies=sorted(declared_set),
+            declared_dependencies=declared_names,
             used_external_modules=sorted(used_externals),
             undeclared_modules=sorted(undeclared),
             uninstalled_modules=sorted(uninstalled),
+            manifest_sources=manifest_sources,
+            occurrences=occurrences,
         )
-

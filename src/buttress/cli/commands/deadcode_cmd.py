@@ -28,6 +28,17 @@ def deadcode_group() -> None:
 
 @deadcode_group.command(name="scan")
 @click.option(
+    "--workspace",
+    type=str,
+    default=None,
+    help="Restrict dead-code scan to a specific workspace.",
+)
+@click.option(
+    "--symbols/--no-symbols",
+    default=True,
+    help="Include unreferenced public interface symbols in discovery (default: True).",
+)
+@click.option(
     "-f",
     "--format",
     "output_format",
@@ -44,12 +55,23 @@ def deadcode_group() -> None:
     help="Write deadcode analysis report to file.",
 )
 @click.pass_obj
-def deadcode_scan(ctx: ApplicationContext, output_format: str, output_file: Optional[Path]) -> None:
-    """Scan dependency graph for modules with zero incoming dependent imports."""
+def deadcode_scan(
+    ctx: ApplicationContext,
+    workspace: Optional[str],
+    symbols: bool,
+    output_format: str,
+    output_file: Optional[Path],
+) -> None:
+    """Scan dependency graph for modules and symbols with zero incoming dependent imports."""
     config, _ = resolve_project_configuration(ctx)
     analysis_service = AnalysisService()
 
-    scan_result = analysis_service.scan_project(ctx, config)
+    try:
+        scan_result = analysis_service.scan_project(ctx, config, workspace=workspace)
+    except ValueError as exc:
+        console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
+        raise click.exceptions.Exit(2)
+
     graph = scan_result.graph
 
     # Find modules with in-degree 0 (no incoming imports)
@@ -62,11 +84,37 @@ def deadcode_scan(ctx: ApplicationContext, output_format: str, output_file: Opti
         if not dependents:
             deadcode_candidates.append(mod)
 
+    # Find unreferenced public interface symbols
+    unreferenced_symbols: list[dict[str, str]] = []
+    if symbols and config.modules:
+        all_imported_symbols: set[tuple[str, str]] = set()
+        for src in graph.nodes:
+            for tgt in graph.direct_dependencies(src):
+                edge = graph.get_edge(src, tgt)
+                if edge:
+                    for site in edge.sites:
+                        if site.symbol:
+                            all_imported_symbols.add((tgt, site.symbol))
+
+        for m in config.modules:
+            if m.public_interface:
+                for sym in m.public_interface:
+                    # Check if (m.path, sym) or any submodule of m has an incoming import with this symbol
+                    found = False
+                    for (tgt_mod, s_name) in all_imported_symbols:
+                        if (tgt_mod == m.path or tgt_mod.startswith(f"{m.path}.")) and s_name == sym:
+                            found = True
+                            break
+                    if not found:
+                        unreferenced_symbols.append({"module": m.path, "symbol": sym})
+
     report_data = {
         "project": ctx.project_root.name,
         "total_modules": graph.node_count,
         "deadcode_candidates_count": len(deadcode_candidates),
         "unreferenced_modules": deadcode_candidates,
+        "unreferenced_symbols_count": len(unreferenced_symbols),
+        "unreferenced_symbols": unreferenced_symbols,
     }
 
     if output_format == "json":
@@ -79,18 +127,29 @@ def deadcode_scan(ctx: ApplicationContext, output_format: str, output_file: Opti
         return
 
     console.print(f"\n[bold cyan]Buttress Dead-Code Candidate Scan: {ctx.project_root.name}[/bold cyan]\n")
-    if not deadcode_candidates:
-        console.print("[bold green]✓ Zero unreferenced candidate modules discovered.[/bold green]\n")
+    if not deadcode_candidates and not unreferenced_symbols:
+        console.print("[bold green]✓ Zero unreferenced candidate modules or interface symbols discovered.[/bold green]\n")
         return
 
-    table = Table(title=f"Potentially Unreferenced Modules ({len(deadcode_candidates)})", header_style="bold yellow")
-    table.add_column("Module Path", style="cyan")
-    table.add_column("Reason", style="dim")
+    if deadcode_candidates:
+        table = Table(title=f"Potentially Unreferenced Modules ({len(deadcode_candidates)})", header_style="bold yellow")
+        table.add_column("Module Path", style="cyan")
+        table.add_column("Reason", style="dim")
+        for candidate in deadcode_candidates:
+            table.add_row(candidate, "Zero internal incoming imports")
+        console.print(table)
+        console.print()
 
-    for candidate in deadcode_candidates:
-        table.add_row(candidate, "Zero internal incoming imports")
+    if unreferenced_symbols:
+        s_table = Table(title=f"Unreferenced Public Interface Symbols ({len(unreferenced_symbols)})", header_style="bold magenta")
+        s_table.add_column("Module", style="yellow")
+        s_table.add_column("Unreferenced Symbol", style="cyan")
+        s_table.add_column("Reason", style="dim")
+        for item in unreferenced_symbols:
+            s_table.add_row(item["module"], item["symbol"], "Declared in public_interface but never imported by external modules")
+        console.print(s_table)
+        console.print()
 
-    console.print(table)
     console.print(
-        "\n[dim]Note: Verify if these modules are external entrypoints or dynamic imports before deleting.[/dim]\n"
+        "[dim]Note: Verify if these modules/symbols are external entrypoints or dynamic imports before deleting.[/dim]\n"
     )

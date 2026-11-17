@@ -239,7 +239,7 @@ def register_api_routes(router: Router, project: Project) -> None:
                     new_contract[k] = v
 
             filtered.append(new_contract)
-            project.config.contracts = filtered
+            project.save_contracts(filtered)
             return json_response({"status": "created", "contract": new_contract}, status_code=201)
         except Exception as exc:
             return error_response(f"Failed to create contract: {exc}", status_code=500)
@@ -254,7 +254,8 @@ def register_api_routes(router: Router, project: Project) -> None:
             if not found:
                 return error_response(f"Contract '{contract_name}' not found", status_code=404, code="NOT_FOUND")
 
-            project.config.contracts = [c for c in existing if c.get("name") != contract_name]
+            remaining = [c for c in existing if c.get("name") != contract_name]
+            project.save_contracts(remaining)
             return json_response({"status": "deleted", "contract_name": contract_name})
         except Exception as exc:
             return error_response(f"Failed to delete contract: {exc}", status_code=500)
@@ -335,15 +336,16 @@ def register_api_routes(router: Router, project: Project) -> None:
 
     @router.get("/api/v1/baseline")
     def get_baseline(req: Request) -> Response:
-        """Return baseline file status and finding counts."""
+        """Return baseline file status, metadata, and all stored entry records."""
         try:
             baseline = project.baseline
             if baseline is None:
-                return json_response({"exists": False, "count": 0, "created_at": None})
+                return json_response({"exists": False, "count": 0, "created_at": None, "entries": []})
             return json_response({
                 "exists": True,
                 "count": len(baseline.entries),
                 "created_at": baseline.generated_at,
+                "entries": [e.to_dict() for e in baseline.entries.values()],
             })
         except Exception as exc:
             return error_response(f"Failed to fetch baseline: {exc}", status_code=500)
@@ -356,13 +358,14 @@ def register_api_routes(router: Router, project: Project) -> None:
             return json_response({
                 "status": "success",
                 "count": len(baseline.entries),
+                "entries": [e.to_dict() for e in baseline.entries.values()],
             })
         except Exception as exc:
             return error_response(f"Failed to create baseline: {exc}", status_code=500)
 
     @router.get("/api/v1/baseline/diff")
     def get_baseline_diff(req: Request) -> Response:
-        """Compare current violations against baseline to identify drift."""
+        """Compare current violations against baseline to identify drift and resolved technical debt."""
         try:
             active_violations, _, _ = project.check()
             diff = project.compare_baseline(active_violations)
@@ -371,6 +374,18 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "new_violations_count": len(diff.new_findings),
                 "resolved_violations_count": len(diff.resolved_entries),
                 "unchanged_violations_count": len(diff.retained_findings),
+                "new_violations": [
+                    {
+                        "id": getattr(f, "id", ""),
+                        "rule_name": f.rule_name,
+                        "source": getattr(f, "source_module", ""),
+                        "target": getattr(f, "target_module", ""),
+                        "message": f.message,
+                        "location": str(f.location.file_path) if f.location and f.location.file_path else "",
+                    }
+                    for f in diff.new_findings
+                ],
+                "resolved_entries": [e.to_dict() for e in diff.resolved_entries],
             })
         except Exception as exc:
             return error_response(f"Failed to compute baseline diff: {exc}", status_code=500)

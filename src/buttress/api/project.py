@@ -194,4 +194,27 @@ class Project:
             active, _, summary = self.check()
             return self._report_service.format_json(active, summary)
 
+    def save_contracts(self, contracts: list[dict[str, Any]]) -> None:
+        """Update in-memory contracts and persist to buttress.toml or pyproject.toml."""
+        import tomli_w
+        from buttress.configuration.loader import load_raw_toml
+
+        self.config.contracts = contracts
+        cfg_file = self.config_path or (self.root / "buttress.toml")
+        if not cfg_file.is_file():
+            cfg_file = self.root / "buttress.toml"
+            cfg_file.write_text("", encoding="utf-8")
+
+        raw_data = load_raw_toml(cfg_file)
+        if "tool" in raw_data and "buttress" in raw_data["tool"]:
+            raw_data["tool"]["buttress"]["contracts"] = contracts
+        else:
+            raw_data["contracts"] = contracts
+
+        tmp_path = cfg_file.with_suffix(".tmp")
+        with tmp_path.open("wb") as f:
+            tomli_w.dump(raw_data, f)
+        tmp_path.replace(cfg_file)
+        self.config_path = cfg_file
+
 

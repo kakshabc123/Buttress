@@ -103,7 +103,11 @@ def check_cmd(
     report_service = ReportService(console=console)
 
     # 1. Scan project
-    scan_result = analysis_service.scan_project(ctx, config)
+    try:
+        scan_result = analysis_service.scan_project(ctx, config, workspace=workspace)
+    except ValueError as exc:
+        err_console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
+        sys.exit(2)
 
     if strict_analysis and scan_result.unresolved_imports:
         err_console.print(

@@ -54,11 +54,12 @@ class IgnoreRule:
 def expand_module_patterns(
     patterns: Sequence[str],
     available_nodes: set[str],
+    as_packages: bool = True,
 ) -> set[str]:
     """Expand a list of module names or glob patterns against known graph nodes.
 
-    Includes package descendants automatically (e.g. 'myapp.domain' matches 'myapp.domain'
-    and all 'myapp.domain.*' descendants).
+    When as_packages is True, package descendants are automatically included.
+    When as_packages is False, only exact module matches or explicit wildcards are matched.
     """
     matched: set[str] = set()
 
@@ -71,16 +72,19 @@ def expand_module_patterns(
             matched.update(available_nodes)
             continue
 
-        # Exact match or descendant match
+        has_wildcard = "*" in pat
         for node in available_nodes:
-            if node == pat or node.startswith(f"{pat}."):
+            if node == pat:
                 matched.add(node)
-            elif "**" in pat:
-                regex = "^" + re.escape(pat).replace(r"\*\*", ".*").replace(r"\*", r"[^.]+") + "$"
-                if re.match(regex, node):
+            elif as_packages and node.startswith(f"{pat}."):
+                matched.add(node)
+            elif has_wildcard:
+                if "**" in pat:
+                    regex = "^" + re.escape(pat).replace(r"\*\*", ".*").replace(r"\*", r"[^.]+") + "$"
+                    if re.match(regex, node):
+                        matched.add(node)
+                elif fnmatch.fnmatch(node, pat):
                     matched.add(node)
-            elif fnmatch.fnmatch(node, pat):
-                matched.add(node)
 
     return matched
 

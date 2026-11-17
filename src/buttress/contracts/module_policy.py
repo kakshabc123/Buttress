@@ -176,6 +176,80 @@ class ModulePolicyContract(BaseContract):
                             )
                         )
 
+                    # 4. Check public interface and private symbol constraints
+                    if target_policy and edge and edge.sites:
+                        for site in edge.sites:
+                            sym = site.symbol
+                            loc_site = site.location
+                            # A. Explicit public_interface declared
+                            if target_policy.public_interface is not None:
+                                if sym and sym not in target_policy.public_interface:
+                                    fp = compute_finding_fingerprint(
+                                        rule_name=self.name,
+                                        contract_type=self.contract_type,
+                                        source_module=src_node,
+                                        target_module=tgt_node,
+                                        imported_symbol=sym,
+                                        relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                                    )
+                                    findings.append(
+                                        Finding(
+                                            id=f"public_interface_{src_node}_{tgt_node}_{sym}",
+                                            rule_name=self.name,
+                                            contract_type=self.contract_type,
+                                            severity=self.severity,
+                                            message=f"Public interface violation: '{src_node}' imports unexposed symbol '{sym}' from '{tgt_node}'.",
+                                            location=loc_site,
+                                            import_chain=(src_node, tgt_node),
+                                            guidance=f"Only symbols in public interface ({', '.join(sorted(target_policy.public_interface))}) may be consumed from '{target_policy.path}'.",
+                                            fingerprint=fp,
+                                        )
+                                    )
+                                elif not sym and target_policy.exclusive_interface and tgt_node != target_policy.path:
+                                    fp = compute_finding_fingerprint(
+                                        rule_name=self.name,
+                                        contract_type=self.contract_type,
+                                        source_module=src_node,
+                                        target_module=tgt_node,
+                                        relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                                    )
+                                    findings.append(
+                                        Finding(
+                                            id=f"exclusive_interface_{src_node}_{tgt_node}",
+                                            rule_name=self.name,
+                                            contract_type=self.contract_type,
+                                            severity=self.severity,
+                                            message=f"Exclusive interface violation: '{src_node}' directly imports internal submodule '{tgt_node}'. External callers must import from '{target_policy.path}'.",
+                                            location=loc_site,
+                                            import_chain=(src_node, tgt_node),
+                                            guidance=f"Import exposed symbols directly from package root '{target_policy.path}'.",
+                                            fingerprint=fp,
+                                        )
+                                    )
+                            # B. Default Python private symbol convention: starts with underscore
+                            elif sym and sym.startswith("_") and not (sym.startswith("__") and sym.endswith("__")):
+                                fp = compute_finding_fingerprint(
+                                    rule_name=self.name,
+                                    contract_type=self.contract_type,
+                                    source_module=src_node,
+                                    target_module=tgt_node,
+                                    imported_symbol=sym,
+                                    relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                                )
+                                findings.append(
+                                    Finding(
+                                        id=f"private_symbol_{src_node}_{tgt_node}_{sym}",
+                                        rule_name=self.name,
+                                        contract_type=self.contract_type,
+                                        severity=Severity.WARNING,
+                                        message=f"Private symbol access: '{src_node}' imports private symbol '{sym}' starting with underscore from '{tgt_node}'.",
+                                        location=loc_site,
+                                        import_chain=(src_node, tgt_node),
+                                        guidance=f"Consume public API symbols instead of private implementation details from '{tgt_node}'.",
+                                        fingerprint=fp,
+                                    )
+                                )
+
         elapsed = time.time() - start_time
         has_error = any(f.severity == Severity.ERROR for f in findings)
 

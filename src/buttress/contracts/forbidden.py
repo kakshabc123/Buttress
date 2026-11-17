@@ -29,6 +29,7 @@ class ForbiddenContract(BaseContract):
         source_modules: Sequence[str],
         forbidden_modules: Sequence[str],
         allow_indirect: bool = False,
+        as_packages: bool = True,
         ignore_imports: Optional[Sequence[str]] = None,
         unmatched_ignore_severity: Severity = Severity.WARNING,
         severity: Severity = Severity.ERROR,
@@ -47,6 +48,7 @@ class ForbiddenContract(BaseContract):
         self.source_modules = tuple(source_modules)
         self.forbidden_modules = tuple(forbidden_modules)
         self.allow_indirect = allow_indirect
+        self.as_packages = as_packages
         self.ignore_rules = [IgnoreRule(r) for r in (ignore_imports or [])]
         self.unmatched_ignore_severity = unmatched_ignore_severity
 
@@ -56,8 +58,8 @@ class ForbiddenContract(BaseContract):
         findings: list[Finding] = []
         all_nodes = set(graph.nodes)
 
-        sources = expand_module_patterns(self.source_modules, all_nodes)
-        forbidden_targets = expand_module_patterns(self.forbidden_modules, all_nodes)
+        sources = expand_module_patterns(self.source_modules, all_nodes, as_packages=self.as_packages)
+        forbidden_targets = expand_module_patterns(self.forbidden_modules, all_nodes, as_packages=self.as_packages)
 
         for src in sorted(sources):
             for tgt in sorted(forbidden_targets):

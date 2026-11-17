@@ -46,6 +46,26 @@ class ImportExtractorVisitor(ast.NodeVisitor):
         elif is_conditional:
             self._conditional_depth -= 1
 
+    def visit_Try(self, node: ast.Try) -> None:
+        """Track entry into try/except blocks (especially ImportError/ModuleNotFoundError fallbacks)."""
+        has_import_handler = any(
+            h.type is None
+            or (isinstance(h.type, ast.Name) and h.type.id in {"ImportError", "ModuleNotFoundError", "Exception"})
+            or (
+                isinstance(h.type, ast.Tuple)
+                and any(
+                    isinstance(elt, ast.Name) and elt.id in {"ImportError", "ModuleNotFoundError"}
+                    for elt in h.type.elts
+                )
+            )
+            for h in node.handlers
+        )
+        if has_import_handler:
+            self._conditional_depth += 1
+        self.generic_visit(node)
+        if has_import_handler:
+            self._conditional_depth -= 1
+
     def _is_type_checking_test(self, test_node: ast.AST) -> bool:
         """Check if test node is `TYPE_CHECKING` or `typing.TYPE_CHECKING`."""
         if isinstance(test_node, ast.Name) and test_node.id == "TYPE_CHECKING":

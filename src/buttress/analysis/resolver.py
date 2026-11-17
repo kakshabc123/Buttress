@@ -124,7 +124,17 @@ class ImportResolver:
 
     def is_project_module(self, module_name: str) -> bool:
         """Return True if module_name belongs to the current project."""
-        return module_name in self._project_module_names
+        if not module_name:
+            return False
+        if module_name in self._project_module_names:
+            return True
+        root = module_name.split(".")[0]
+        if hasattr(self.project, "packages") and root in self.project.packages:
+            return True
+        for m in self._project_module_names:
+            if m.startswith(module_name + ".") or module_name.startswith(m + "."):
+                return True
+        return False
 
     def is_stdlib(self, module_name: str) -> bool:
         """Return True if module belongs to Python standard library."""

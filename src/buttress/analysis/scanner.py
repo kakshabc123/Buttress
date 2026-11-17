@@ -30,6 +30,7 @@ class ScanResult:
     imports: list[ImportStatement]
     suppressions: list[Suppression]
     graph: DependencyGraph
+    external_imports: list[ImportStatement] = field(default_factory=list)
     unresolved_imports: list[ImportStatement] = field(default_factory=list)
     dynamic_imports: list[ImportStatement] = field(default_factory=list)
     scanned_files_count: int = 0
@@ -74,6 +75,7 @@ class ProjectScanner:
         )
 
         all_imports: list[ImportStatement] = []
+        external_imports: list[ImportStatement] = []
         all_suppressions: list[Suppression] = []
         unresolved: list[ImportStatement] = []
         dynamic: list[ImportStatement] = []
@@ -139,6 +141,9 @@ class ProjectScanner:
                     is_std = resolver.is_stdlib(target)
                     is_ext = resolver.is_external(target)
 
+                    if is_ext:
+                        external_imports.append(resolved_stmt)
+
                     if not is_local and not is_std and not is_ext and not resolved_stmt.is_dynamic:
                         unresolved.append(resolved_stmt)
 
@@ -157,6 +162,7 @@ class ProjectScanner:
             imports=all_imports,
             suppressions=all_suppressions,
             graph=graph,
+            external_imports=external_imports,
             unresolved_imports=unresolved,
             dynamic_imports=dynamic,
             scanned_files_count=scanned_files,

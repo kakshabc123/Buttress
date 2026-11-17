@@ -32,6 +32,27 @@ class ContractRegistry:
             "module_policy": ModulePolicyContract,
             "public_interface": PublicInterfaceContract,
         }
+        self._discover_entry_points()
+
+    def _discover_entry_points(self) -> None:
+        """Discover external custom contract plugins registered via buttress.contracts entry points."""
+        try:
+            import sys
+            if sys.version_info >= (3, 10):
+                from importlib.metadata import entry_points
+                eps = entry_points(group="buttress.contracts")
+            else:
+                import pkg_resources
+                eps = [ep for ep in pkg_resources.iter_entry_points("buttress.contracts")]
+            for ep in eps:
+                try:
+                    contract_cls = ep.load()
+                    if issubclass(contract_cls, BaseContract):
+                        self.register(ep.name, contract_cls)
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
     def register(self, contract_type: str, contract_cls: Type[BaseContract]) -> None:
         """Register a new built-in or custom contract type."""
@@ -67,6 +88,7 @@ class ContractRegistry:
                 source_modules=config_dict["source_modules"],
                 forbidden_modules=config_dict["forbidden_modules"],
                 allow_indirect=config_dict.get("allow_indirect", False),
+                as_packages=config_dict.get("as_packages", True),
                 ignore_imports=ignore_imports,
                 severity=severity,
                 guidance=guidance,
@@ -87,11 +109,13 @@ class ContractRegistry:
         elif c_type == "layers":
             return LayersContract(
                 name=name,
-                layers=config_dict["layers"],
+                layers=config_dict.get("layers", []),
                 containers=config_dict.get("containers"),
                 optional_layers=config_dict.get("optional_layers"),
                 exhaustive=config_dict.get("exhaustive", False),
                 exhaustive_ignores=config_dict.get("exhaustive_ignores"),
+                closed=config_dict.get("closed", False),
+                dimensions=config_dict.get("dimensions"),
                 ignore_imports=ignore_imports,
                 severity=severity,
                 guidance=guidance,
@@ -112,6 +136,8 @@ class ContractRegistry:
             return AcyclicSiblingsContract(
                 name=name,
                 parent_package=config_dict["parent_package"],
+                recursive=config_dict.get("recursive", True),
+                max_depth=config_dict.get("max_depth"),
                 ignore_imports=ignore_imports,
                 severity=severity,
                 guidance=guidance,

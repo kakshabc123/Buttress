@@ -34,6 +34,18 @@ err_console = Console(stderr=True)
     help="Propose removing stale or unused dependency declarations.",
 )
 @click.option(
+    "-i",
+    "--interactive",
+    is_flag=True,
+    help="Interactively review and approve each proposed dependency update.",
+)
+@click.option(
+    "--workspace",
+    type=str,
+    default=None,
+    help="Restrict synchronization to a named workspace.",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
     default=False,
@@ -49,6 +61,8 @@ def sync_cmd(
     ctx: ApplicationContext,
     add_missing: bool,
     remove_unused: bool,
+    interactive: bool,
+    workspace: Optional[str],
     dry_run: bool,
     apply: bool,
 ) -> None:
@@ -64,7 +78,12 @@ def sync_cmd(
     analysis_service = AnalysisService()
     sync_service = SyncService()
 
-    scan_result = analysis_service.scan_project(ctx, config)
+    try:
+        scan_result = analysis_service.scan_project(ctx, config, workspace=workspace)
+    except ValueError as exc:
+        err_console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
+        raise click.exceptions.Exit(2)
+
     proposals = sync_service.compute_sync_proposals(
         scan_result.project,
         scan_result.graph,
@@ -73,6 +92,82 @@ def sync_cmd(
 
     console.print(f"\n[bold cyan]Buttress Dependency Synchronization ({config_file.name})[/bold cyan]\n")
 
+    # Map existing dependencies by module path
+    existing_by_path: dict[str, list[str]] = {
+        m.path: list(m.depends_on) for m in config.modules
+    }
+
+    # Handle interactive synchronization
+    if interactive:
+        accepted_proposals: dict[str, list[str]] = {}
+        accept_all = False
+
+        for mod_path, proposed_deps in sorted(proposals.items()):
+            curr_deps = existing_by_path.get(mod_path, [])
+            additions = [d for d in proposed_deps if d not in curr_deps]
+            removals = [d for d in curr_deps if d not in proposed_deps]
+
+            if not additions and not removals:
+                accepted_proposals[mod_path] = list(curr_deps)
+                continue
+
+            console.print(f"[bold yellow]Module:[/bold yellow] [bold]{mod_path}[/bold]")
+            approved_deps = list(curr_deps)
+
+            # Process additions
+            if not remove_unused or add_missing:
+                for add_dep in additions:
+                    if accept_all:
+                        approved_deps.append(add_dep)
+                        continue
+                    ans = click.prompt(
+                        f"  [+] Add dependency '{add_dep}'?",
+                        type=click.Choice(["y", "n", "a", "q"], case_sensitive=False),
+                        default="y",
+                    )
+                    if ans.lower() == "q":
+                        console.print("[yellow]Sync aborted by user.[/yellow]")
+                        return
+                    elif ans.lower() == "a":
+                        accept_all = True
+                        approved_deps.append(add_dep)
+                    elif ans.lower() == "y":
+                        approved_deps.append(add_dep)
+
+            # Process removals
+            if not add_missing or remove_unused:
+                for rem_dep in removals:
+                    if accept_all:
+                        if rem_dep in approved_deps:
+                            approved_deps.remove(rem_dep)
+                        continue
+                    ans = click.prompt(
+                        f"  [-] Remove unused dependency '{rem_dep}'?",
+                        type=click.Choice(["y", "n", "a", "q"], case_sensitive=False),
+                        default="y",
+                    )
+                    if ans.lower() == "q":
+                        console.print("[yellow]Sync aborted by user.[/yellow]")
+                        return
+                    elif ans.lower() == "a":
+                        accept_all = True
+                        if rem_dep in approved_deps:
+                            approved_deps.remove(rem_dep)
+                    elif ans.lower() == "y":
+                        if rem_dep in approved_deps:
+                            approved_deps.remove(rem_dep)
+
+            accepted_proposals[mod_path] = sorted(list(set(approved_deps)))
+
+        # Save accepted proposals
+        _, changed = sync_service.apply_sync(config_file, accepted_proposals, dry_run=False)
+        if changed:
+            console.print(f"\n[bold green]✓ Successfully applied approved dependencies to {config_file.name}.[/bold green]\n")
+        else:
+            console.print("\n[dim]No changes were accepted.[/dim]\n")
+        return
+
+    # Non-interactive display
     table = Table(title="Observed Source Dependencies", header_style="bold cyan")
     table.add_column("Module Path", style="yellow")
     table.add_column("Discovered Dependencies (depends_on)")
@@ -92,5 +187,5 @@ def sync_cmd(
             console.print(f"\n[bold green]✓ Configuration is already perfectly synchronized with source code.[/bold green]\n")
     else:
         console.print("\n[yellow]No configuration changes were applied (dry run).[/yellow]")
-        console.print("[dim]Run with [bold]--apply[/bold] to update configuration file.[/dim]\n")
+        console.print("[dim]Run with [bold]--apply[/bold] or [bold]--interactive[/bold] to update configuration file.[/dim]\n")
 

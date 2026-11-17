@@ -63,6 +63,10 @@ class ForbiddenContractConfig(BaseContractConfig):
         default=False,
         description="If True, only direct imports are forbidden; indirect dependencies are permitted.",
     )
+    as_packages: bool = Field(
+        default=True,
+        description="If True, treats each module name as an entire package including all its subpackages/submodules.",
+    )
 
 
 class ProtectedContractConfig(BaseContractConfig):
@@ -79,12 +83,32 @@ class ProtectedContractConfig(BaseContractConfig):
     )
 
 
+class DimensionConfig(BaseModel):
+    """Configuration for an orthogonal architectural layer dimension."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(..., description="Name of the architectural dimension (e.g. 'technical', 'domain').")
+    layers: list[Union[str, list[str]]] = Field(
+        ...,
+        description="Ordered list of architectural layers from top to bottom within this dimension.",
+    )
+    containers: list[str] = Field(default_factory=list)
+    optional_layers: list[str] = Field(default_factory=list)
+    exhaustive: bool = Field(default=False)
+    exhaustive_ignores: list[str] = Field(default_factory=list)
+    closed: bool = Field(
+        default=False,
+        description="Enforce strict closed layers: imports permitted only to immediately adjacent lower layer.",
+    )
+
+
 class LayersContractConfig(BaseContractConfig):
     """Layered architecture contract configuration."""
 
     type: str = Field(default=ContractType.LAYERS.value)
     layers: list[Union[str, list[str]]] = Field(
-        ...,
+        default_factory=list,
         description="Ordered list of layers (top to bottom). Each entry is a layer name or a list of sibling submodules.",
     )
     containers: list[str] = Field(
@@ -103,7 +127,11 @@ class LayersContractConfig(BaseContractConfig):
         default_factory=list,
         description="Modules exempted from exhaustive layer checking.",
     )
-    dimensions: Optional[dict[str, list[str]]] = Field(
+    closed: bool = Field(
+        default=False,
+        description="Enforce strict closed layers: imports permitted only to immediately adjacent lower layer.",
+    )
+    dimensions: Optional[Union[dict[str, list[Union[str, list[str]]]], list[DimensionConfig]]] = Field(
         default=None,
         description="Multi-dimensional layer planes (e.g. horizontal layers and vertical slices).",
     )
@@ -126,6 +154,14 @@ class AcyclicSiblingsContractConfig(BaseContractConfig):
     parent_package: str = Field(
         ...,
         description="Parent package whose direct subpackages must not form dependency cycles.",
+    )
+    recursive: bool = Field(
+        default=True,
+        description="Recursively validate sibling relationships at all package depths under parent.",
+    )
+    max_depth: Optional[int] = Field(
+        default=None,
+        description="Maximum package nesting depth to evaluate (None for unlimited).",
     )
 
 
@@ -171,6 +207,17 @@ class ModuleConfig(BaseModel):
         default_factory=list,
         description="Deprecated target dependencies with optional reason, remove_by date, and guidance.",
     )
+
+
+class WorkspaceConfig(BaseModel):
+    """Configuration for a monorepo workspace."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(..., description="Unique workspace identifier.")
+    path: str = Field(..., description="Relative filesystem path to workspace root.")
+    packages: list[str] = Field(default_factory=list, description="Top-level package names in this workspace.")
+    source_roots: list[str] = Field(default_factory=list, description="Source roots relative to workspace path.")
 
 
 class ButtressConfig(BaseModel):
@@ -236,5 +283,9 @@ class ButtressConfig(BaseModel):
     profiles: dict[str, dict[str, Any]] = Field(
         default_factory=dict,
         description="Environment-specific configuration profiles (e.g. ci, dev).",
+    )
+    workspaces: list[WorkspaceConfig] = Field(
+        default_factory=list,
+        description="List of declared monorepo workspaces.",
     )
 

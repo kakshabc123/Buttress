@@ -57,6 +57,12 @@ err_console = Console(stderr=True)
     help="Include type-checking imports (if TYPE_CHECKING:).",
 )
 @click.option(
+    "--workspace",
+    type=str,
+    default=None,
+    help="Restrict analysis to a specific named workspace.",
+)
+@click.option(
     "-o",
     "--output",
     "output_file",
@@ -77,6 +83,7 @@ def scan_cmd(
     ctx: ApplicationContext,
     scope: Optional[Path],
     target_module: Optional[str],
+    workspace: Optional[str],
     full: bool,
     include_external: bool,
     include_tests: bool,
@@ -92,7 +99,11 @@ def scan_cmd(
 
     start_time = time.time()
     service = AnalysisService()
-    scan_result = service.scan_project(ctx, config)
+    try:
+        scan_result = service.scan_project(ctx, config, workspace=workspace)
+    except ValueError as exc:
+        err_console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
+        return
     duration = time.time() - start_time
 
     # Calculate statistics

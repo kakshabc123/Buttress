@@ -14,6 +14,7 @@ import click
 from rich.console import Console
 from rich.table import Table
 
+from buttress.analysis.manifest_parser import ManifestParser
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
 from buttress.configuration.precedence import resolve_project_configuration
@@ -27,6 +28,29 @@ err_console = Console(stderr=True)
     "--strict",
     is_flag=True,
     help="Fail on any uninstalled or undeclared third-party packages.",
+)
+@click.option(
+    "--include-optional/--no-optional",
+    default=True,
+    help="Count optional dependencies as declared (default: True).",
+)
+@click.option(
+    "--include-dev/--no-dev",
+    default=False,
+    help="Count development/test dependencies as declared (default: False).",
+)
+@click.option(
+    "--workspace",
+    type=str,
+    default=None,
+    help="Restrict external dependency check to a named workspace.",
+)
+@click.option(
+    "-m",
+    "--manifest",
+    type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Explicit dependency manifest path (e.g. pyproject.toml or requirements.txt).",
 )
 @click.option(
     "-f",
@@ -48,6 +72,10 @@ err_console = Console(stderr=True)
 def check_external_cmd(
     ctx: ApplicationContext,
     strict: bool,
+    include_optional: bool,
+    include_dev: bool,
+    workspace: Optional[str],
+    manifest: Optional[Path],
     output_format: str,
     output_file: Optional[Path],
 ) -> None:
@@ -55,17 +83,51 @@ def check_external_cmd(
     config, _ = resolve_project_configuration(ctx)
     analysis_service = AnalysisService()
 
-    scan_result = analysis_service.scan_project(ctx, config)
+    ws_root = ctx.project_root
+    if workspace:
+        if not config.workspaces:
+            err_console.print("[bold red]Workspace Error:[/bold red] No workspaces defined in configuration.")
+            sys.exit(2)
+        matching = [w for w in config.workspaces if w.name == workspace]
+        if not matching:
+            known = [w.name for w in config.workspaces]
+            err_console.print(f"[bold red]Workspace Error:[/bold red] Workspace '{workspace}' not found in configuration. Available: {known}")
+            sys.exit(2)
+        ws_root = (ctx.project_root / matching[0].path).resolve()
+
+    try:
+        scan_result = analysis_service.scan_project(ctx, config, workspace=workspace)
+    except ValueError as exc:
+        err_console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
+        sys.exit(2)
+
+    declared_deps_override = None
+    if manifest:
+        mp = ManifestParser(ws_root)
+        if manifest.name == "pyproject.toml":
+            parsed = mp.parse_pyproject(manifest)
+        elif manifest.suffix == ".txt":
+            parsed = mp.parse_requirements_file(manifest)
+        else:
+            parsed = mp.parse_all(manifest.parent)
+        declared_deps_override = list(parsed.all_declared)
+
     check_result = analysis_service.check_external_dependencies(
         scan_result,
-        declared_dependencies=[],
+        declared_dependencies=declared_deps_override,
+        workspace_root=ws_root,
+        include_optional=include_optional,
+        include_dev=include_dev,
+        strict_conditional=strict,
     )
 
     data = {
+        "manifest_sources": check_result.manifest_sources,
         "declared_dependencies": check_result.declared_dependencies,
         "used_external_modules": check_result.used_external_modules,
         "undeclared_modules": check_result.undeclared_modules,
         "uninstalled_modules": check_result.uninstalled_modules,
+        "occurrences": check_result.occurrences,
         "passed": not check_result.undeclared_modules and not check_result.uninstalled_modules,
     }
 
@@ -78,22 +140,43 @@ def check_external_cmd(
             click.echo(json_str)
     else:
         console.print("\n[bold cyan]Third-Party External Dependency Check[/bold cyan]\n")
+        if check_result.manifest_sources:
+            manifest_list = ", ".join(check_result.manifest_sources)
+            console.print(f"[dim]Inspected manifests: {manifest_list}[/dim]\n")
+
         table = Table(header_style="bold cyan")
         table.add_column("Category", style="yellow")
         table.add_column("Packages / Modules")
 
+        table.add_row("Declared Dependencies", f"{len(check_result.declared_dependencies)} packages" if check_result.declared_dependencies else "[dim]<none>[/dim]")
         table.add_row("Used External Modules", ", ".join(check_result.used_external_modules) or "[dim]<none>[/dim]")
-        table.add_row("Undeclared Modules", f"[bold red]{', '.join(check_result.undeclared_modules)}[/bold red]" if check_result.undeclared_modules else "[green]None[/green]")
-        table.add_row("Uninstalled Modules", f"[bold red]{', '.join(check_result.uninstalled_modules)}[/bold red]" if check_result.uninstalled_modules else "[green]None[/green]")
+        table.add_row(
+            "Undeclared Modules",
+            f"[bold red]{', '.join(check_result.undeclared_modules)}[/bold red]" if check_result.undeclared_modules else "[green]None[/green]",
+        )
+        table.add_row(
+            "Uninstalled Modules",
+            f"[bold red]{', '.join(check_result.uninstalled_modules)}[/bold red]" if check_result.uninstalled_modules else "[green]None[/green]",
+        )
 
         console.print(table)
 
-        if check_result.undeclared_modules or check_result.uninstalled_modules:
-            console.print("\n[bold red]✗ External dependency check failed.[/bold red]\n")
+        if check_result.undeclared_modules:
+            console.print("\n[bold red]Undeclared External Dependencies Found:[/bold red]")
+            for mod in check_result.undeclared_modules:
+                occ_list = check_result.occurrences.get(mod, [])
+                console.print(f"  • [bold red]{mod}[/bold red]")
+                for occ in occ_list[:5]:
+                    f_path = occ.get("file_path", "")
+                    line = occ.get("line", 0)
+                    console.print(f"    [dim]imported by {occ.get('source_module')} at {f_path}:{line}[/dim]")
+                if len(occ_list) > 5:
+                    console.print(f"    [dim]... and {len(occ_list) - 5} more locations[/dim]")
+                console.print(f"    [cyan]Remediation: Add '{mod}' to pyproject.toml dependencies or requirements.txt[/cyan]\n")
+
+        if check_result.undeclared_modules or (strict and check_result.uninstalled_modules):
+            console.print("[bold red]✗ External dependency check failed.[/bold red]\n")
+            sys.exit(1)
         else:
-            console.print("\n[bold green]✓ All external imports are installed and declared.[/bold green]\n")
-
-    if check_result.undeclared_modules or (strict and check_result.uninstalled_modules):
-        sys.exit(1)
-
-    sys.exit(0)
+            console.print("[bold green]✓ All external imports are installed and declared.[/bold green]\n")
+            sys.exit(0)
