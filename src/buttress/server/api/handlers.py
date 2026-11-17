@@ -506,3 +506,103 @@ def register_api_routes(router: Router, project: Project) -> None:
             })
         except Exception as exc:
             return error_response(f"Failed to compute health: {exc}", status_code=500)
+
+    # ==========================================
+    # Auto-Remediation Endpoints
+    # ==========================================
+
+    @router.get("/api/v1/remediations/rules")
+    def get_remediation_rules(req: Request) -> Response:
+        """List all active remediation rules with capability and safety metadata."""
+        try:
+            rules = project.get_remediation_rules()
+            return json_response({"rules": rules, "count": len(rules)})
+        except Exception as exc:
+            return error_response(f"Failed to fetch remediation rules: {exc}", status_code=500)
+
+    @router.get("/api/v1/remediations/plan")
+    def get_remediation_plan(req: Request) -> Response:
+        """Evaluate architectural findings and compute remediation proposals and conflict matrix."""
+        try:
+            scope = req.query_param("scope", "project")
+            file_filter = req.query_param("file")
+            contract_filter = req.query_param("contract")
+            rule_filter = req.query_param("rule")
+
+            plan = project.evaluate_remediations(
+                scope=scope,
+                file_filter=file_filter,
+                contract_filter=contract_filter,
+                rule_filter=rule_filter,
+            )
+            return json_response(plan.to_dict())
+        except Exception as exc:
+            return error_response(f"Failed to compute remediation plan: {exc}", status_code=500)
+
+    @router.get("/api/v1/remediations/preview/{finding_id}")
+    def get_remediation_preview(req: Request) -> Response:
+        """Generate detailed source-code diff preview for a specific finding."""
+        try:
+            finding_id = req.path_params.get("finding_id", "")
+            proposal = project.preview_remediation(finding_id)
+            if not proposal:
+                return error_response(f"Violation '{finding_id}' not found or has no proposal", status_code=404, code="NOT_FOUND")
+            return json_response(proposal.to_dict())
+        except Exception as exc:
+            return error_response(f"Failed to generate preview: {exc}", status_code=500)
+
+    @router.post("/api/v1/remediations/apply")
+    def post_remediation_apply(req: Request) -> Response:
+        """Apply approved remediation proposal(s) under atomic transaction with post-fix verification."""
+        try:
+            body = req.json() or {}
+            finding_id = body.get("finding_id")
+            selected_ids = body.get("selected_proposal_ids")
+            scope = body.get("scope", "project")
+
+            if finding_id:
+                # Apply single finding remediation
+                record, verification = project.apply_remediations(finding_id=finding_id)
+            else:
+                # Apply plan (Fix All or selected IDs)
+                plan = project.evaluate_remediations(scope=scope)
+                record, verification = project.apply_remediations(plan=plan, proposal_ids=selected_ids)
+
+            return json_response({
+                "status": "applied",
+                "transaction": record.to_dict(),
+                "verification": verification.to_dict(),
+            })
+        except Exception as exc:
+            return error_response(f"Remediation application failed: {exc}", status_code=500)
+
+    @router.get("/api/v1/remediations/history")
+    def get_remediation_history(req: Request) -> Response:
+        """Retrieve persistent audit history of applied remediation transactions."""
+        try:
+            history = project.get_remediation_history()
+            return json_response({
+                "transactions": [t.to_dict() for t in history],
+                "count": len(history),
+            })
+        except Exception as exc:
+            return error_response(f"Failed to fetch remediation history: {exc}", status_code=500)
+
+    @router.post("/api/v1/remediations/undo")
+    def post_remediation_undo(req: Request) -> Response:
+        """Safely rollback an applied remediation transaction by ID."""
+        try:
+            body = req.json() or {}
+            tx_id = body.get("tx_id")
+            if not tx_id:
+                return error_response("Missing 'tx_id' parameter in request body", status_code=400)
+
+            record, verification = project.rollback_remediation(tx_id)
+            return json_response({
+                "status": "rolled_back",
+                "transaction": record.to_dict(),
+                "verification": verification.to_dict(),
+            })
+        except Exception as exc:
+            return error_response(f"Rollback failed: {exc}", status_code=500)
+

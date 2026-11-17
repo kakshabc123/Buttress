@@ -1,0 +1,139 @@
+"""Unit tests for REST API endpoints and CLI commands of the auto-remediation engine."""
+
+import json
+from pathlib import Path
+import pytest
+from click.testing import CliRunner
+
+from buttress.api.project import Project
+from buttress.application.context import ApplicationContext
+from buttress.cli.entrypoint import cli
+from buttress.server.api.handlers import register_api_routes
+from buttress.server.router import Request, Router
+
+
+@pytest.fixture
+def repo_with_violation(tmp_path: Path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    pkg = root / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "service.py").write_text("import pkg.forbidden_module\n\ndef run():\n    return 1\n", encoding="utf-8")
+    (pkg / "forbidden_module.py").write_text("def secret():\n    return 42\n", encoding="utf-8")
+
+    cfg = root / "buttress.toml"
+    cfg.write_text(
+        '[project]\nname = "repo"\nsource_roots = ["src"]\n\n'
+        '[[contracts]]\n'
+        'name = "NoForbidden"\n'
+        'type = "forbidden"\n'
+        'source_modules = ["pkg.service"]\n'
+        'forbidden_modules = ["pkg.forbidden_module"]\n',
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_rest_api_remediations(repo_with_violation: Path):
+    project = Project.open(repo_with_violation)
+    router = Router()
+    register_api_routes(router, project)
+
+    # 1. GET /api/v1/remediations/rules
+    req = Request(method="GET", path="/api/v1/remediations/rules", query_params={}, headers={}, body_bytes=b"")
+    res = router.dispatch(req)
+    assert res.status_code == 200
+    data = json.loads(res.body.decode("utf-8"))
+    assert data["count"] >= 6
+    assert any(r["rule_id"] == "remove_unused_forbidden_import" for r in data["rules"])
+
+    # 2. GET /api/v1/remediations/plan
+    req = Request(method="GET", path="/api/v1/remediations/plan", query_params={"scope": ["project"]}, headers={}, body_bytes=b"")
+    res = router.dispatch(req)
+    assert res.status_code == 200
+    plan_data = json.loads(res.body.decode("utf-8"))
+    assert plan_data["total_proposals"] == 1
+    assert plan_data["eligible_proposals_count"] == 1
+    finding_id = plan_data["proposals"][0]["finding_id"]
+
+    # 3. GET /api/v1/remediations/preview/{finding_id}
+    req = Request(
+        method="GET",
+        path=f"/api/v1/remediations/preview/{finding_id}",
+        query_params={},
+        headers={},
+        body_bytes=b"",
+        path_params={"finding_id": finding_id},
+    )
+    res = router.dispatch(req)
+    assert res.status_code == 200
+    prev_data = json.loads(res.body.decode("utf-8"))
+    assert prev_data["fixability"] == "automatic"
+    assert prev_data["diff"] is not None
+
+    # 4. POST /api/v1/remediations/apply
+    apply_payload = json.dumps({"finding_id": finding_id}).encode("utf-8")
+    req = Request(method="POST", path="/api/v1/remediations/apply", query_params={}, headers={}, body_bytes=apply_payload)
+    res = router.dispatch(req)
+    assert res.status_code == 200
+    apply_data = json.loads(res.body.decode("utf-8"))
+    assert apply_data["status"] == "applied"
+    assert apply_data["verification"]["passed"] is True
+    tx_id = apply_data["transaction"]["tx_id"]
+
+    # 5. GET /api/v1/remediations/history
+    req = Request(method="GET", path="/api/v1/remediations/history", query_params={}, headers={}, body_bytes=b"")
+    res = router.dispatch(req)
+    assert res.status_code == 200
+    hist_data = json.loads(res.body.decode("utf-8"))
+    assert hist_data["count"] >= 1
+    assert hist_data["transactions"][0]["tx_id"] == tx_id
+
+    # 6. POST /api/v1/remediations/undo
+    undo_payload = json.dumps({"tx_id": tx_id}).encode("utf-8")
+    req = Request(method="POST", path="/api/v1/remediations/undo", query_params={}, headers={}, body_bytes=undo_payload)
+    res = router.dispatch(req)
+    assert res.status_code == 200
+    undo_data = json.loads(res.body.decode("utf-8"))
+    assert undo_data["status"] == "rolled_back"
+    assert undo_data["transaction"]["rolled_back"] is True
+
+
+def test_cli_fix_commands(repo_with_violation: Path):
+    runner = CliRunner()
+
+    # buttress fix --list
+    res = runner.invoke(cli, ["--root", str(repo_with_violation), "fix", "--list"])
+    assert res.exit_code == 0, f"STDOUT: {res.output}\nEXC: {res.exception}"
+    assert "Architectural Remediation Inventory" in res.output
+    assert "Automatic" in res.output
+
+    # buttress fix --preview
+    res = runner.invoke(cli, ["--root", str(repo_with_violation), "fix", "--preview"])
+    assert res.exit_code == 0
+    assert "Proposed Architectural Fixes" in res.output
+    assert "-import pkg.forbidden_module" in res.output
+
+    # buttress fix --apply -y
+    res = runner.invoke(cli, ["--root", str(repo_with_violation), "fix", "--apply", "-y"])
+    assert res.exit_code == 0
+    assert "Transaction applied" in res.output
+    assert "Verification Passed" in res.output
+
+    # buttress fix --history
+    res = runner.invoke(cli, ["--root", str(repo_with_violation), "fix", "--history"])
+    assert res.exit_code == 0
+    assert "Remediation Transaction History" in res.output
+    assert "Active" in res.output
+
+    # Extract tx_id from history output using regex
+    import re
+    match = re.search(r"tx_[0-9a-zA-Z_]+", res.output)
+    assert match is not None
+    tx_id = match.group(0)
+
+    # buttress fix --undo
+    res = runner.invoke(cli, ["--root", str(repo_with_violation), "fix", "--undo", tx_id])
+    assert res.exit_code == 0, f"STDOUT: {res.output}\nEXC: {res.exception}"
+    assert "Rollback successful" in res.output

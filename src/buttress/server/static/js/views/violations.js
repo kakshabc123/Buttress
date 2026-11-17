@@ -70,6 +70,12 @@ export async function renderViolations(container) {
               <div class="text-[#52525B]">${v.remediation_hint}</div>
             </div>
           ` : ""}
+
+          <div style="display: flex; align-items: center; justify-content: flex-end; margin-top: 4px;">
+            <a href="#remediation" class="btn btn-secondary btn-sm" style="text-decoration: none;">
+              Open in Remediation Workbench &rarr;
+            </a>
+          </div>
         </div>
       `).join("");
     } catch (err) {

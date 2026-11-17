@@ -24,6 +24,15 @@ from buttress.domain.baseline import Baseline, BaselineComparisonResult
 from buttress.domain.contract import EvaluationSummary
 from buttress.domain.finding import Finding
 from buttress.domain.graph import DependencyGraph
+from buttress.remediation.models import (
+    FixabilityStatus,
+    RemediationPlan,
+    RemediationProposal,
+    RemediationScope,
+    TransactionRecord,
+    VerificationResult,
+)
+from buttress.remediation.service import RemediationService
 
 
 class Project:
@@ -40,8 +49,13 @@ class Project:
         self.config_path = config_path
         self._analysis_service = AnalysisService()
         self._contract_service = ContractService()
+        self._remediation_service = RemediationService(project_root=self.root)
         if self.config.plugins:
-            self._contract_service.load_plugins(self.config.plugins, project_root=self.root)
+            self._contract_service.load_plugins(
+                self.config.plugins,
+                project_root=self.root,
+                remediation_registry=self._remediation_service.registry,
+            )
         self._sync_service = SyncService()
         self._baseline_service = BaselineService()
         self._report_service = ReportService()
@@ -273,5 +287,78 @@ class Project:
         # Mutate in-memory state after successful durability
         self.config.contracts = list(contracts)
         self.config_path = cfg_file
+
+    def evaluate_remediations(
+        self,
+        scope: str = "project",
+        file_filter: Optional[str] = None,
+        contract_filter: Optional[str] = None,
+        rule_filter: Optional[str] = None,
+    ) -> RemediationPlan:
+        """Evaluate architectural findings and compute remediation plan."""
+        active_violations, _, _ = self.check()
+        rem_scope = RemediationScope(scope) if scope in RemediationScope._value2member_map_ else RemediationScope.PROJECT
+        return self._remediation_service.create_plan(
+            findings=active_violations,
+            project=self,
+            scope=rem_scope,
+            file_filter=file_filter,
+            contract_filter=contract_filter,
+            rule_filter=rule_filter,
+        )
+
+    def preview_remediation(self, finding_id: str) -> Optional[RemediationProposal]:
+        """Generate diff preview for a specific finding."""
+        active_violations, _, _ = self.check()
+        matched = next((f for f in active_violations if f.id == finding_id), None)
+        if not matched:
+            return None
+        return self._remediation_service.evaluate_finding(matched, self)
+
+    def apply_remediations(
+        self,
+        plan: Optional[RemediationPlan] = None,
+        proposal_ids: Optional[Sequence[str]] = None,
+        finding_id: Optional[str] = None,
+    ) -> tuple[TransactionRecord, VerificationResult]:
+        """Apply approved remediation plan or individual finding fix with post-fix verification."""
+        if plan is None:
+            active_violations, _, _ = self.check()
+            if finding_id:
+                active_violations = [f for f in active_violations if f.id == finding_id]
+            plan = self._remediation_service.create_plan(
+                findings=active_violations,
+                project=self,
+                scope=RemediationScope.VIOLATION if finding_id else RemediationScope.PROJECT,
+            )
+
+        return self._remediation_service.apply_plan(
+            plan=plan,
+            project=self,
+            selected_proposal_ids=proposal_ids,
+        )
+
+    def rollback_remediation(self, tx_id: str) -> tuple[TransactionRecord, VerificationResult]:
+        """Rollback an applied transaction by transaction ID."""
+        return self._remediation_service.rollback(tx_id, self)
+
+    def get_remediation_history(self) -> list[TransactionRecord]:
+        """Retrieve persistent remediation transaction history."""
+        return self._remediation_service.get_history()
+
+    def get_remediation_rules(self) -> list[dict[str, Any]]:
+        """List metadata for all active remediation rules."""
+        rules = self._remediation_service.registry.list_rules()
+        return [
+            {
+                "rule_id": r.rule_id,
+                "name": r.name,
+                "description": r.description,
+                "supported_contract_types": list(r.supported_contract_types),
+                "safety": r.safety.value,
+            }
+            for r in rules
+        ]
+
 
 

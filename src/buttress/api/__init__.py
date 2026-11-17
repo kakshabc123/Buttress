@@ -49,6 +49,22 @@ from buttress.domain.policy import ModulePolicy
 from buttress.domain.suppression import Suppression, SuppressionKind
 from buttress.plugins.loader import PluginLoader
 from buttress.plugins.manager import PluginManager
+from buttress.remediation.models import (
+    FileEdit,
+    FixabilityStatus,
+    RemediationDiff,
+    RemediationOption,
+    RemediationPlan,
+    RemediationProposal,
+    RemediationScope,
+    SafetyClassification,
+    TransactionRecord,
+    VerificationResult,
+    VerificationStatus,
+)
+from buttress.remediation.rules.base import BaseRemediationRule
+from buttress.remediation.rules.registry import RemediationRuleRegistry
+from buttress.remediation.service import RemediationService
 
 __all__ = [
     # High-level entrypoints
@@ -87,6 +103,21 @@ __all__ = [
     "BaselineComparisonResult",
     "Suppression",
     "SuppressionKind",
+    # Remediation Engine
+    "FileEdit",
+    "FixabilityStatus",
+    "RemediationDiff",
+    "RemediationOption",
+    "RemediationPlan",
+    "RemediationProposal",
+    "RemediationScope",
+    "SafetyClassification",
+    "TransactionRecord",
+    "VerificationResult",
+    "VerificationStatus",
+    "RemediationService",
+    "BaseRemediationRule",
+    "RemediationRuleRegistry",
     # Exception types
     "ButtressError",
     "ConfigurationError",

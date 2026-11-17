@@ -1229,7 +1229,49 @@ The public API is complete when:
 
 ---
 
-# 25. Final API and Extensibility Requirement
+---
+
+# 26. Architecture Auto-Remediation and Safe Repair API
+
+The programmatic interface enables applications, CI hooks, and development tools to safely repair detected architectural violations.
+
+## Python API Usage
+
+```python
+from buttress.api import Project
+
+project = Project.open(".")
+
+# 1. Evaluate fixability across active violations
+plan = project.evaluate_remediations(scope="project")
+print(f"Total violations: {plan.total_violations}, Eligible: {len(plan.eligible_proposals)}")
+
+# 2. Preview diff for a specific finding
+proposal = project.preview_remediation("forbidden_app_billing_app_core")
+if proposal and proposal.diff:
+    print(proposal.diff.unified_diff)
+
+# 3. Apply approved repairs under atomic transaction with post-fix verification
+record, verification = project.apply_remediations(plan=plan)
+print(f"Transaction ID: {record.tx_id}")
+print(f"Verification: {verification.message}")
+
+# 4. Safely undo/rollback if needed
+record, verif = project.rollback_remediation(record.tx_id)
+```
+
+## REST API Endpoints
+
+- `GET /api/v1/remediations/rules`: Introspect all active built-in and plugin-provided remediation rules.
+- `GET /api/v1/remediations/plan`: Compute proposals, fixability classifications, and conflict matrix.
+- `GET /api/v1/remediations/preview/{finding_id}`: Fetch detailed line-level unified diff preview.
+- `POST /api/v1/remediations/apply`: Apply approved modifications under atomic transaction.
+- `GET /api/v1/remediations/history`: Retrieve audit trail of past transactions.
+- `POST /api/v1/remediations/undo`: Rollback a specific transaction with conflict protection.
+
+---
+
+# 27. Final API and Extensibility Requirement
 
 The Buttress API must make the entire analysis engine reusable as a Python library.
 

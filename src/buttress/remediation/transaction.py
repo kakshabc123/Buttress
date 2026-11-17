@@ -1,0 +1,287 @@
+"""Transaction management, atomic file modification, backup creation, and rollback engine."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import shutil
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+from buttress.domain.exceptions import ButtressError, SecurityTraversalError
+from buttress.remediation.conflicts import ConflictDetector
+from buttress.remediation.models import (
+    FileEdit,
+    RemediationPlan,
+    RemediationProposal,
+    TransactionRecord,
+)
+from buttress.remediation.transformer import SourceCodeTransformer, SourceTransformationError
+from buttress.utils.atomic_write import atomic_write
+
+logger = logging.getLogger(__name__)
+
+
+class RemediationTransactionError(ButtressError):
+    """Base error for transaction failures."""
+
+    def __init__(self, message: str, tx_id: Optional[str] = None) -> None:
+        super().__init__(message=message, error_code="TRANSACTION_ERROR")
+        self.tx_id = tx_id
+
+
+class StaleFileError(RemediationTransactionError):
+    """Raised when on-disk file content has changed since the preview was generated."""
+
+    def __init__(self, file_path: str, expected_hash: str, actual_hash: str) -> None:
+        super().__init__(
+            f"File '{file_path}' was modified after preview generation. "
+            f"Expected SHA-256 {expected_hash[:8]}..., found {actual_hash[:8]}... "
+            "Remediation aborted to prevent overwriting user changes."
+        )
+        self.file_path = file_path
+        self.expected_hash = expected_hash
+        self.actual_hash = actual_hash
+
+
+class RollbackConflictError(RemediationTransactionError):
+    """Raised when rolling back a transaction would overwrite newer subsequent user changes."""
+
+    def __init__(self, file_path: str, reason: str) -> None:
+        super().__init__(f"Cannot rollback file '{file_path}': {reason}")
+        self.file_path = file_path
+
+
+class TransactionManager:
+    """Manages atomic file modifications, pre-change backups, and transaction history."""
+
+    def __init__(
+        self,
+        project_root: Path,
+        backup_dir: Optional[Path] = None,
+        history_file: Optional[Path] = None,
+    ) -> None:
+        self.project_root = Path(project_root).resolve()
+        self.backup_dir = Path(backup_dir).resolve() if backup_dir else (self.project_root / ".buttress" / "backups")
+        self.history_file = Path(history_file).resolve() if history_file else (self.project_root / ".buttress" / "remediation_history.json")
+
+    def _resolve_safe_path(self, file_path: str | Path) -> Path:
+        """Resolve path safely against project_root, strictly enforcing sandbox boundaries."""
+        raw_path = Path(file_path)
+        if raw_path.is_absolute():
+            resolved = raw_path.resolve()
+        else:
+            resolved = (self.project_root / raw_path).resolve()
+
+        try:
+            resolved.relative_to(self.project_root)
+        except ValueError:
+            raise SecurityTraversalError(
+                path=str(file_path),
+                base_dir=str(self.project_root),
+                reason=f"File path '{file_path}' resolves outside project root '{self.project_root}'.",
+            )
+
+        return resolved
+
+    @staticmethod
+    def compute_file_hash(content: str) -> str:
+        """Calculate deterministic SHA-256 hash for file content."""
+        return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+    def apply_plan(
+        self,
+        plan: RemediationPlan,
+        selected_proposal_ids: Optional[Sequence[str]] = None,
+    ) -> TransactionRecord:
+        """Apply approved proposals from a remediation plan atomically with full backup."""
+        proposals_to_apply = [
+            p for p in plan.eligible_proposals
+            if selected_proposal_ids is None or p.proposal_id in selected_proposal_ids
+        ]
+
+        if not proposals_to_apply:
+            raise RemediationTransactionError("No eligible proposals selected for application.")
+
+        # Group edits by file
+        edits_by_file: dict[str, list[FileEdit]] = {}
+        expected_hashes: dict[str, str] = {}
+
+        for p in proposals_to_apply:
+            if not p.file_path:
+                continue
+            if p.file_path not in edits_by_file:
+                edits_by_file[p.file_path] = []
+            edits_by_file[p.file_path].extend(p.edits)
+            if p.source_hash_before:
+                expected_hashes[p.file_path] = p.source_hash_before
+
+        tx_id = f"tx_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+        tx_backup_dir = self.backup_dir / tx_id
+        tx_backup_dir.mkdir(parents=True, exist_ok=True)
+
+        original_contents: dict[str, str] = {}
+        original_hashes: dict[str, str] = {}
+        modified_contents: dict[str, str] = {}
+        new_hashes: dict[str, str] = {}
+
+        # 1. Verification and Backup Phase
+        for rel_path, edits in edits_by_file.items():
+            abs_path = self._resolve_safe_path(rel_path)
+            if not abs_path.is_file():
+                raise RemediationTransactionError(f"Target source file does not exist: {abs_path}", tx_id=tx_id)
+
+            current_content = abs_path.read_text(encoding="utf-8")
+            current_hash = self.compute_file_hash(current_content)
+
+            # Stale preview check
+            if rel_path in expected_hashes:
+                exp = expected_hashes[rel_path]
+                if exp and exp != current_hash:
+                    raise StaleFileError(rel_path, exp, current_hash)
+
+            original_contents[rel_path] = current_content
+            original_hashes[rel_path] = current_hash
+
+            # Save backup snapshot
+            backup_file = tx_backup_dir / (rel_path.replace("/", "_").replace("\\", "_") + ".bak")
+            backup_file.write_text(current_content, encoding="utf-8")
+
+            # Transform content in memory
+            try:
+                mod_content = SourceCodeTransformer.apply_edits(current_content, edits)
+                modified_contents[rel_path] = mod_content
+                new_hashes[rel_path] = self.compute_file_hash(mod_content)
+            except Exception as exc:
+                raise RemediationTransactionError(
+                    f"Transformation failed in memory for '{rel_path}': {exc}",
+                    tx_id=tx_id,
+                ) from exc
+
+        # 2. Atomic Write Phase
+        written_files: list[str] = []
+        try:
+            for rel_path, mod_content in modified_contents.items():
+                abs_path = self._resolve_safe_path(rel_path)
+                atomic_write(abs_path, mod_content, encoding="utf-8")
+                written_files.append(rel_path)
+        except Exception as exc:
+            logger.error("Error during atomic write phase: %s. Rolling back written files.", exc)
+            # Rollback already written files from backup
+            for rel_path in written_files:
+                abs_path = self._resolve_safe_path(rel_path)
+                atomic_write(abs_path, original_contents[rel_path], encoding="utf-8")
+            raise RemediationTransactionError(f"Write operation failed; transaction rolled back: {exc}", tx_id=tx_id) from exc
+
+        # 3. Create and Persist Transaction Record
+        record = TransactionRecord(
+            tx_id=tx_id,
+            timestamp=time.time(),
+            scope=plan.scope.value,
+            applied_proposals=[p.to_dict() for p in proposals_to_apply],
+            modified_files=list(edits_by_file.keys()),
+            file_hashes_before=original_hashes,
+            file_hashes_after=new_hashes,
+            backup_path=str(tx_backup_dir),
+            rolled_back=False,
+        )
+
+        self._append_history(record)
+        return record
+
+    def rollback_transaction(self, tx_id: str) -> TransactionRecord:
+        """Rollback a prior transaction safely, ensuring no subsequent edits are destroyed."""
+        record = self.get_transaction(tx_id)
+        if not record:
+            raise RemediationTransactionError(f"Transaction '{tx_id}' not found in history.", tx_id=tx_id)
+
+        if record.rolled_back:
+            raise RemediationTransactionError(f"Transaction '{tx_id}' has already been rolled back.", tx_id=tx_id)
+
+        tx_backup_dir = Path(record.backup_path) if record.backup_path else (self.backup_dir / tx_id)
+        if not tx_backup_dir.is_dir():
+            raise RemediationTransactionError(f"Backup directory for transaction '{tx_id}' is missing.", tx_id=tx_id)
+
+        # 1. Conflict Check: verify current files match file_hashes_after
+        for rel_path, expected_after_hash in record.file_hashes_after.items():
+            abs_path = self._resolve_safe_path(rel_path)
+            if not abs_path.is_file():
+                raise RollbackConflictError(rel_path, "Target file no longer exists on disk.")
+
+            curr_hash = self.compute_file_hash(abs_path.read_text(encoding="utf-8"))
+            if curr_hash != expected_after_hash:
+                raise RollbackConflictError(
+                    rel_path,
+                    "File was modified after this transaction was applied. "
+                    "Rollback aborted to avoid destroying subsequent work."
+                )
+
+        # 2. Restore Files from Backup Atomically
+        for rel_path in record.modified_files:
+            backup_file = tx_backup_dir / (rel_path.replace("/", "_").replace("\\", "_") + ".bak")
+            if not backup_file.is_file():
+                raise RemediationTransactionError(f"Missing backup file for '{rel_path}' in {tx_backup_dir}", tx_id=tx_id)
+
+            backup_content = backup_file.read_text(encoding="utf-8")
+            abs_path = self._resolve_safe_path(rel_path)
+            atomic_write(abs_path, backup_content, encoding="utf-8")
+
+        # 3. Update History
+        record.rolled_back = True
+        self._update_history_record(record)
+        return record
+
+    def list_history(self) -> list[TransactionRecord]:
+        """Return all transaction records ordered newest first."""
+        if not self.history_file.is_file():
+            return []
+        try:
+            data = json.loads(self.history_file.read_text(encoding="utf-8"))
+            records = [TransactionRecord.from_dict(d) for d in data.get("transactions", [])]
+            records.sort(key=lambda r: r.timestamp, reverse=True)
+            return records
+        except Exception as exc:
+            logger.warning("Failed to read remediation history from %s: %s", self.history_file, exc)
+            return []
+
+    def get_transaction(self, tx_id: str) -> Optional[TransactionRecord]:
+        """Fetch a specific transaction record by ID."""
+        for r in self.list_history():
+            if r.tx_id == tx_id:
+                return r
+        return None
+
+    def _append_history(self, record: TransactionRecord) -> None:
+        """Persist a new transaction record to disk atomically."""
+        self.history_file.parent.mkdir(parents=True, exist_ok=True)
+        transactions = []
+        if self.history_file.is_file():
+            try:
+                data = json.loads(self.history_file.read_text(encoding="utf-8"))
+                transactions = data.get("transactions", [])
+            except Exception:
+                transactions = []
+
+        transactions.append(record.to_dict())
+        payload = json.dumps({"version": 1, "transactions": transactions}, indent=2)
+        atomic_write(self.history_file, payload, encoding="utf-8")
+
+    def _update_history_record(self, updated: TransactionRecord) -> None:
+        """Update an existing transaction record in the persistent history file."""
+        if not self.history_file.is_file():
+            return
+        try:
+            data = json.loads(self.history_file.read_text(encoding="utf-8"))
+            txs = data.get("transactions", [])
+            for i, d in enumerate(txs):
+                if d.get("tx_id") == updated.tx_id:
+                    txs[i] = updated.to_dict()
+                    break
+            payload = json.dumps({"version": 1, "transactions": txs}, indent=2)
+            atomic_write(self.history_file, payload, encoding="utf-8")
+        except Exception as exc:
+            logger.error("Failed to update remediation history: %s", exc)

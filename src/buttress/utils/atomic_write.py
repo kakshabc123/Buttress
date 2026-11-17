@@ -203,6 +203,10 @@ def atomic_write_text(
     atomic_write_bytes(target_path, text.encode(encoding), **kwargs)
 
 
+atomic_write = atomic_write_text
+
+
+
 def atomic_write_toml(
     target_path: Path,
     data: dict[str, Any],

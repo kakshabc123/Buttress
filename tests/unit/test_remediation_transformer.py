@@ -1,0 +1,115 @@
+"""Unit tests for AST-aware surgical source transformations."""
+
+from pathlib import Path
+import pytest
+
+from buttress.remediation.models import FileEdit
+from buttress.remediation.transformer import SourceCodeTransformer, SourceTransformationError
+
+
+def test_transformer_preserves_crlf_line_endings():
+    source = "import os\r\nimport sys\r\n\r\ndef main():\r\n    return 0\r\n"
+    modified, edits = SourceCodeTransformer.remove_import(Path("test.py"), source, target_line=1)
+    assert "\r\n" in modified
+    assert "import os" not in modified
+    assert "import sys" in modified
+    assert "def main():" in modified
+
+
+def test_transformer_preserves_comments_and_docstrings():
+    source = (
+        '"""Module docstring."""\n\n'
+        '# Important architecture note\n'
+        'import forbidden  # inline note\n'
+        'import allowed\n\n'
+        'def run():\n'
+        '    # inside comment\n'
+        '    return 42\n'
+    )
+    modified, edits = SourceCodeTransformer.remove_import(Path("test.py"), source, target_line=4)
+    assert '"""Module docstring."""' in modified
+    assert "# Important architecture note" in modified
+    assert "import forbidden" not in modified
+    assert "import allowed" in modified
+    assert "# inside comment" in modified
+
+
+def test_transformer_removes_single_symbol_from_multi_import():
+    source = (
+        "from mypkg.utils import helper_a, bad_helper, helper_b\n\n"
+        "def run():\n"
+        "    return helper_a() + helper_b()\n"
+    )
+    modified, edits = SourceCodeTransformer.remove_import(
+        Path("test.py"), source, target_line=1, symbol="bad_helper"
+    )
+    assert "bad_helper" not in modified
+    assert "from mypkg.utils import helper_a, helper_b" in modified
+
+
+def test_transformer_wraps_type_checking():
+    source = (
+        "from typing import Optional\n"
+        "from mypkg.models import HeavyModel\n\n"
+        "def process(item: HeavyModel) -> None:\n"
+        "    pass\n"
+    )
+    modified, edits = SourceCodeTransformer.wrap_in_type_checking(Path("test.py"), source, target_line=2)
+    assert "from typing import TYPE_CHECKING" in modified
+    assert "if TYPE_CHECKING:" in modified
+    assert "    from mypkg.models import HeavyModel" in modified
+
+
+def test_transformer_wraps_type_checking_with_existing_block():
+    source = (
+        "from typing import TYPE_CHECKING\n"
+        "from mypkg.models import HeavyModel\n\n"
+        "if TYPE_CHECKING:\n"
+        "    from mypkg.types import BaseType\n\n"
+        "def process(item: HeavyModel) -> None:\n"
+        "    pass\n"
+    )
+    modified, edits = SourceCodeTransformer.wrap_in_type_checking(Path("test.py"), source, target_line=2)
+    assert "if TYPE_CHECKING:\n    from mypkg.types import BaseType\n    from mypkg.models import HeavyModel" in modified
+
+
+def test_transformer_replaces_module_target():
+    source = (
+        "from mypkg.internal.crypto import encrypt\n\n"
+        "def secure_data(d):\n"
+        "    return encrypt(d)\n"
+    )
+    modified, edits = SourceCodeTransformer.replace_module_target(
+        Path("test.py"),
+        source=source,
+        target_line=1,
+        old_module="mypkg.internal.crypto",
+        new_module="mypkg.security",
+    )
+    assert "from mypkg.security import encrypt" in modified
+    assert "mypkg.internal.crypto" not in modified
+
+
+def test_transformer_removes_ignore_comment():
+    source = (
+        "import math  # buttress: ignore[forbidden]\n"
+        "x = 10\n"
+    )
+    modified, edits = SourceCodeTransformer.remove_ignore_comment(Path("test.py"), source, target_line=1)
+    assert "# buttress: ignore" not in modified
+    assert "import math" in modified
+
+
+def test_transformer_rejects_syntax_errors():
+    source = "def foo():\n    return 1\n"
+    # An edit that creates broken syntax
+    invalid_edit = FileEdit(
+        file_path=Path("test.py"),
+        start_line=2,
+        start_col=4,
+        end_line=2,
+        end_col=12,
+        replacement="def def broken(((",
+    )
+    with pytest.raises(SourceTransformationError, match="Transformation produced invalid Python syntax"):
+        SourceCodeTransformer.apply_edits(source, [invalid_edit])

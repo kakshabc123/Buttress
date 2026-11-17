@@ -2248,7 +2248,53 @@ The Stage 1 CLI is complete only when:
 
 ---
 
-# 32. Final CLI Design Principle
+# 33. `buttress fix` — Architecture Auto-Remediation & Repair
+
+**Purpose:** Preview, apply, and safely rollback automated architectural repairs for contract violations.
+
+The command operates with explicit user approval, atomic transactions, automatic backup, and post-fix AST and contract verification.
+
+## Usage
+
+```bash
+# List all active violations with fixability classification
+buttress fix --list
+
+# Preview unified diffs for fixable violations without modifying files
+buttress fix --preview
+
+# Interactively review and apply eligible repairs
+buttress fix --apply
+
+# Apply all non-conflicting, automatically fixable repairs in selected scope
+buttress fix --all --yes
+
+# View audit history of past remediation transactions
+buttress fix --history
+
+# Safely undo/rollback a specific transaction
+buttress fix --undo <tx_id>
+```
+
+## Options
+
+| Option | Description |
+|---|---|
+| `--list` | List all active violations with their fixability classification. |
+| `--preview` | Preview proposed source modifications and unified diffs without modifying files. |
+| `--apply` | Apply approved remediation modifications to source files (prompts unless `-y`). |
+| `--all` | Target all non-conflicting automatically fixable violations across selected scope. |
+| `--scope [project\|file\|contract]` | Scope filter for remediation planning (defaults to `project`). |
+| `--file PATH` | Restrict remediation to violations within a specific source file. |
+| `--contract NAME` | Restrict remediation to violations of a specific contract name. |
+| `--rule ID` | Restrict remediation to a specific remediation rule ID. |
+| `-y, --yes` | Non-interactive mode; bypass interactive approval prompt. |
+| `--history` | Display audit history of previously applied remediation transactions. |
+| `--undo TX_ID` | Rollback an applied remediation transaction by transaction ID. |
+
+---
+
+# 34. Final CLI Design Principle
 
 Buttress must not make developers learn the entire internal architecture just to use the product.
 

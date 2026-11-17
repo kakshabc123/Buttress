@@ -28,10 +28,12 @@ class PluginLoader:
         registry: Optional[ContractRegistry] = None,
         project_root: Optional[Path | str] = None,
         allow_external_paths: bool = False,
+        remediation_registry: Optional[Any] = None,
     ) -> None:
         self.registry = registry or ContractRegistry()
         self.project_root = Path(project_root).resolve() if project_root else None
         self.allow_external_paths = allow_external_paths
+        self.remediation_registry = remediation_registry
         self._loaded_modules: dict[str, Any] = {}
 
     def _resolve_file_path(self, file_path: str | Path) -> Path:
@@ -219,6 +221,28 @@ class PluginLoader:
                 source,
                 f"No valid concrete BaseContract subclasses found in '{source}'.",
             )
+
+        # 4. Optional discovery of custom remediation rules provided by the plugin
+        if self.remediation_registry is not None:
+            try:
+                from buttress.remediation.rules.base import BaseRemediationRule
+                if hasattr(module, "register_remediations") and callable(module.register_remediations):
+                    module.register_remediations(self.remediation_registry)
+
+                for name, obj in inspect.getmembers(module):
+                    if (
+                        inspect.isclass(obj)
+                        and issubclass(obj, BaseRemediationRule)
+                        and obj is not BaseRemediationRule
+                        and not inspect.isabstract(obj)
+                        and getattr(obj, "__module__", "") == module.__name__
+                    ):
+                        try:
+                            self.remediation_registry.register(obj())
+                        except Exception:
+                            pass
+            except Exception:
+                pass
 
         return discovered
 

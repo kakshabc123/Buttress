@@ -1,0 +1,156 @@
+"""Remediation rule to safely remove completely unused prohibited imports."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+from pathlib import Path
+from typing import Any, Optional
+
+from buttress.domain.finding import Finding
+from buttress.remediation.diff import DiffGenerator
+from buttress.remediation.models import (
+    FixabilityStatus,
+    RemediationProposal,
+    SafetyClassification,
+)
+from buttress.remediation.rules.ast_utils import analyze_symbol_usage, extract_imported_symbol
+from buttress.remediation.rules.base import BaseRemediationRule
+from buttress.remediation.transformer import SourceCodeTransformer
+
+
+class RemoveUnusedForbiddenImportRule(BaseRemediationRule):
+    """Removes a prohibited import statement when the imported symbols are completely unused in code."""
+
+    rule_id = "remove_unused_forbidden_import"
+    name = "Remove Unused Prohibited Import"
+    description = "Safely removes an import that violates architectural boundaries when the imported symbols are not referenced."
+    supported_contract_types = ("forbidden", "layers", "independence", "protected", "module_policy")
+    safety = SafetyClassification.SAFE
+
+    def _get_file_and_source(self, finding: Finding, context: Any) -> tuple[Optional[Path], Optional[str]]:
+        if not finding.location or not finding.location.file_path:
+            return None, None
+        root = getattr(context, "project_root", Path(".")) if context else Path(".")
+        full_path = (root / finding.location.file_path).resolve()
+        if not full_path.is_file():
+            return None, None
+        try:
+            return full_path, full_path.read_text(encoding="utf-8")
+        except Exception:
+            return None, None
+
+    def can_remediate(self, finding: Finding, context: Any = None) -> bool:
+        full_path, source = self._get_file_and_source(finding, context)
+        if not full_path or not source or not finding.location:
+            return False
+
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return False
+
+        node = SourceCodeTransformer.find_import_node_at_line(tree, finding.location.line)
+        if not node:
+            return False
+
+        target_sym = extract_imported_symbol(node, finding.location.line, finding.target_module)
+        if not target_sym:
+            return False
+
+        usage = analyze_symbol_usage(tree, target_sym)
+        return usage.total_references == 0
+
+    def evaluate(self, finding: Finding, context: Any = None) -> RemediationProposal:
+        full_path, source = self._get_file_and_source(finding, context)
+        if not full_path or not source or not finding.location:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.BLOCKED,
+                explanation="Source location for finding is missing or inaccessible.",
+                blocked_reason="Source file not found on disk.",
+            )
+
+        try:
+            tree = ast.parse(source)
+        except SyntaxError as exc:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.BLOCKED,
+                explanation=f"Source file contains syntax errors: {exc.msg}",
+                blocked_reason=f"Python syntax error on line {exc.lineno}",
+            )
+
+        node = SourceCodeTransformer.find_import_node_at_line(tree, finding.location.line)
+        if not node:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.BLOCKED,
+                explanation=f"No import statement found at line {finding.location.line}.",
+                blocked_reason="AST node missing at coordinates.",
+            )
+
+        target_sym = extract_imported_symbol(node, finding.location.line, finding.target_module)
+        if not target_sym:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.MANUAL,
+                explanation="Cannot determine specific imported symbol to remove.",
+            )
+
+        usage = analyze_symbol_usage(tree, target_sym)
+        if usage.total_references > 0:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.MANUAL,
+                explanation=(
+                    f"Symbol '{target_sym}' is referenced {usage.total_references} time(s) "
+                    f"({usage.runtime_references} at runtime, {usage.annotation_references} in annotations). "
+                    "Cannot be automatically removed without breaking code references."
+                ),
+            )
+
+        # It is completely unused -> Safe to remove
+        rel_path = finding.location.file_path
+        mod_content, edits = SourceCodeTransformer.remove_import(
+            file_path=rel_path,
+            source=source,
+            target_line=finding.location.line,
+            symbol=target_sym if isinstance(node, ast.ImportFrom) and len(node.names) > 1 else None,
+        )
+
+        diff = DiffGenerator.compute_diff(
+            file_path=rel_path.as_posix(),
+            original_content=source,
+            modified_content=mod_content,
+        )
+        source_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+        return RemediationProposal(
+            proposal_id=f"prop_{finding.id}_{self.rule_id}",
+            finding_id=finding.id,
+            rule_id=self.rule_id,
+            rule_name=self.name,
+            fixability=FixabilityStatus.AUTOMATIC,
+            explanation=f"Prohibited import '{target_sym}' is completely unused in '{rel_path.as_posix()}' and can be safely removed.",
+            safety=self.safety,
+            file_path=rel_path.as_posix(),
+            source_hash_before=source_hash,
+            edits=tuple(edits),
+            diff=diff,
+        )

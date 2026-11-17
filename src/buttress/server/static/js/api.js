@@ -119,6 +119,58 @@ export const API = {
 
   getReportExportUrl(format = "json") {
     return `/api/v1/reports/export?format=${encodeURIComponent(format)}`;
+  },
+
+  async getRemediationRules() {
+    const res = await fetch("/api/v1/remediations/rules");
+    if (!res.ok) throw new Error(`Failed to load remediation rules: ${res.statusText}`);
+    return await res.json();
+  },
+
+  async getRemediationPlan(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    const res = await fetch(`/api/v1/remediations/plan?${query}`);
+    if (!res.ok) throw new Error(`Failed to load remediation plan: ${res.statusText}`);
+    return await res.json();
+  },
+
+  async getRemediationPreview(findingId) {
+    const res = await fetch(`/api/v1/remediations/preview/${encodeURIComponent(findingId)}`);
+    if (!res.ok) throw new Error(`Failed to load remediation preview: ${res.statusText}`);
+    return await res.json();
+  },
+
+  async applyRemediation(payload = {}) {
+    const res = await fetch("/api/v1/remediations/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error?.message || `Failed to apply remediation: ${res.statusText}`);
+    }
+    return await res.json();
+  },
+
+  async getRemediationHistory() {
+    const res = await fetch("/api/v1/remediations/history");
+    if (!res.ok) throw new Error(`Failed to load remediation history: ${res.statusText}`);
+    return await res.json();
+  },
+
+  async undoRemediation(txId) {
+    const res = await fetch("/api/v1/remediations/undo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tx_id: txId }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error?.message || `Failed to undo remediation: ${res.statusText}`);
+    }
+    return await res.json();
   }
 };
+
 

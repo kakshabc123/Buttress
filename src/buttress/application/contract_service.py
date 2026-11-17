@@ -29,13 +29,18 @@ class ContractService:
         self,
         plugins: Sequence[str],
         project_root: Optional[Any] = None,
+        remediation_registry: Optional[Any] = None,
     ) -> list[str]:
         """Load and register custom contract plugins from file or module targets."""
         if not plugins:
             return []
         from buttress.plugins.loader import PluginLoader
 
-        loader = PluginLoader(registry=self.registry, project_root=project_root)
+        loader = PluginLoader(
+            registry=self.registry,
+            project_root=project_root,
+            remediation_registry=remediation_registry,
+        )
         return loader.load_all(plugins)
 
     def check_conflicts(

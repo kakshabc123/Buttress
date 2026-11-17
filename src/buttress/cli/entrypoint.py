@@ -24,6 +24,7 @@ from buttress.cli.commands.contracts_cmd import contracts_group
 from buttress.cli.commands.deadcode_cmd import deadcode_group
 from buttress.cli.commands.doctor_cmd import doctor_cmd
 from buttress.cli.commands.explain_cmd import explain_cmd
+from buttress.cli.commands.fix_cmd import fix_cmd
 from buttress.cli.commands.graph_cmd import graph_cmd
 from buttress.cli.commands.init_cmd import init_cmd
 from buttress.cli.commands.install_cmd import install_group
@@ -286,6 +287,7 @@ cli.add_command(report_cmd)
 cli.add_command(map_cmd)
 cli.add_command(graph_cmd)
 cli.add_command(sync_cmd)
+cli.add_command(fix_cmd)
 cli.add_command(mod_cmd)
 cli.add_command(check_external_cmd)
 cli.add_command(baseline_group)
