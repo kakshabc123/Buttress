@@ -25,6 +25,19 @@ class ContractService:
     def __init__(self, registry: Optional[ContractRegistry] = None) -> None:
         self.registry = registry or ContractRegistry()
 
+    def load_plugins(
+        self,
+        plugins: Sequence[str],
+        project_root: Optional[Any] = None,
+    ) -> list[str]:
+        """Load and register custom contract plugins from file or module targets."""
+        if not plugins:
+            return []
+        from buttress.plugins.loader import PluginLoader
+
+        loader = PluginLoader(registry=self.registry, project_root=project_root)
+        return loader.load_all(plugins)
+
     def check_conflicts(
         self,
         contracts: Sequence[BaseContract],
@@ -130,7 +143,44 @@ class ContractService:
         raw_findings: list[Finding] = []
 
         for contract in contracts:
-            res = contract.evaluate(graph)
+            t0 = time.time()
+            try:
+                res = contract.evaluate(graph)
+            except Exception as exc:
+                elapsed = time.time() - t0
+                c_name = getattr(contract, "name", "UnnamedContract")
+                c_type = getattr(contract, "contract_type", "custom")
+                import traceback
+                from pathlib import Path
+                from buttress.domain.finding import Finding, Severity, SourceLocation, compute_finding_fingerprint
+
+                tb_str = traceback.format_exc()
+                fp = compute_finding_fingerprint(
+                    rule_name=c_name,
+                    contract_type=c_type,
+                    source_module=c_name,
+                    target_module="<runtime_error>",
+                    imported_symbol="",
+                    relative_file_path="",
+                )
+                error_finding = Finding(
+                    id=f"{c_type}_{fp[:12]}",
+                    rule_name=c_name,
+                    contract_type=c_type,
+                    severity=Severity.ERROR,
+                    message=f"Contract evaluation crashed with unhandled exception: {exc}\n{tb_str}",
+                    location=SourceLocation(file_path=Path("buttress.toml"), line=1, column=1),
+                    fingerprint=fp,
+                    guidance=f"Fix runtime error in contract '{c_name}': {exc}",
+                )
+                res = ContractResult(
+                    contract_name=c_name,
+                    contract_type=c_type,
+                    passed=False,
+                    findings=(error_finding,),
+                    execution_time_seconds=elapsed,
+                )
+
             results.append(res)
             raw_findings.extend(res.findings)
 

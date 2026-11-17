@@ -40,6 +40,8 @@ class Project:
         self.config_path = config_path
         self._analysis_service = AnalysisService()
         self._contract_service = ContractService()
+        if self.config.plugins:
+            self._contract_service.load_plugins(self.config.plugins, project_root=self.root)
         self._sync_service = SyncService()
         self._baseline_service = BaselineService()
         self._report_service = ReportService()
