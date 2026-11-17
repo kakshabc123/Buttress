@@ -232,8 +232,7 @@ def mod_cmd(
 
 
 def _save_toml(path: Path, data: dict) -> None:
-    tmp_path = path.with_suffix(".tmp")
-    with tmp_path.open("wb") as f:
-        tomli_w.dump(data, f)
-    tmp_path.replace(path)
+    from buttress.utils.atomic_write import atomic_write_toml
+
+    atomic_write_toml(path, data)
 

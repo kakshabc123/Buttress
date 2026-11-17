@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -23,22 +24,40 @@ from buttress.domain.exceptions import ConfigurationError
 
 
 def load_raw_toml(file_path: Path) -> dict[str, Any]:
-    """Read and parse a TOML file into a dictionary."""
-    try:
-        content = file_path.read_text(encoding="utf-8")
-        return tomllib.loads(content)
-    except OSError as exc:
-        raise ConfigurationError(
-            f"Failed to read configuration file '{file_path}': {exc}",
-            resource=str(file_path),
-            remediation="Verify file permissions and accessibility.",
-        ) from exc
-    except Exception as exc:  # TOMLDecodeError
-        raise ConfigurationError(
-            f"Syntax error in configuration file '{file_path}': {exc}",
-            resource=str(file_path),
-            remediation="Verify TOML formatting and syntax.",
-        ) from exc
+    """Read and parse a TOML file into a dictionary with retry resilience for concurrent replacement."""
+    last_exc: Optional[Exception] = None
+    max_attempts = 15
+
+    for attempt in range(max_attempts):
+        try:
+            content = file_path.read_text(encoding="utf-8")
+            return tomllib.loads(content)
+        except OSError as exc:
+            last_exc = exc
+            if attempt < max_attempts - 1:
+                time.sleep(0.01 * (attempt + 1))
+                continue
+            raise ConfigurationError(
+                f"Failed to read configuration file '{file_path}': {exc}",
+                resource=str(file_path),
+                remediation="Verify file permissions and accessibility.",
+            ) from exc
+        except Exception as exc:  # TOMLDecodeError
+            last_exc = exc
+            if attempt < max_attempts - 1 and (not file_path.exists() or file_path.stat().st_size == 0):
+                time.sleep(0.01 * (attempt + 1))
+                continue
+            raise ConfigurationError(
+                f"Syntax error in configuration file '{file_path}': {exc}",
+                resource=str(file_path),
+                remediation="Verify TOML formatting and syntax.",
+            ) from exc
+
+    raise ConfigurationError(
+        f"Failed to load configuration file '{file_path}': {last_exc}",
+        resource=str(file_path),
+        remediation="Verify file permissions and accessibility.",
+    )
 
 
 def extract_buttress_section(raw_data: dict[str, Any], file_path: Path) -> dict[str, Any]:

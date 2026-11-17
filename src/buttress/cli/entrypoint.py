@@ -36,6 +36,11 @@ from buttress.cli.commands.test_cmd import test_cmd
 from buttress.domain.exceptions import (
     ButtressError,
     ConfigurationError,
+    ContractEvaluationError,
+    ContractViolationError,
+    GraphError,
+    InfrastructureError,
+    ResolutionError,
     SourceAnalysisError,
 )
 from buttress.version import __version__
@@ -44,7 +49,114 @@ console = Console()
 err_console = Console(stderr=True)
 
 
+def _get_exit_code_and_title(exc: ButtressError) -> tuple[int, str]:
+    if isinstance(exc, ConfigurationError):
+        return 3, "Configuration Error"
+    elif isinstance(exc, ContractViolationError):
+        return 1, "Architectural Violation"
+    elif isinstance(exc, (SourceAnalysisError, ResolutionError, GraphError, ContractEvaluationError)):
+        return 4, "Analysis Error"
+    elif isinstance(exc, InfrastructureError):
+        return 5, "Operational Error"
+    else:
+        return 5, "Operational Error"
+
+
+def _handle_buttress_error(exc: ButtressError, verbose: bool = False) -> None:
+    exit_code, title = _get_exit_code_and_title(exc)
+    err_console.print(f"[bold red]{title} [{exc.error_code}]:[/bold red] {exc.message}")
+    if exc.resource:
+        err_console.print(f"[dim]Resource:[/dim] {exc.resource}")
+    if exc.remediation:
+        err_console.print(f"[yellow]Remediation:[/yellow] {exc.remediation}")
+    if verbose:
+        import traceback
+        err_console.print("\n[dim]Diagnostic Traceback:[/dim]")
+        traceback.print_exc(file=sys.stderr)
+    raise click.exceptions.Exit(exit_code)
+
+
+def _handle_unexpected_error(exc: Exception, verbose: bool = False) -> None:
+    err_console.print(f"[bold red]Unexpected Internal Failure:[/bold red] {exc}")
+    if verbose:
+        import traceback
+        err_console.print("\n[dim]Diagnostic Traceback:[/dim]")
+        traceback.print_exc(file=sys.stderr)
+    else:
+        err_console.print("[dim]Run with -v / --verbose for diagnostic traceback.[/dim]")
+    raise click.exceptions.Exit(5)
+
+
+class ButtressCLI(click.Group):
+    """Custom Click Group that intercepts Buttress and system exceptions and maps them to standard exit codes."""
+
+    def invoke(self, ctx: click.Context) -> Any:
+        try:
+            return super().invoke(ctx)
+        except click.exceptions.Exit:
+            raise
+        except click.exceptions.Abort:
+            raise
+        except click.ClickException:
+            raise
+        except ButtressError as exc:
+            verbose = False
+            if ctx.obj and hasattr(ctx.obj, "verbose"):
+                verbose = ctx.obj.verbose
+            _handle_buttress_error(exc, verbose=verbose)
+        except KeyboardInterrupt:
+            err_console.print("\n[yellow]Execution interrupted by user.[/yellow]")
+            raise click.exceptions.Exit(130)
+        except Exception as exc:
+            verbose = False
+            if ctx.obj and hasattr(ctx.obj, "verbose"):
+                verbose = ctx.obj.verbose
+            _handle_unexpected_error(exc, verbose=verbose)
+
+    def main(
+        self,
+        args: Optional[Any] = None,
+        prog_name: Optional[str] = None,
+        complete_var: Optional[str] = None,
+        standalone_mode: bool = True,
+        **extra: Any,
+    ) -> Any:
+        try:
+            return super().main(
+                args=args,
+                prog_name=prog_name,
+                complete_var=complete_var,
+                standalone_mode=standalone_mode,
+                **extra,
+            )
+        except click.exceptions.Exit:
+            raise
+        except click.exceptions.Abort:
+            if not standalone_mode:
+                raise
+            sys.exit(1)
+        except click.ClickException as exc:
+            if not standalone_mode:
+                raise
+            exc.show(file=sys.stderr)
+            sys.exit(exc.exit_code)
+        except ButtressError as exc:
+            if not standalone_mode:
+                raise
+            _handle_buttress_error(exc, verbose=False)
+        except KeyboardInterrupt:
+            if not standalone_mode:
+                raise
+            err_console.print("\n[yellow]Execution interrupted by user.[/yellow]")
+            sys.exit(130)
+        except Exception as exc:
+            if not standalone_mode:
+                raise
+            _handle_unexpected_error(exc, verbose=False)
+
+
 @click.group(
+    cls=ButtressCLI,
     context_settings={"help_option_names": ["-h", "--help"]},
     invoke_without_command=True,
 )
@@ -142,23 +254,4 @@ cli.add_command(show)
 
 def main() -> None:
     """Executable main wrapper with graceful error formatting and standard exit codes."""
-    try:
-        cli()
-    except ConfigurationError as exc:
-        err_console.print(f"[bold red]Configuration Error:[/bold red] {exc.message}")
-        if exc.remediation:
-            err_console.print(f"[yellow]Remediation:[/yellow] {exc.remediation}")
-        sys.exit(3)
-    except SourceAnalysisError as exc:
-        err_console.print(f"[bold red]Analysis Error:[/bold red] {exc.message}")
-        if exc.remediation:
-            err_console.print(f"[yellow]Remediation:[/yellow] {exc.remediation}")
-        sys.exit(4)
-    except ButtressError as exc:
-        err_console.print(f"[bold red]Operational Error [{exc.error_code}]:[/bold red] {exc.message}")
-        if exc.remediation:
-            err_console.print(f"[yellow]Remediation:[/yellow] {exc.remediation}")
-        sys.exit(5)
-    except Exception as exc:
-        err_console.print(f"[bold red]Unexpected Internal Failure:[/bold red] {exc}")
-        sys.exit(5)
+    cli()

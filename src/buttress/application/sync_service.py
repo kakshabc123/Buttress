@@ -88,11 +88,10 @@ class SyncService:
                 changed = True
 
         if changed and not dry_run:
+            from buttress.utils.atomic_write import atomic_write_toml
+
             target_dict["modules"] = new_modules_list
-            tmp_path = config_path.with_suffix(".tmp")
-            with tmp_path.open("wb") as f:
-                tomli_w.dump(raw_data, f)
-            tmp_path.replace(config_path)
+            atomic_write_toml(config_path, raw_data)
 
         return proposals, changed
 

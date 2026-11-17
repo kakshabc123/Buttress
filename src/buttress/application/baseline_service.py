@@ -29,11 +29,11 @@ class BaselineService:
 
     def save_baseline(self, baseline: Baseline, baseline_path: Path) -> None:
         """Atomically persist baseline to JSON file."""
+        from buttress.utils.atomic_write import atomic_write_json
+
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         data = baseline.to_dict()
-        tmp_file = baseline_path.with_suffix(".tmp")
-        tmp_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        tmp_file.replace(baseline_path)
+        atomic_write_json(baseline_path, data, indent=2)
 
     def create_or_update_baseline(
         self,
