@@ -268,6 +268,10 @@ class ButtressConfig(BaseModel):
         default_factory=list,
         description="Paths to additional configuration files to merge.",
     )
+    plugins: list[str] = Field(
+        default_factory=list,
+        description="List of custom contract plugin files or module paths to load.",
+    )
     contracts: list[dict[str, Any]] = Field(
         default_factory=list,
         description="List of architectural contracts to enforce.",

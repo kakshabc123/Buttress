@@ -6,7 +6,7 @@ Verifies contract integrity, prevents cyclic layer definitions, and detects poli
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from buttress.configuration.models import ButtressConfig, ContractType
 from buttress.domain.exceptions import (
@@ -15,13 +15,28 @@ from buttress.domain.exceptions import (
     UnknownContractTypeError,
 )
 
+if TYPE_CHECKING:
+    from buttress.contracts.registry import ContractRegistry
+
 
 def validate_configuration_semantics(
     config: ButtressConfig,
     config_path: Optional[Path] = None,
+    registry: Optional[ContractRegistry] = None,
 ) -> None:
     """Execute deep semantic validation on resolved ButtressConfig."""
     res_str = str(config_path) if config_path else None
+
+    # Resolve contract registry and discover any configured plugins
+    if registry is None:
+        from buttress.contracts.registry import ContractRegistry
+        registry = ContractRegistry(discover_entrypoints=True)
+        if config.plugins:
+            from buttress.plugins.loader import PluginLoader
+            loader = PluginLoader(registry=registry, project_root=config_path.parent if config_path else None)
+            loader.load_all(config.plugins)
+
+    valid_types = set(registry.list_types())
 
     # 1. Validate contract name uniqueness and specific contract rules
     contract_names: set[str] = set()
@@ -50,14 +65,24 @@ def validate_configuration_semantics(
                 resource=res_str,
             )
 
-        # Validate built-in contract types
-        valid_types = {t.value for t in ContractType}
+        # Validate built-in and plugin contract types
         if c_type not in valid_types:
             raise UnknownContractTypeError(
                 c_type,
                 available_types=sorted(valid_types),
                 resource=res_str,
             )
+
+        # Validate required fields from contract metadata
+        meta = registry.get_metadata(c_type)
+        if meta and meta.required_fields:
+            for req in meta.required_fields:
+                if req not in contract_dict:
+                    raise ConflictingConfigurationError(
+                        f"Contract '{name}' of type '{c_type}' requires field '{req}'.",
+                        resource=res_str,
+                        details={"contract": name, "contract_type": c_type, "missing_field": req},
+                    )
 
         if c_type == ContractType.LAYERS.value:
             dimensions = contract_dict.get("dimensions")
