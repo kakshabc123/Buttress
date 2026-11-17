@@ -6,7 +6,7 @@ import json
 import mimetypes
 import re
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -21,7 +21,7 @@ class Request:
     query_params: dict[str, list[str]]
     headers: dict[str, str]
     body_bytes: bytes
-    path_params: dict[str, str]
+    path_params: dict[str, str] = field(default_factory=dict)
 
     def json(self) -> Any:
         """Parse body as JSON."""

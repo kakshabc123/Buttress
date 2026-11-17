@@ -194,6 +194,23 @@ def register_api_routes(router: Router, project: Project) -> None:
         except Exception as exc:
             return error_response(f"Failed to compute cycles: {exc}", status_code=500)
 
+    @router.get("/api/v1/contracts/types")
+    def get_contract_types(req: Request) -> Response:
+        """List all registered contract types with introspected metadata."""
+        try:
+            registry = getattr(project._contract_service, "registry", None)
+            if registry is None:
+                from buttress.contracts.registry import ContractRegistry
+                registry = ContractRegistry()
+
+            metadata_list = registry.list_metadata()
+            return json_response({
+                "types": [m.to_dict() for m in metadata_list],
+                "count": len(metadata_list),
+            })
+        except Exception as exc:
+            return error_response(f"Failed to fetch contract types: {exc}", status_code=500)
+
     @router.get("/api/v1/contracts")
     def get_contracts(req: Request) -> Response:
         """Return all declared architectural contracts and module policies."""
@@ -201,12 +218,16 @@ def register_api_routes(router: Router, project: Project) -> None:
             contracts = project.config.contracts or []
             data: list[dict[str, Any]] = []
             for c in contracts:
-                data.append({
+                entry = {
                     "name": c.get("name", "UnnamedContract"),
                     "type": c.get("type", "CustomContract"),
                     "description": c.get("description", ""),
                     "severity": c.get("severity", "error"),
-                })
+                }
+                for k, v in c.items():
+                    if k not in entry:
+                        entry[k] = v
+                data.append(entry)
             return json_response({"contracts": data, "count": len(data)})
         except Exception as exc:
             return error_response(f"Failed to fetch contracts: {exc}", status_code=500)
