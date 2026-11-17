@@ -36,6 +36,7 @@ pip-delete-this-directory.txt
 
 # Buttress runtime artifacts
 buttress.baseline.json
+*.lock
 .buttress/
 
 htmlcov/

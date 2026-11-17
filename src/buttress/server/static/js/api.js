@@ -39,6 +39,12 @@ export const API = {
     return await res.json();
   },
 
+  async getContractTypes() {
+    const res = await fetch("/api/v1/contracts/types");
+    if (!res.ok) throw new Error(`Failed to load contract types: ${res.statusText}`);
+    return await res.json();
+  },
+
   async createContract(contractData) {
     const res = await fetch("/api/v1/contracts", {
       method: "POST",
