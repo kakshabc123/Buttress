@@ -238,10 +238,15 @@ class PluginLoader:
         target = target.strip()
         target_class: Optional[str] = None
 
-        if ":" in target:
-            specifier, target_class = target.split(":", 1)
-            specifier = specifier.strip()
-            target_class = target_class.strip()
+        # Check if colon separates module/file from class name (ignoring Windows drive letter like C:\)
+        last_colon_idx = target.rfind(":")
+        if last_colon_idx > 1:
+            specifier = target[:last_colon_idx].strip()
+            target_class = target[last_colon_idx + 1:].strip()
+        elif last_colon_idx == 1 and not (len(target) > 2 and target[0].isalpha() and target[1] == ":"):
+            # Single character module name with colon (rare/edge case)
+            specifier = target[:1].strip()
+            target_class = target[2:].strip()
         else:
             specifier = target
 
