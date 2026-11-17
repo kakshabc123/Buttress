@@ -292,4 +292,20 @@ class ButtressConfig(BaseModel):
         default_factory=list,
         description="List of declared monorepo workspaces.",
     )
+    baseline_file: Optional[str] = Field(
+        default=None,
+        description="Custom path to the baseline violations file (defaults to 'buttress.baseline.json').",
+    )
+    baseline: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="Baseline configuration directives (e.g. path).",
+    )
+
+    def get_baseline_path(self, project_root: Path) -> Path:
+        """Resolve the effective baseline file path relative to project root."""
+        if self.baseline and isinstance(self.baseline, dict) and "path" in self.baseline:
+            return (project_root / str(self.baseline["path"])).resolve()
+        if self.baseline_file:
+            return (project_root / str(self.baseline_file)).resolve()
+        return (project_root / "buttress.baseline.json").resolve()
 

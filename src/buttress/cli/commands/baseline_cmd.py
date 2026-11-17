@@ -61,7 +61,7 @@ def baseline_create(ctx: ApplicationContext, output_file: Optional[Path]) -> Non
         suppressions=scan_result.suppressions,
     )
 
-    target_path = output_file or (ctx.project_root / "buttress.baseline.json")
+    target_path = output_file or (config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json")
     baseline = baseline_service.create_or_update_baseline(active_findings, target_path)
 
     console.print(
@@ -81,7 +81,7 @@ def baseline_update(ctx: ApplicationContext) -> None:
         contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
     baseline_service = BaselineService()
 
-    target_path = ctx.project_root / "buttress.baseline.json"
+    target_path = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json"
     if not target_path.exists():
         err_console.print(
             f"[bold red]Error:[/bold red] Baseline file does not exist at {target_path}. "
@@ -119,7 +119,7 @@ def baseline_diff(ctx: ApplicationContext) -> None:
         contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
     baseline_service = BaselineService()
 
-    target_path = ctx.project_root / "buttress.baseline.json"
+    target_path = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json"
     baseline = baseline_service.load_baseline(target_path)
     if not baseline:
         err_console.print(f"[bold red]Error:[/bold red] Baseline not found at {target_path}.")
@@ -161,8 +161,9 @@ def baseline_diff(ctx: ApplicationContext) -> None:
 @click.pass_obj
 def baseline_inspect(ctx: ApplicationContext) -> None:
     """Inspect contents and recorded violation entries in buttress.baseline.json."""
+    config, _ = resolve_project_configuration(ctx)
     baseline_service = BaselineService()
-    target_path = ctx.project_root / "buttress.baseline.json"
+    target_path = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json"
     baseline = baseline_service.load_baseline(target_path)
     if not baseline:
         err_console.print(f"[bold red]Error:[/bold red] Baseline not found at {target_path}.")

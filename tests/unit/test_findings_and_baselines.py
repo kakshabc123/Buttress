@@ -103,3 +103,23 @@ class TestFindingsAndFingerprints:
         assert restored.version == baseline.version
         assert restored.contains(f.fingerprint)
 
+    def test_custom_baseline_path_resolution(self, tmp_path: Path) -> None:
+        from buttress.configuration.models import ButtressConfig
+        from buttress.api.project import Project
+
+        # Default path
+        cfg_default = ButtressConfig()
+        assert cfg_default.get_baseline_path(tmp_path) == tmp_path / "buttress.baseline.json"
+
+        # Explicit baseline_file
+        cfg_custom = ButtressConfig(baseline_file=".custom/my_baseline.json")
+        assert cfg_custom.get_baseline_path(tmp_path) == (tmp_path / ".custom/my_baseline.json").resolve()
+
+        # Configured [baseline] table
+        cfg_table = ButtressConfig(baseline={"path": "custom_dir/baseline.json"})
+        assert cfg_table.get_baseline_path(tmp_path) == (tmp_path / "custom_dir/baseline.json").resolve()
+
+        # Project property integration
+        proj = Project(root=tmp_path, config=cfg_custom)
+        assert proj.baseline_path == (tmp_path / ".custom/my_baseline.json").resolve()
+

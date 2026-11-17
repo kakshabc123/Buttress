@@ -137,7 +137,7 @@ def check_cmd(
     )
 
     # 3. Handle baseline comparison
-    baseline_file = ctx.project_root / "buttress.baseline.json"
+    baseline_file = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else (ctx.project_root / "buttress.baseline.json")
     baselined_findings = []
 
     if not no_baseline and baseline_file.is_file():

@@ -143,17 +143,22 @@ class Project:
         return self._cached_scan
 
     @property
+    def baseline_path(self) -> Path:
+        """Resolved path to the project baseline file."""
+        if hasattr(self.config, "get_baseline_path"):
+            return self.config.get_baseline_path(self.root)
+        baseline_file = getattr(self.config, "baseline_file", None) or "buttress.baseline.json"
+        return self.root / baseline_file
+
+    @property
     def baseline(self) -> Optional[Baseline]:
         """The loaded baseline file if present."""
-        baseline_file = getattr(self.config, "baseline_file", None) or "buttress.baseline.json"
-        baseline_path = self.root / baseline_file
-        return self._baseline_service.load_baseline(baseline_path)
+        return self._baseline_service.load_baseline(self.baseline_path)
 
     def create_baseline(self, output_path: Optional[str | Path] = None) -> Baseline:
         """Generate and save baseline from active violations."""
         active, _, _ = self.check()
-        baseline_file = getattr(self.config, "baseline_file", None) or "buttress.baseline.json"
-        target = Path(output_path).resolve() if output_path else self.root / baseline_file
+        target = Path(output_path).resolve() if output_path else self.baseline_path
         return self._baseline_service.create_or_update_baseline(active, target)
 
     def compare_baseline(
@@ -162,8 +167,7 @@ class Project:
         baseline_path: Optional[str | Path] = None,
     ) -> BaselineComparisonResult:
         """Compare findings against baseline."""
-        baseline_file = getattr(self.config, "baseline_file", None) or "buttress.baseline.json"
-        target = Path(baseline_path).resolve() if baseline_path else self.root / baseline_file
+        target = Path(baseline_path).resolve() if baseline_path else self.baseline_path
         res = self._baseline_service.compare_findings(findings, target)
         if res is None:
             return BaselineComparisonResult(new_findings=list(findings), resolved_entries=[], retained_findings=[])
