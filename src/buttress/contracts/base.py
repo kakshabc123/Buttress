@@ -116,3 +116,116 @@ def create_unmatched_ignore_findings(
             findings.append(finding)
     return findings
 
+
+class ContractBase(BaseContract):
+    """Stable public base class for custom contract evaluators.
+
+    Plugin authors subclass this class to implement custom architectural rules:
+
+    Example:
+        class NamingConventionContract(ContractBase):
+            contract_type = "naming_convention"
+            description = "Enforces that models only import DTOs or schemas."
+
+            def __init__(self, name: str, *, prefix: str = "", **kwargs: Any) -> None:
+                super().__init__(name, **kwargs)
+                self.prefix = prefix
+
+            def evaluate(self, graph: DependencyGraph, context: Any = None) -> ContractResult:
+                findings = []
+                for node in graph.nodes:
+                    ...
+                return self.create_result(passed=len(findings) == 0, findings=findings)
+    """
+
+    contract_type: str = "custom"
+    description: str = ""
+    required_fields: tuple[str, ...] = ()
+    optional_fields: tuple[str, ...] = ()
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        contract_type: Optional[str] = None,
+        severity: Severity = Severity.ERROR,
+        guidance: Optional[str] = None,
+        rationale: Optional[str] = None,
+        team_owner: Optional[str] = None,
+        ignore_imports: Optional[Sequence[str]] = None,
+        **extra_kwargs: Any,
+    ) -> None:
+        effective_type = contract_type or getattr(self, "contract_type", "custom")
+        super().__init__(
+            name,
+            contract_type=effective_type,
+            severity=severity,
+            guidance=guidance,
+            rationale=rationale,
+            team_owner=team_owner,
+        )
+        self.ignore_imports = tuple(ignore_imports or ())
+        self.extra_kwargs = extra_kwargs
+
+    def create_finding(
+        self,
+        message: str,
+        *,
+        source_module: Optional[str] = None,
+        target_module: Optional[str] = None,
+        severity: Optional[Severity] = None,
+        location: Optional[SourceLocation] = None,
+        guidance: Optional[str] = None,
+        rationale: Optional[str] = None,
+        team_owner: Optional[str] = None,
+        dependency_chain: Sequence[str] = (),
+    ) -> Finding:
+        """Helper to create a standard normalized Finding with stable fingerprint."""
+        chain: list[str] = list(dependency_chain)
+        if not chain:
+            if source_module and target_module:
+                chain = [source_module, target_module]
+            elif source_module:
+                chain = [source_module]
+
+        src = source_module or (chain[0] if chain else "")
+        tgt = target_module or (chain[-1] if len(chain) > 1 else "")
+        fp = compute_finding_fingerprint(
+            rule_name=self.name,
+            contract_type=self.contract_type,
+            source_module=src,
+            target_module=tgt if tgt else None,
+            relative_file_path=str(location.file_path) if location and location.file_path else None,
+        )
+        return Finding(
+            id=f"{self.contract_type}_{fp[:12]}",
+            rule_name=self.name,
+            contract_type=self.contract_type,
+            severity=severity or self.severity,
+            message=message,
+            guidance=guidance or self.guidance or "Review dependency relationship according to policy.",
+            rationale=rationale or self.rationale,
+            team_owner=team_owner or self.team_owner,
+            location=location,
+            import_chain=tuple(chain),
+            fingerprint=fp,
+        )
+
+    def create_result(
+        self,
+        passed: bool,
+        findings: Sequence[Finding] = (),
+        warnings: Sequence[str] = (),
+        execution_time_seconds: float = 0.0,
+        metadata: Optional[dict[str, Any]] = None,
+    ) -> ContractResult:
+        """Helper to construct an immutable ContractResult."""
+        return ContractResult(
+            contract_name=self.name,
+            contract_type=self.contract_type,
+            passed=passed,
+            findings=tuple(findings),
+            warnings=tuple(warnings),
+            execution_time_seconds=execution_time_seconds,
+            metadata=metadata or {},
+        )

@@ -7,6 +7,7 @@ Tach modular policies, public interface enforcement, and contract registry.
 from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
 from buttress.contracts.base import (
     BaseContract,
+    ContractBase,
     IgnoreRule,
     create_unmatched_ignore_findings,
     expand_module_patterns,
@@ -21,6 +22,7 @@ from buttress.contracts.registry import ContractRegistry
 
 __all__ = [
     "BaseContract",
+    "ContractBase",
     "IgnoreRule",
     "expand_module_patterns",
     "create_unmatched_ignore_findings",
@@ -33,4 +35,3 @@ __all__ = [
     "PublicInterfaceContract",
     "ContractRegistry",
 ]
-
