@@ -220,3 +220,47 @@ class TestCliCommands:
         assert res_clear.exit_code == 0
         assert "cleared cache" in res_clear.output or "already clean" in res_clear.output
 
+    def test_cli_mod_list_and_subcommands(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        """Verify buttress mod list, declare, and delete subcommands work without corrupting config."""
+        # 1. mod list should display table and NOT create a module boundary named 'list'
+        res_list = cli_runner.invoke(cli, ["mod", "list", "--root", str(project_with_config)])
+        assert res_list.exit_code == 0
+        assert "Declared Module Boundaries" in res_list.output
+        cfg_text = (project_with_config / "buttress.toml").read_text(encoding="utf-8")
+        assert 'path = "list"' not in cfg_text
+
+        # 2. mod declare <path>
+        res_declare = cli_runner.invoke(
+            cli,
+            ["mod", "declare", "pkg.sub", "--depends-on", "pkg.core", "--root", str(project_with_config)],
+        )
+        assert res_declare.exit_code == 0
+        assert "Successfully configured module boundary 'pkg.sub'" in res_declare.output
+        cfg_text = (project_with_config / "buttress.toml").read_text(encoding="utf-8")
+        assert "pkg.sub" in cfg_text
+
+        # 3. mod delete <path>
+        res_delete = cli_runner.invoke(
+            cli,
+            ["mod", "delete", "pkg.sub", "--root", str(project_with_config)],
+        )
+        assert res_delete.exit_code == 0
+        assert "Successfully removed module boundary 'pkg.sub'" in res_delete.output
+        cfg_text = (project_with_config / "buttress.toml").read_text(encoding="utf-8")
+        assert "pkg.sub" not in cfg_text
+
+    def test_cli_subcommand_global_option_reordering(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        """Verify global options like --root and -v are accepted after subcommand name."""
+        res_check = cli_runner.invoke(cli, ["check", "--root", str(project_with_config)])
+        assert res_check.exit_code == 0
+
+        res_scan = cli_runner.invoke(cli, ["scan", "--root", str(project_with_config)])
+        assert res_scan.exit_code == 0
+
+        res_map = cli_runner.invoke(cli, ["map", "--root", str(project_with_config)])
+        assert res_map.exit_code == 0
+
+        res_verbose = cli_runner.invoke(cli, ["check", "--root", str(project_with_config), "-v"])
+        assert res_verbose.exit_code == 0
+
+

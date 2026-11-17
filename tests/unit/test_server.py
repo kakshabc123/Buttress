@@ -18,11 +18,17 @@ from buttress.server.server import ButtressServer
 def running_server(tmp_path_factory: pytest.TempPathFactory) -> tuple[ButtressServer, str]:
     """Start ButtressServer in a background thread for testing against current project."""
     project_root = Path.cwd().resolve()
+    cfg_existed = (project_root / "buttress.toml").exists()
     project = Project.open(root=project_root)
     server = ButtressServer(project=project, host="127.0.0.1", port=0)
     url = server.start_background()
     yield server, url
     server.stop()
+    if not cfg_existed and (project_root / "buttress.toml").exists():
+        try:
+            (project_root / "buttress.toml").unlink()
+        except OSError:
+            pass
 
 
 class TestServerSecurity:

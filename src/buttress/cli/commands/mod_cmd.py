@@ -26,7 +26,8 @@ err_console = Console(stderr=True)
 
 
 @click.command(name="mod")
-@click.argument("module_path", required=False, type=str)
+@click.argument("action_or_path", required=False, type=str)
+@click.argument("extra_path", required=False, type=str)
 @click.option(
     "-d",
     "--depends-on",
@@ -83,13 +84,15 @@ err_console = Console(stderr=True)
 @click.option(
     "-i",
     "--interactive",
+    "interactive",
     is_flag=True,
     help="Interactively prompt for module boundary configuration.",
 )
 @click.pass_obj
 def mod_cmd(
     ctx: ApplicationContext,
-    module_path: Optional[str],
+    action_or_path: Optional[str],
+    extra_path: Optional[str],
     depends_on: tuple[str, ...],
     cannot_depend_on: tuple[str, ...],
     is_utility: Optional[bool],
@@ -113,8 +116,18 @@ def mod_cmd(
 
     existing_modules: list[dict] = target_dict.get("modules", [])
 
-    # 1. Handle --list
-    if list_all or (not module_path and not interactive and not delete):
+    # Normalize action / path keywords:
+    is_list_action = list_all or (action_or_path in ("list", "ls"))
+    is_delete_action = delete or (action_or_path in ("delete", "remove", "rm"))
+
+    target_module: Optional[str] = None
+    if action_or_path in ("delete", "remove", "rm", "declare", "add"):
+        target_module = extra_path
+    elif action_or_path not in ("list", "ls"):
+        target_module = action_or_path
+
+    # 1. Handle list
+    if is_list_action or (not target_module and not interactive and not is_delete_action):
         table = Table(title=f"Declared Module Boundaries ({config_file.name})", header_style="bold cyan")
         table.add_column("Module Path", style="yellow")
         table.add_column("Depends On (Allowed)", style="green")
@@ -140,23 +153,23 @@ def mod_cmd(
         console.print(table)
         return
 
-    # 2. Handle --delete
-    if delete:
-        if not module_path:
-            err_console.print("[bold red]Error:[/bold red] Module path required for --delete.")
+    # 2. Handle delete
+    if is_delete_action:
+        if not target_module:
+            err_console.print("[bold red]Error:[/bold red] Module path required for delete.")
             sys.exit(2)
         initial_len = len(existing_modules)
-        new_modules = [m for m in existing_modules if m.get("path") != module_path]
+        new_modules = [m for m in existing_modules if m.get("path") != target_module]
         if len(new_modules) == initial_len:
-            console.print(f"[yellow]Module boundary '{module_path}' was not found in configuration.[/yellow]")
+            console.print(f"[yellow]Module boundary '{target_module}' was not found in configuration.[/yellow]")
             return
         target_dict["modules"] = new_modules
         _save_toml(config_file, raw_data)
-        console.print(f"[bold green]✓ Successfully removed module boundary '{module_path}'.[/bold green]")
+        console.print(f"[bold green]✓ Successfully removed module boundary '{target_module}'.[/bold green]")
         return
 
     # 3. Handle interactive mode or flags
-    target_path = module_path
+    target_path = target_module
     if not target_path and interactive:
         target_path = Prompt.ask("Enter module path (e.g. app.billing)")
 

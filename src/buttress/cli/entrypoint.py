@@ -87,6 +87,51 @@ def _handle_unexpected_error(exc: Exception, verbose: bool = False) -> None:
     raise click.exceptions.Exit(5)
 
 
+def _reorder_global_args(args: Optional[Sequence[str]]) -> Optional[list[str]]:
+    """Reorder global root arguments that appear after subcommands to the front.
+
+    Allows standard CLI invocations such as `buttress check --root ./path`
+    as well as `buttress --root ./path check`.
+    """
+    if args is None:
+        args = sys.argv[1:]
+    if not args:
+        return list(args)
+
+    global_options_with_value = {"--root", "-r", "--config", "--cache-dir"}
+    global_flags = {"--verbose", "-v", "--quiet", "-q", "--no-cache"}
+
+    extracted: list[str] = []
+    remaining: list[str] = []
+    i = 0
+    # Keep leading options that are already before the first non-option subcommand
+    while i < len(args) and args[i].startswith("-"):
+        arg = args[i]
+        remaining.append(arg)
+        if arg in global_options_with_value and i + 1 < len(args):
+            i += 1
+            remaining.append(args[i])
+        i += 1
+
+    # We reached the first subcommand or end of args
+    while i < len(args):
+        arg = args[i]
+        if arg in global_options_with_value and i + 1 < len(args):
+            extracted.extend([arg, args[i + 1]])
+            i += 2
+        elif any(arg.startswith(opt + "=") for opt in global_options_with_value):
+            extracted.append(arg)
+            i += 1
+        elif arg in global_flags:
+            extracted.append(arg)
+            i += 1
+        else:
+            remaining.append(arg)
+            i += 1
+
+    return extracted + remaining
+
+
 class ButtressCLI(click.Group):
     """Custom Click Group that intercepts Buttress and system exceptions and maps them to standard exit codes."""
 
@@ -121,9 +166,10 @@ class ButtressCLI(click.Group):
         standalone_mode: bool = True,
         **extra: Any,
     ) -> Any:
+        reordered_args = _reorder_global_args(args)
         try:
             return super().main(
-                args=args,
+                args=reordered_args,
                 prog_name=prog_name,
                 complete_var=complete_var,
                 standalone_mode=standalone_mode,
