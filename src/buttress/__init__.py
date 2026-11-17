@@ -1,5 +1,7 @@
 """Buttress — Enterprise-grade Python architecture analysis and enforcement."""
 
+from buttress.contracts.base import ContractBase
+from buttress.contracts.registry import ContractMetadata, ContractRegistry
 from buttress.domain import (
     BaseContract,
     Baseline,
@@ -23,6 +25,8 @@ from buttress.domain import (
     SuppressionManager,
     WorkspaceId,
 )
+from buttress.plugins.loader import PluginLoader
+from buttress.plugins.manager import PluginManager
 from buttress.version import VERSION, __version__
 
 __all__ = [
@@ -44,6 +48,11 @@ __all__ = [
     "Finding",
     "Severity",
     "BaseContract",
+    "ContractBase",
+    "ContractMetadata",
+    "ContractRegistry",
+    "PluginLoader",
+    "PluginManager",
     "ContractResult",
     "ModulePolicy",
     "Suppression",

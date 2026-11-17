@@ -20,6 +20,7 @@ from buttress.cli.commands.check_cmd import check_cmd
 from buttress.cli.commands.check_external_cmd import check_external_cmd
 from buttress.cli.commands.config_cmd import config_group
 from buttress.cli.commands.configure_cmd import configure_cmd
+from buttress.cli.commands.contracts_cmd import contracts_group
 from buttress.cli.commands.deadcode_cmd import deadcode_group
 from buttress.cli.commands.doctor_cmd import doctor_cmd
 from buttress.cli.commands.explain_cmd import explain_cmd
@@ -294,6 +295,7 @@ cli.add_command(config_group)
 cli.add_command(architecture_group)
 cli.add_command(diff_cmd)
 cli.add_command(cache_group)
+cli.add_command(contracts_group)
 cli.add_command(doctor_cmd)
 cli.add_command(show)
 

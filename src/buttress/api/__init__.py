@@ -25,9 +25,10 @@ from buttress.api.contracts import (
 from buttress.api.project import Project
 from buttress.api.synchronization import synchronize_dependencies
 from buttress.application.analysis_service import ExternalCheckResult
+from buttress.contracts.base import BaseContract, ContractBase
+from buttress.contracts.registry import ContractMetadata, ContractRegistry
 from buttress.domain.baseline import Baseline, BaselineComparisonResult
 from buttress.domain.contract import (
-    BaseContract,
     ContractResult,
     EvaluationSummary,
 )
@@ -35,6 +36,9 @@ from buttress.domain.exceptions import (
     ButtressError,
     ConfigurationError,
     ContractViolationError,
+    PluginError,
+    PluginLoadError,
+    PluginRegistrationError,
     SourceAnalysisError,
 )
 from buttress.domain.finding import Finding, Severity
@@ -43,6 +47,8 @@ from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import Module, ModuleId, SourceLocation
 from buttress.domain.policy import ModulePolicy
 from buttress.domain.suppression import Suppression, SuppressionKind
+from buttress.plugins.loader import PluginLoader
+from buttress.plugins.manager import PluginManager
 
 __all__ = [
     # High-level entrypoints
@@ -70,6 +76,11 @@ __all__ = [
     "SourceLocation",
     "ModulePolicy",
     "BaseContract",
+    "ContractBase",
+    "ContractMetadata",
+    "ContractRegistry",
+    "PluginLoader",
+    "PluginManager",
     "ContractResult",
     "EvaluationSummary",
     "Baseline",
@@ -80,6 +91,9 @@ __all__ = [
     "ButtressError",
     "ConfigurationError",
     "ContractViolationError",
+    "PluginError",
+    "PluginLoadError",
+    "PluginRegistrationError",
     "SourceAnalysisError",
 ]
 

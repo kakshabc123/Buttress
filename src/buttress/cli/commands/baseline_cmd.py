@@ -45,6 +45,8 @@ def baseline_create(ctx: ApplicationContext, output_file: Optional[Path]) -> Non
     config, _ = resolve_project_configuration(ctx)
     analysis_service = AnalysisService()
     contract_service = ContractService()
+    if config.plugins:
+        contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
     baseline_service = BaselineService()
 
     scan_result = analysis_service.scan_project(ctx, config)
@@ -75,6 +77,8 @@ def baseline_update(ctx: ApplicationContext) -> None:
     config, _ = resolve_project_configuration(ctx)
     analysis_service = AnalysisService()
     contract_service = ContractService()
+    if config.plugins:
+        contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
     baseline_service = BaselineService()
 
     target_path = ctx.project_root / "buttress.baseline.json"
@@ -111,6 +115,8 @@ def baseline_diff(ctx: ApplicationContext) -> None:
     config, _ = resolve_project_configuration(ctx)
     analysis_service = AnalysisService()
     contract_service = ContractService()
+    if config.plugins:
+        contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
     baseline_service = BaselineService()
 
     target_path = ctx.project_root / "buttress.baseline.json"
