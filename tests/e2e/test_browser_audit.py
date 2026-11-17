@@ -94,7 +94,7 @@ def browser() -> Generator[Browser, None, None]:
 class TestBrowserAuditAndInteractionMatrix:
     """Live browser testing of all 11 views, interactions, viewports, and zero-badge compliance."""
 
-    EVIDENCE_DIR = Path("docs/audit-evidence/stage-2")
+    EVIDENCE_DIR = Path(".buttress/evidence")
 
     VIEWPORTS = {
         "desktop_1920": {"width": 1920, "height": 1080},
@@ -164,14 +164,10 @@ class TestBrowserAuditAndInteractionMatrix:
                 assert "{{" not in content, f"Unrendered template tag found in view {route}"
 
                 # Capture screenshot evidence
+                self.EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
                 screenshot_path = self.EVIDENCE_DIR / f"{route}_{vp_name}.png"
                 page.screenshot(path=str(screenshot_path))
                 assert screenshot_path.exists() and screenshot_path.stat().st_size > 1000
-
-                # Also save to stage-2-5/after
-                after_dir = Path("docs/audit-evidence/stage-2-5/after")
-                after_dir.mkdir(parents=True, exist_ok=True)
-                page.screenshot(path=str(after_dir / f"{route}_{vp_name}.png"))
 
             context.close()
 
