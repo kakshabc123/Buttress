@@ -109,7 +109,7 @@ class ProjectScanner:
 
                     raw_stmts, suppressions = extract_source_imports(
                         code_text=code_text,
-                        file_path=s_file.path,
+                        file_path=s_file.relative_path,
                         source_module=mod_name,
                     )
 

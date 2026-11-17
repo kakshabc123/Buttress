@@ -145,32 +145,38 @@ class ImportExtractorVisitor(ast.NodeVisitor):
         elif isinstance(node.func, ast.Attribute):
             func_name = node.func.attr
 
-        if func_name in ("import_module", "__import__") and node.args:
-            first_arg = node.args[0]
-            loc = SourceLocation(
-                file_path=self.file_path,
-                line=node.lineno,
-                column=node.col_offset,
-                end_line=getattr(node, "end_lineno", node.lineno),
-                end_column=getattr(node, "end_col_offset", None),
-            )
-            raw = self._get_raw_line(node.lineno)
+        if func_name in ("import_module", "__import__"):
+            first_arg = None
+            if node.args:
+                first_arg = node.args[0]
+            elif node.keywords:
+                first_arg = next((kw.value for kw in node.keywords if kw.arg in ("name", "module")), None)
 
-            if isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str):
-                target_name = first_arg.value
-            else:
-                target_name = "<dynamic>"
+            if first_arg is not None:
+                loc = SourceLocation(
+                    file_path=self.file_path,
+                    line=node.lineno,
+                    column=node.col_offset,
+                    end_line=getattr(node, "end_lineno", node.lineno),
+                    end_column=getattr(node, "end_col_offset", None),
+                )
+                raw = self._get_raw_line(node.lineno)
 
-            stmt = ImportStatement(
-                source_module=self.source_module,
-                target_module=target_name,
-                location=loc,
-                kind=ImportKind.DYNAMIC,
-                is_dynamic=True,
-                is_type_checking=self._type_checking_depth > 0,
-                raw_statement=raw,
-            )
-            self.imports.append(stmt)
+                if isinstance(first_arg, ast.Constant) and isinstance(first_arg.value, str):
+                    target_name = first_arg.value
+                else:
+                    target_name = "<dynamic>"
+
+                stmt = ImportStatement(
+                    source_module=self.source_module,
+                    target_module=target_name,
+                    location=loc,
+                    kind=ImportKind.DYNAMIC,
+                    is_dynamic=True,
+                    is_type_checking=self._type_checking_depth > 0,
+                    raw_statement=raw,
+                )
+                self.imports.append(stmt)
 
         self.generic_visit(node)
 

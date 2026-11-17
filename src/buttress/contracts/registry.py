@@ -344,6 +344,15 @@ class ContractRegistry:
                 rationale=rationale,
                 team_owner=team_owner,
             )
+        elif c_type == "module_policy":
+            return ModulePolicyContract(
+                name=name,
+                policies=config_dict.get("policies", []),
+                severity=severity,
+                guidance=guidance,
+                rationale=rationale,
+                team_owner=team_owner,
+            )
 
         # Custom / Plugin contract initialization
         extra_kwargs = {

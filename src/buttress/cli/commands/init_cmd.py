@@ -127,9 +127,9 @@ def init_cmd(
             for pkg in packages
         ]
 
-    # Write configuration
-    with open(target_path, "wb") as f:
-        tomli_w.dump(config_dict, f)
+    # Write configuration atomically
+    from buttress.utils.atomic_write import atomic_write_toml
+    atomic_write_toml(target_path, config_dict)
 
     console.print(f"[bold green]✓ Successfully initialized Buttress configuration at {target_path}[/bold green]")
     console.print("Next steps:")

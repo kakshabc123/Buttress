@@ -292,8 +292,31 @@ class TestContractRegistry:
         assert isinstance(contract, ForbiddenContract)
         assert contract.name == "MyRule"
 
+    def test_registry_create_module_policy(self) -> None:
+        registry = ContractRegistry()
+        contract = registry.create_contract(
+            {
+                "name": "MyModulePolicy",
+                "type": "module_policy",
+                "policies": [
+                    {
+                        "path": "app.services",
+                        "depends_on": ["app.domain"],
+                        "cannot_depend_on": ["app.db"],
+                    }
+                ],
+            }
+        )
+        assert isinstance(contract, ModulePolicyContract)
+        assert contract.name == "MyModulePolicy"
+        assert len(contract.policies) == 1
+        assert contract.policies[0].path == "app.services"
+        assert contract.policies[0].depends_on == ("app.domain",)
+        assert contract.policies[0].cannot_depend_on == ("app.db",)
+
     def test_registry_unknown_type_raises_error(self) -> None:
         registry = ContractRegistry()
         with pytest.raises(UnknownContractTypeError):
             registry.create_contract({"name": "Bad", "type": "alien_contract"})
+
 

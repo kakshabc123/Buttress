@@ -360,3 +360,21 @@ class TestMutationSensitivity:
         # Conversely, ui -> core is allowed
         graph_ok = TestComplexGraphTopologies._create_graph([("ui.views", "core.engine")])
         assert len(contract.evaluate(graph_ok)) == 0
+
+    def test_security_traversal_error_structured_attributes(self, tmp_path: Path) -> None:
+        from buttress.server.security import verify_sandbox_path
+        from buttress.domain.exceptions import SecurityTraversalError
+
+        root = tmp_path / "sandbox"
+        root.mkdir()
+        outside = tmp_path / "outside.txt"
+        outside.write_text("secret", encoding="utf-8")
+
+        with pytest.raises(SecurityTraversalError) as exc_info:
+            verify_sandbox_path(outside, root)
+
+        err = exc_info.value
+        assert err.details["path"] == str(outside)
+        assert err.details["base_dir"] == str(root)
+        assert "attempts to traverse outside project root" in err.details["reason"]
+

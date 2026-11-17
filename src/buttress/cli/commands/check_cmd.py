@@ -171,7 +171,16 @@ def check_cmd(
             verbose=ctx.verbose,
         )
 
+    if output_file and not rendered_output:
+        if output_file.suffix == ".json":
+            rendered_output = report_service.format_json(display_findings, summary)
+        elif output_file.suffix == ".sarif":
+            rendered_output = report_service.format_sarif(display_findings)
+        else:
+            rendered_output = report_service.format_plain_text(display_findings)
+
     if output_file and rendered_output:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
         output_file.write_text(rendered_output, encoding="utf-8")
         console.print(f"Report exported to [green]{output_file}[/green]")
     elif rendered_output and output_format != "terminal":

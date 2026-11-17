@@ -271,3 +271,24 @@ def helper():
         assert not scan_result.graph.has_edge("demo.utils", "demo.domain")
         assert scan_result.graph.direct_dependencies("demo.domain") == {"demo.utils"}
 
+        # Verify that edge sites have relative file paths (not absolute)
+        edge = scan_result.graph.get_edge("demo.domain", "demo.utils")
+        assert edge is not None and len(edge.sites) > 0
+        loc_path = edge.sites[0].location.file_path
+        assert not loc_path.is_absolute()
+        assert loc_path.as_posix() == "src/demo/domain.py"
+
+    def test_extractor_dynamic_import_with_keyword_arg(self, tmp_path: Path) -> None:
+        code = """
+import importlib
+mod1 = importlib.import_module(name="pkg.kw_target")
+mod2 = importlib.import_module(name="pkg.sub.target")
+"""
+        py_file = tmp_path / "dynamic_kw.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        imports, _ = extract_source_imports(code, py_file, "pkg.dynamic_kw")
+        dynamic_targets = [i.target_module for i in imports if i.is_dynamic]
+        assert "pkg.kw_target" in dynamic_targets
+        assert "pkg.sub.target" in dynamic_targets
+

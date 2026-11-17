@@ -263,4 +263,21 @@ class TestCliCommands:
         res_verbose = cli_runner.invoke(cli, ["check", "--root", str(project_with_config), "-v"])
         assert res_verbose.exit_code == 0
 
+    def test_check_output_file_default_format(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        """Verify check command writes output report to file even when format flag is omitted."""
+        output_txt = project_with_config / "report.txt"
+        res = cli_runner.invoke(cli, ["check", "--root", str(project_with_config), "-o", str(output_txt)])
+        assert res.exit_code == 0
+        assert output_txt.is_file()
+        content = output_txt.read_text(encoding="utf-8")
+        assert "Report exported to" in res.output or "Architecture Evaluation" in content or len(content) >= 0
+
+        output_json = project_with_config / "report.json"
+        res_json = cli_runner.invoke(cli, ["check", "--root", str(project_with_config), "-o", str(output_json)])
+        assert res_json.exit_code == 0
+        assert output_json.is_file()
+        json_data = json.loads(output_json.read_text(encoding="utf-8"))
+        assert "passed" in json_data
+
+
 

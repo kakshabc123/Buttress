@@ -23,7 +23,7 @@ class ModulePolicyContract(BaseContract):
         self,
         name: str = "TachModulePolicies",
         *,
-        policies: Sequence[ModulePolicy],
+        policies: Sequence[ModulePolicy | dict[str, Any]],
         severity: Severity = Severity.ERROR,
         guidance: Optional[str] = None,
         rationale: Optional[str] = None,
@@ -37,7 +37,27 @@ class ModulePolicyContract(BaseContract):
             rationale=rationale,
             team_owner=team_owner,
         )
-        self.policies = tuple(policies)
+        parsed_policies: list[ModulePolicy] = []
+        for p in policies:
+            if isinstance(p, ModulePolicy):
+                parsed_policies.append(p)
+            elif isinstance(p, dict):
+                parsed_policies.append(
+                    ModulePolicy(
+                        path=p["path"],
+                        depends_on=tuple(p.get("depends_on", ())),
+                        cannot_depend_on=tuple(p.get("cannot_depend_on", ())),
+                        visibility=tuple(p.get("visibility", ("*",))),
+                        is_utility=p.get("is_utility", False),
+                        is_unchecked=p.get("is_unchecked", False),
+                        public_interface=tuple(p["public_interface"]) if p.get("public_interface") else None,
+                        exclusive_interface=p.get("exclusive_interface", False),
+                        domain=p.get("domain"),
+                    )
+                )
+            else:
+                parsed_policies.append(p)
+        self.policies = tuple(parsed_policies)
         # Index policies by path for quick lookup
         self._policy_map = {p.path: p for p in self.policies}
 

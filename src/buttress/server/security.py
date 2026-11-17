@@ -68,5 +68,7 @@ def verify_sandbox_path(target_path: Path, project_root: Path) -> Path:
         return resolved_target
     except ValueError:
         raise SecurityTraversalError(
-            f"Access denied: Path '{target_path}' attempts to traverse outside project root '{project_root}'."
+            path=str(target_path),
+            base_dir=str(project_root),
+            reason=f"Path '{target_path}' attempts to traverse outside project root '{project_root}'.",
         )
