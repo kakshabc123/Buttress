@@ -150,11 +150,19 @@ class ContractService:
                 elapsed = time.time() - t0
                 c_name = getattr(contract, "name", "UnnamedContract")
                 c_type = getattr(contract, "contract_type", "custom")
-                import traceback
+                import logging
                 from pathlib import Path
                 from buttress.domain.finding import Finding, Severity, SourceLocation, compute_finding_fingerprint
 
-                tb_str = traceback.format_exc()
+                logger = logging.getLogger("buttress.contracts")
+                logger.debug(
+                    "Contract '%s' (%s) evaluation failed with unhandled exception: %s",
+                    c_name,
+                    c_type,
+                    exc,
+                    exc_info=True,
+                )
+
                 fp = compute_finding_fingerprint(
                     rule_name=c_name,
                     contract_type=c_type,
@@ -168,10 +176,10 @@ class ContractService:
                     rule_name=c_name,
                     contract_type=c_type,
                     severity=Severity.ERROR,
-                    message=f"Contract evaluation crashed with unhandled exception: {exc}\n{tb_str}",
+                    message=f"Contract evaluation crashed with unhandled exception: {type(exc).__name__}: {exc}",
                     location=SourceLocation(file_path=Path("buttress.toml"), line=1, column=1),
                     fingerprint=fp,
-                    guidance=f"Fix runtime error in contract '{c_name}': {exc}",
+                    guidance=f"Fix runtime error in contract '{c_name}': {type(exc).__name__}: {exc}",
                 )
                 res = ContractResult(
                     contract_name=c_name,

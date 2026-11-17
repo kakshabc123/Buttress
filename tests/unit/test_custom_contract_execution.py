@@ -102,6 +102,9 @@ def test_resilient_evaluation_boundary_catches_unhandled_crash() -> None:
     assert len(crash_res.findings) == 1
     assert "Simulated unhandled defect" in crash_res.findings[0].message
     assert "ZeroDivisionError" in crash_res.findings[0].message
+    # Verify no raw traceback or internal file paths leak into user-facing message
+    assert "Traceback (most recent call last):" not in crash_res.findings[0].message
+    assert "File \"" not in crash_res.findings[0].message
 
     # Passing contract was still evaluated successfully!
     pass_res = summary.results[1]
