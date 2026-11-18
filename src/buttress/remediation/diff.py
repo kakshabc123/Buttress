@@ -45,3 +45,19 @@ class DiffGenerator:
             added_lines=added,
             removed_lines=removed,
         )
+
+    @classmethod
+    def generate_diff(
+        cls,
+        original: str,
+        modified: str,
+        file_path: str = "file.py",
+        context_lines: int = 3,
+    ) -> str:
+        """Convenience method returning the unified diff string."""
+        return cls.compute_diff(
+            file_path=file_path,
+            original_content=original,
+            modified_content=modified,
+            context_lines=context_lines,
+        ).unified_diff

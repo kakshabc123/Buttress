@@ -45,7 +45,7 @@ class RemediationService:
         transaction_manager: Optional[TransactionManager] = None,
         project_root: Optional[Path] = None,
     ) -> None:
-        self.registry = registry or RemediationRuleRegistry()
+        self.registry = registry or RemediationRuleRegistry(discover_entrypoints=True)
         self.register_builtin_rules()
 
         root = project_root or Path(".")
