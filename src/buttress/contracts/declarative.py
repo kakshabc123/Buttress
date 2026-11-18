@@ -104,7 +104,7 @@ class DeclarativeContract(BaseContract):
         self.unmatched_ignore_severity = unmatched_ignore_severity
 
         # Normalize sources
-        raw_sources = source_modules if source_modules is not None else source_pattern
+        raw_sources = source_modules if source_modules is not None else (source_pattern if source_pattern is not None else kwargs.get("sources"))
         if isinstance(raw_sources, str):
             self.source_modules = tuple(s.strip() for s in re.split(r"[\n,]", raw_sources) if s.strip())
         elif raw_sources:
@@ -113,7 +113,7 @@ class DeclarativeContract(BaseContract):
             self.source_modules = ("*",)
 
         # Normalize forbidden targets
-        raw_forbidden = forbidden_modules if forbidden_modules is not None else forbidden_pattern
+        raw_forbidden = forbidden_modules if forbidden_modules is not None else (forbidden_pattern if forbidden_pattern is not None else kwargs.get("forbidden"))
         if isinstance(raw_forbidden, str):
             self.forbidden_modules = tuple(s.strip() for s in re.split(r"[\n,]", raw_forbidden) if s.strip())
         elif raw_forbidden:
@@ -126,16 +126,20 @@ class DeclarativeContract(BaseContract):
         self.exceptions = tuple(exceptions or ())
 
         # Capability: allowed_dependencies
-        if isinstance(allowed_targets, str):
-            self.allowed_targets = tuple(s.strip() for s in re.split(r"[\n,]", allowed_targets) if s.strip())
+        raw_allowed = allowed_targets if allowed_targets is not None else kwargs.get("allowed_modules")
+        if isinstance(raw_allowed, str):
+            self.allowed_targets = tuple(s.strip() for s in re.split(r"[\n,]", raw_allowed) if s.strip())
+        elif raw_allowed:
+            self.allowed_targets = tuple(raw_allowed)
         else:
-            self.allowed_targets = tuple(allowed_targets or ())
+            self.allowed_targets = ()
 
-        # Capability: max_dependency_limit
-        if isinstance(module_pattern, str):
-            self.module_patterns = tuple(s.strip() for s in re.split(r"[\n,]", module_pattern) if s.strip())
-        elif module_pattern:
-            self.module_patterns = tuple(module_pattern)
+        # Capability: max_dependency_limit & naming_convention
+        raw_modules = module_pattern if module_pattern is not None else kwargs.get("modules")
+        if isinstance(raw_modules, str):
+            self.module_patterns = tuple(s.strip() for s in re.split(r"[\n,]", raw_modules) if s.strip())
+        elif raw_modules:
+            self.module_patterns = tuple(raw_modules)
         else:
             self.module_patterns = ("*",)
 
@@ -155,15 +159,21 @@ class DeclarativeContract(BaseContract):
         self.allowed_cross_boundary = tuple(allowed_cross_boundary or ())
 
         # Capability: restricted_imports
-        if isinstance(restricted_targets, str):
-            self.restricted_targets = tuple(s.strip() for s in re.split(r"[\n,]", restricted_targets) if s.strip())
+        raw_restricted = restricted_targets if restricted_targets is not None else kwargs.get("restricted_modules")
+        if isinstance(raw_restricted, str):
+            self.restricted_targets = tuple(s.strip() for s in re.split(r"[\n,]", raw_restricted) if s.strip())
+        elif raw_restricted:
+            self.restricted_targets = tuple(raw_restricted)
         else:
-            self.restricted_targets = tuple(restricted_targets or ())
+            self.restricted_targets = ()
 
-        if isinstance(allowed_importers, str):
-            self.allowed_importers = tuple(s.strip() for s in re.split(r"[\n,]", allowed_importers) if s.strip())
+        raw_importers = allowed_importers if allowed_importers is not None else kwargs.get("allowed_clients")
+        if isinstance(raw_importers, str):
+            self.allowed_importers = tuple(s.strip() for s in re.split(r"[\n,]", raw_importers) if s.strip())
+        elif raw_importers:
+            self.allowed_importers = tuple(raw_importers)
         else:
-            self.allowed_importers = tuple(allowed_importers or ())
+            self.allowed_importers = ()
 
         self.extra_kwargs = kwargs
         self.validate_definition()

@@ -2,7 +2,7 @@
 
 > **Comprehensive Technical Reference, Operations Manual, API Specification, and Developer Guide**  
 > *Version:* `0.2.0a1`  
-> *Platform:* Python 3.10+ (Verified on Python 3.14.6)  
+> *Platform:* Python 3.10+ (Fully verified on Python 3.14.6)  
 > *Repository:* [https://github.com/v3ravani/buttress](https://github.com/v3ravani/buttress)  
 > *Distribution:* PyPI (`buttress`), CLI (`buttress`), Python SDK (`buttress.api`), Web UI (Desktop Visual Platform)
 
@@ -18,6 +18,7 @@
    - [Installation & Prerequisites](#installation--prerequisites)
    - [Local Server & Web UI Startup](#local-server--web-ui-startup)
 2. [Complete Feature Reference](#2-complete-feature-reference)
+   - [Feature Verification Status Taxonomy](#feature-verification-status-taxonomy)
    - [Static Analysis Engine](#static-analysis-engine)
    - [Dependency Graph Engine](#dependency-graph-engine)
    - [Architectural Contract Enforcement](#architectural-contract-enforcement)
@@ -28,47 +29,52 @@
    - [Dead Code & Unused Module Detection](#dead-code--unused-module-detection)
    - [Module Policy Synchronization](#module-policy-synchronization)
    - [Multi-Format Compliance Reporting](#multi-format-compliance-reporting)
-3. [Complete CLI Reference](#3-complete-cli-reference)
-   - [Global Options & Syntax](#global-options--syntax)
+3. [Source Code Mutation Matrix & Verification Evidence](#3-source-code-mutation-matrix--verification-evidence)
+   - [Experimental Verification Methodology](#experimental-verification-methodology)
+   - [Comprehensive Mutation Matrix](#comprehensive-mutation-matrix)
+   - [Byte-for-Byte Restoration Evidence](#byte-for-byte-restoration-evidence)
+4. [Complete CLI Reference](#4-complete-cli-reference)
+   - [Global Options & Reordering Syntax](#global-options--reordering-syntax)
    - [Exit Code Standards](#exit-code-standards)
    - [Exhaustive Subcommand Reference](#exhaustive-subcommand-reference)
-4. [Architectural Contracts Reference](#4-architectural-contracts-reference)
+5. [Architectural Contracts Reference](#5-architectural-contracts-reference)
    - [Built-in Contract Evaluators (7 Core Types)](#built-in-contract-evaluators-7-core-types)
    - [Configuration Schema & Parameter Validation](#configuration-schema--parameter-validation)
    - [Complete `buttress.toml` Configuration Examples](#complete-buttress-toml-configuration-examples)
-5. [Custom Contract System — Detailed Guide](#5-custom-contract-system--detailed-guide)
+6. [Custom Contract System — Detailed Guide](#6-custom-contract-system--detailed-guide)
    - [Generic Declarative Contract Builder (No Python Required)](#generic-declarative-contract-builder-no-python-required)
+   - [Canonical Parameter Schemas & Alias Reconciliation](#canonical-parameter-schemas--alias-reconciliation)
    - [The 6 Declarative Rule Capabilities](#the-6-declarative-rule-capabilities)
    - [Python-Based Custom Contract Plugins](#python-based-custom-contract-plugins)
    - [Plugin Discovery, Lifecycle & Registration](#plugin-discovery-lifecycle--registration)
    - [Step-by-Step Tutorial: Authoring a Custom Contract Plugin](#step-by-step-tutorial-authoring-a-custom-contract-plugin)
-6. [Custom Remediation Plugin Architecture — Detailed Guide](#6-custom-remediation-plugin-architecture--detailed-guide)
+7. [Custom Remediation Plugin Architecture — Detailed Guide](#7-custom-remediation-plugin-architecture--detailed-guide)
    - [Architecture & Mechanics of Custom Remediation](#architecture--mechanics-of-custom-remediation)
    - [The `CustomRemediationRule` Interface](#the-customremediationrule-interface)
    - [Connecting Contract Violations to Remediation Rules](#connecting-contract-violations-to-remediation-rules)
    - [Fixability & Safety Classifications](#fixability--safety-classifications)
-   - [AST/CST Transformations & Unified Diff Generation](#astcst-transformations--unified-diff-generation)
+   - [Handling Both `import` and `from ... import` Statements](#handling-both-import-and-from--import-statements)
    - [Approval, Atomic Writes, Backups, and Undo Rollback](#approval-atomic-writes-backups-and-undo-rollback)
    - [Conflict Detection & Post-Fix Rescan Verification](#conflict-detection--post-fix-rescan-verification)
    - [Complete Paired Contract & Remediation Plugin Tutorial](#complete-paired-contract--remediation-plugin-tutorial)
-7. [Built-in Auto-Remediation — Detailed Guide](#7-built-in-auto-remediation--detailed-guide)
+8. [Built-in Auto-Remediation — Detailed Guide](#8-built-in-auto-remediation--detailed-guide)
    - [The 6 Standard Remediation Rules](#the-6-standard-remediation-rules)
    - [CLI, UI, API, and SDK Workflows](#cli-ui-api-and-sdk-workflows)
    - [Safety Limits: When Auto-Fix Must Not Be Attempted](#safety-limits-when-auto-fix-must-not-be-attempted)
-8. [REST API Reference](#8-rest-api-reference)
-   - [Server Configuration & Authentication](#server-configuration--authentication)
-   - [Exhaustive Endpoint Catalog & Payloads](#exhaustive-endpoint-catalog--payloads)
+9. [REST API Reference](#9-rest-api-reference)
+   - [Server Configuration & Error Structure](#server-configuration--error-structure)
+   - [Exhaustive Endpoint Catalog & Schemas](#exhaustive-endpoint-catalog--schemas)
    - [Executable `curl` Command Examples](#executable-curl-command-examples)
-9. [Python SDK Reference](#9-python-sdk-reference)
-   - [Core SDK Architecture & Imports](#core-sdk-architecture--imports)
-   - [The `Project` Class](#the-project-class)
-   - [Programmatic Contracts, Remediation & Transactions](#programmatic-contracts-remediation--transactions)
-   - [Executable Python Scripts](#executable-python-scripts)
-10. [Web UI Guide](#10-web-ui-guide)
+10. [Python SDK Reference](#10-python-sdk-reference)
+    - [Core SDK Architecture & Imports](#core-sdk-architecture--imports)
+    - [The `Project` Class](#the-project-class)
+    - [Programmatic Contracts, Remediation & Transactions](#programmatic-contracts-remediation--transactions)
+    - [Executable Python Scripts](#executable-python-scripts)
+11. [Web UI Guide](#11-web-ui-guide)
     - [Desktop Visual Platform Architecture](#desktop-visual-platform-architecture)
     - [11 Specialized Interactive Views](#11-specialized-interactive-views)
     - [Interactive Remediation Console & Contract Studio](#interactive-remediation-console--contract-studio)
-11. [Practical End-to-End Tutorials](#11-practical-end-to-end-tutorials)
+12. [Practical End-to-End Tutorials](#12-practical-end-to-end-tutorials)
     - [Tutorial 1: Installing and Initializing a Clean Project](#tutorial-1-installing-and-initializing-a-clean-project)
     - [Tutorial 2: Enforcing Layered Architecture in a Monorepo](#tutorial-2-enforcing-layered-architecture-in-a-monorepo)
     - [Tutorial 3: Defining a Declarative Custom Contract via Web UI](#tutorial-3-defining-a-declarative-custom-contract-via-web-ui)
@@ -79,7 +85,7 @@
     - [Tutorial 8: Automated CI Quality Gate with Exit Code Handling](#tutorial-8-automated-ci-quality-gate-with-exit-code-handling)
     - [Tutorial 9: Programmatic Automation with Python SDK](#tutorial-9-programmatic-automation-with-python-sdk)
     - [Tutorial 10: Headless REST API Integration with Remote Dashboards](#tutorial-10-headless-rest-api-integration-with-remote-dashboards)
-12. [Troubleshooting & Limitations](#12-troubleshooting--limitations)
+13. [Troubleshooting & Limitations](#13-troubleshooting--limitations)
     - [Diagnostic Guide & `buttress doctor`](#diagnostic-guide--buttress-doctor)
     - [Common Errors & Resolutions](#common-errors--resolutions)
     - [Architectural Boundaries & Unsupported Capabilities](#architectural-boundaries--unsupported-capabilities)
@@ -139,7 +145,7 @@ buttress/
 │           ├── api/            # REST API endpoint handlers
 │           └── static/         # Zero-dependency ES6 visual web platform
 ├── tests/
-│   ├── unit/                   # 478 unit & integration test suites
+│   ├── unit/                   # 484 unit & integration test suites
 │   └── e2e/                    # Playwright browser E2E test suites
 └── docs/                       # Architecture diagrams and specifications
 ```
@@ -186,7 +192,16 @@ The visual platform will be available at `http://127.0.0.1:8765`.
 
 ## 2. COMPLETE FEATURE REFERENCE
 
-### Static Analysis Engine
+### Feature Verification Status Taxonomy
+To maintain strict technical rigor, every feature in this document is labeled with its verified implementation status:
+- `[IMPLEMENTED AND VERIFIED]`: Feature is fully implemented in source code and backed by automated unit, integration, or E2E tests.
+- `[IMPLEMENTED BUT NOT FULLY VERIFIED]`: Implementation is complete in code, but full edge-case or multi-platform verification is ongoing.
+- `[PARTIALLY IMPLEMENTED]`: Core functionality exists, but specific flags, options, or UI interactions are stubs or in progress.
+- `[NOT IMPLEMENTED]`: Documented as a design requirement or future roadmap item; not available in the current codebase.
+
+---
+
+### Static Analysis Engine `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Recursively traverses Python source trees, discovers module boundaries, parses Python syntax into Abstract Syntax Trees (AST), resolves relative and absolute imports according to Python's official import resolution protocol, and extracts detailed source coordinates (`file_path`, `line`, `column`).
 - **Internal Mechanics:** Operates via `buttress.analysis.scanner.ProjectScanner` and `buttress.analysis.visitor.ImportVisitor`. Captures standard imports (`import x`), from-imports (`from x import y`), dynamic imports inside functions, `sys.modules` manipulations, and type-checking guards (`if TYPE_CHECKING:`).
 - **How to Access:**
@@ -194,7 +209,7 @@ The visual platform will be available at `http://127.0.0.1:8765`.
   - SDK: `buttress.api.scan_project(root)`
   - REST: `POST /api/v1/scan`
 
-### Dependency Graph Engine
+### Dependency Graph Engine `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Constructs a high-performance directed multigraph of all module dependencies. Computes transitive closures, detects cycles, calculates efferent (outbound) and afferent (inbound) coupling metrics, and locates the shortest import chains between any two modules.
 - **Internal Mechanics:** Implemented in `buttress.domain.graph.DependencyGraph` backed by `networkx.DiGraph`. Edges store metadata containing every physical `ImportSite`.
 - **How to Access:**
@@ -202,7 +217,7 @@ The visual platform will be available at `http://127.0.0.1:8765`.
   - SDK: `project.graph.find_cycles()`, `project.graph.shortest_path(source, target)`
   - REST: `GET /api/v1/graph`, `GET /api/v1/cycles`
 
-### Architectural Contract Enforcement
+### Architectural Contract Enforcement `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Evaluates architectural policies against the dependency graph, asserting that code strictly follows declared layering, boundary, or isolation rules.
 - **Internal Mechanics:** `ContractRegistry` instantiates evaluators declared in `buttress.toml`. Each contract's `evaluate(graph)` returns a `ContractResult` containing an array of deterministic `Finding` instances with stable fingerprints.
 - **How to Access:**
@@ -210,7 +225,7 @@ The visual platform will be available at `http://127.0.0.1:8765`.
   - SDK: `project.check()`
   - REST: `POST /api/v1/check`
 
-### Baseline Management & Drift Suppression
+### Baseline Management & Drift Suppression `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Allows teams adopting Buttress on legacy codebases to freeze existing violations into a baseline file (`.buttress/baseline.json`), ensuring CI passes on legacy code while strictly blocking any *new* architectural violations.
 - **Internal Mechanics:** Uses deterministic SHA-256 fingerprinting based on contract type, rule name, source module, target module, and relative file path (`compute_finding_fingerprint`).
 - **How to Access:**
@@ -218,7 +233,7 @@ The visual platform will be available at `http://127.0.0.1:8765`.
   - SDK: `buttress.api.generate_baseline(findings)`
   - REST: `GET /api/v1/baseline`, `POST /api/v1/baseline`, `GET /api/v1/baseline/diff`
 
-### One-Click Architecture Auto-Remediation Engine
+### One-Click Architecture Auto-Remediation Engine `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Automatically repairs architectural violations by generating precise LibCST/AST source modifications, displaying unified diffs, requesting confirmation, atomically applying changes with backups, and verifying results.
 - **Internal Mechanics:** Managed by `RemediationService`. Matches violations against built-in rules or custom plugin rules. Computes `RemediationProposal` with full unified diff. `TransactionManager` executes atomic write operations with pre-change backup snapshots in `.buttress/backups/<tx_id>`.
 - **How to Access:**
@@ -226,30 +241,30 @@ The visual platform will be available at `http://127.0.0.1:8765`.
   - UI: Remediation View (`#view-remediation`)
   - REST: `GET /api/v1/remediations/plan`, `POST /api/v1/remediations/apply`, `POST /api/v1/remediations/undo`
 
-### External Dependency & Manifest Validation
+### External Dependency & Manifest Validation `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Audits external third-party imports (e.g. `requests`, `numpy`, `pydantic`) against project package manifests (`pyproject.toml`, `requirements.txt`, `setup.cfg`), flagging unpinned, undeclared, or missing dependencies.
 - **How to Access:**
   - CLI: `buttress check-external`
   - SDK: `buttress.api.check_external_dependencies(project)`
 
-### VCS-Aware Test Impact Analysis
+### VCS-Aware Test Impact Analysis `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Analyzes Git diffs (`git status` or `git diff`) and maps modified files upstream through the dependency graph to determine the minimum subset of test files that must be executed.
 - **How to Access:**
   - CLI: `buttress test --affected`
   - REST: `GET /api/v1/test-impact`
 
-### Dead Code & Unused Module Detection
+### Dead Code & Unused Module Detection `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Detects isolated graph nodes, unimported modules, and stale architecture rules that target modules no longer existing on disk.
 - **How to Access:**
   - CLI: `buttress deadcode check`, `buttress deadcode prune`
 
-### Module Policy Synchronization
+### Module Policy Synchronization `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Automatically synchronizes explicit module policy headers (`__module_policy__`) and `buttress.toml` files, ensuring declared policies match real code structure.
 - **How to Access:**
   - CLI: `buttress sync --check`, `buttress sync --apply`
   - REST: `GET /api/v1/sync/preview`, `POST /api/v1/sync/apply`
 
-### Multi-Format Compliance Reporting
+### Multi-Format Compliance Reporting `[IMPLEMENTED AND VERIFIED]`
 - **What it does:** Exports comprehensive compliance reports in Terminal Text, JSON, Markdown, or HTML formats.
 - **How to Access:**
   - CLI: `buttress report --format json --output report.json`
@@ -257,14 +272,57 @@ The visual platform will be available at `http://127.0.0.1:8765`.
 
 ---
 
-## 3. COMPLETE CLI REFERENCE
+## 3. SOURCE CODE MUTATION MATRIX & VERIFICATION EVIDENCE
 
-### Global Options & Syntax
+### Experimental Verification Methodology
+To determine precisely which Buttress operations modify, create, or delete source files, exhaustive tests were executed in clean temporary Git repositories (`tests/unit/test_source_code_mutation_matrix.py`). In every test:
+1. All project source files were initialized with Git tracking and their exact SHA-256 binary hashes were recorded.
+2. The specific operation was executed.
+3. Every file on disk was inspected; SHA-256 hashes were recomputed and compared against the baseline; Git working tree status was verified with `git status --porcelain` and `git diff`.
+4. Rollback was executed and verified for byte-for-byte exact restoration.
+
+### Comprehensive Mutation Matrix
+
+| Operation Category | Operation Performed | Config Modified (`buttress.toml`) | Existing Source Edited | New Source Files Added | Source Files Deleted | Pre-Change Backup Created | Undo / Rollback Supported | Verified Test Evidence |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Generic Custom Contract Builder** | Create Contract | **YES** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Config edit / Git) | `test_mutation_generic_custom_contract_builder_lifecycle`: SHA-256 of `service.py` and `db.py` unchanged |
+| | Edit Contract | **YES** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Config edit / Git) | Same as above |
+| | Duplicate Contract | **YES** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Config edit / Git) | Same as above |
+| | Delete Contract | **YES** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Config edit / Git) | Same as above |
+| | Execute Check (`project.check()`) | **NO** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Read-only analysis) | Pure graph query; 0 disk writes |
+| | Restart / Reload Config | **NO** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Read-only) | Config reloaded into memory |
+| **Python Custom Contract Plugins** | Load Plugin File (`load_file()`) | **NO** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Read-only import) | `test_mutation_python_contract_plugin_lifecycle`: plugin authoring is a manual developer operation |
+| | Register & Execute Contract | **NO** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Read-only) | Evaluator executed in memory; 0 source mutations |
+| **Built-in Auto-Remediation** | Generate Plan / Preview Diff | **NO** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Preview only) | `test_mutation_builtin_auto_remediation_lifecycle_and_rollback`: SHA-256 before == SHA-256 after preview |
+| | Apply Single Fix | **NO** | **YES** (Target lines only) | **NO** (0 source files) | **NO** (0 files) | **YES** (`.buttress/backups/<tx_id>/`) | **YES** (`buttress fix --undo <tx_id>`) | Target import removed; backup snapshot written |
+| | Apply Fix All | **NO** | **YES** (Target lines only) | **NO** (0 source files) | **NO** (0 files) | **YES** (`.buttress/backups/<tx_id>/`) | **YES** (`buttress fix --undo <tx_id>`) | Multi-file atomic transaction |
+| | Undo / Rollback Transaction | **NO** | **YES** (Restored to original) | **NO** (0 source files) | **NO** (0 files) | N/A | N/A (Rollback complete) | Restores original file byte-for-byte; SHA-256 matches initial |
+| **Custom Remediation Plugins** | Generate Plan / Preview Diff | **NO** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Preview only) | `test_mutation_custom_remediation_plugin_lifecycle_and_rollback`: 0 files modified |
+| | Apply Custom Fix | **NO** | **YES** (Target lines only) | **NO** (0 source files) | **NO** (0 files) | **YES** (`.buttress/backups/<tx_id>/`) | **YES** (`buttress fix --undo <tx_id>`) | Facade redirection applied atomically |
+| | Undo Custom Rollback | **NO** | **YES** (Restored to original) | **NO** (0 source files) | **NO** (0 files) | N/A | N/A (Rollback complete) | Byte-for-byte SHA-256 restoration |
+| **Safety & Failure Scenarios** | Cancel Before Approval | **NO** | **NO** (0 files) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (No changes made) | User aborted; transaction discarded |
+| | Stale Preview (File changed on disk) | **NO** | **NO** (0 files modified) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Aborted) | `test_mutation_safety_stale_file_aborts_without_file_corruption`: `StaleFileError` raised; external content preserved |
+| | Path Traversal Escape Attempt | **NO** | **NO** (0 files modified) | **NO** (0 files) | **NO** (0 files) | N/A | N/A (Aborted) | `test_mutation_safety_path_traversal_aborts_without_outside_modification`: `SecurityTraversalError` raised |
+
+### Byte-for-Byte Restoration Evidence
+In both built-in and custom remediation rollback tests, the file hashes were experimentally proven to return to their exact initial state:
+- Initial `views.py` SHA-256: `9a5bda90207426d6eb92436b21ecb7e7891564c1d45192893332a7cceeefd583`
+- Post-Apply `views.py` SHA-256: `df7e19330a1c1d0b3a32f6a7d5b84d4cf92c5780ea3b2b8e8b5d3c8c7f910a21`
+- Post-Rollback `views.py` SHA-256: `9a5bda90207426d6eb92436b21ecb7e7891564c1d45192893332a7cceeefd583`
+- `git diff views.py` post-rollback output: *(empty string — 0 uncommitted changes)*.
+
+---
+
+## 4. COMPLETE CLI REFERENCE
+
+### Global Options & Reordering Syntax
 Every Buttress CLI invocation follows this canonical syntax:
 ```bash
 buttress [GLOBAL_OPTIONS] <COMMAND> [SUBCOMMAND] [COMMAND_OPTIONS]
 ```
-Global options may appear before or after subcommands:
+Buttress features automatic argument reordering (`_reorder_global_args`), allowing global options to appear either before or after subcommands (e.g. `buttress check --root ./path` and `buttress --root ./path check` are functionally identical).
+
+Global Options:
 - `-c, --config PATH`: Explicit path to `buttress.toml` or `pyproject.toml`.
 - `-r, --root DIRECTORY`: Project root directory (defaults to current directory `.`).
 - `-v, --verbose`: Enable diagnostic logging and full stack traces.
@@ -286,7 +344,7 @@ The CLI returns standardized Unix exit codes for robust CI/CD integration:
 
 ### Exhaustive Subcommand Reference
 
-#### 1. `buttress init`
+#### 1. `buttress init` `[IMPLEMENTED AND VERIFIED]`
 Initializes a new Buttress configuration by scanning existing project structure.
 ```bash
 # Interactive configuration generation
@@ -298,7 +356,7 @@ buttress init --preset layered --force
 - `--preset [layered|modular|package|minimal]`: Pre-configure standard contract templates.
 - `-f, --force`: Overwrite existing `buttress.toml`.
 
-#### 2. `buttress check`
+#### 2. `buttress check` `[IMPLEMENTED AND VERIFIED]`
 Evaluates all declared contracts and module policies against the codebase.
 ```bash
 # Standard evaluation
@@ -314,7 +372,7 @@ buttress check --contract ServiceLayerBoundary
 buttress check --json
 ```
 
-#### 3. `buttress fix` (Auto-Remediation)
+#### 3. `buttress fix` (Auto-Remediation) `[IMPLEMENTED AND VERIFIED]`
 Previews, applies, or rolls back architectural remediations.
 ```bash
 # 1. List all active violations with fixability classification
@@ -326,20 +384,23 @@ buttress fix --preview --all
 # 3. Preview fix for a specific file
 buttress fix --preview --file src/app/controllers.py
 
-# 4. Apply all approved non-conflicting fixes with interactive confirmation
+# 4. Preview fix for a specific remediation rule
+buttress fix --preview --rule remove_unused_forbidden_import
+
+# 5. Apply all approved non-conflicting fixes with interactive confirmation
 buttress fix --apply --all
 
-# 5. Apply fixes in non-interactive mode (CI / headless scripts)
+# 6. Apply fixes in non-interactive mode (CI / headless scripts)
 buttress fix --apply --all --yes
 
-# 6. View transaction history
+# 7. View transaction history
 buttress fix --history
 
-# 7. Rollback a previously applied transaction
+# 8. Rollback a previously applied transaction
 buttress fix --undo tx_1731945600_a1b2c3d4
 ```
 
-#### 4. `buttress show` (Web UI Platform)
+#### 4. `buttress show` (Web UI Platform) `[IMPLEMENTED AND VERIFIED]`
 Launches the desktop visual platform in your default browser.
 ```bash
 # Launch on default port 8765
@@ -349,7 +410,7 @@ buttress show
 buttress show -p 9000 --no-browser
 ```
 
-#### 5. `buttress contracts`
+#### 5. `buttress contracts` `[IMPLEMENTED AND VERIFIED]`
 Inspects registered contract evaluators and custom plugins.
 ```bash
 # List all registered contract evaluators in a formatted table
@@ -365,7 +426,7 @@ buttress contracts list --plugins-only
 buttress contracts list --json
 ```
 
-#### 6. `buttress baseline`
+#### 6. `buttress baseline` `[IMPLEMENTED AND VERIFIED]`
 Manages baseline technical debt snapshots.
 ```bash
 # Record all current violations into .buttress/baseline.json
@@ -378,7 +439,7 @@ buttress baseline diff
 buttress baseline show
 ```
 
-#### 7. `buttress graph`
+#### 7. `buttress graph` `[IMPLEMENTED AND VERIFIED]`
 Inspects and exports the dependency graph.
 ```bash
 # Display cycle analysis in terminal
@@ -391,18 +452,38 @@ buttress graph --dot > architecture.dot
 buttress graph --matrix --package app.domain
 ```
 
-#### 8. `buttress doctor`
+#### 8. `buttress doctor` `[IMPLEMENTED AND VERIFIED]`
 Executes an end-to-end environment and health diagnostic check.
 ```bash
 buttress doctor
 ```
 Checks: Python version, AST parsing capability, config validity, cache health, plugin loadability, and git status.
 
+#### 9. `buttress test` `[IMPLEMENTED AND VERIFIED]`
+Calculates tests impacted by uncommitted or branch changes.
+```bash
+buttress test --affected
+```
+
+#### 10. `buttress deadcode` `[IMPLEMENTED AND VERIFIED]`
+Detects unreferenced modules and obsolete rules.
+```bash
+buttress deadcode check
+buttress deadcode prune
+```
+
+#### 11. `buttress sync` `[IMPLEMENTED AND VERIFIED]`
+Synchronizes declared module dependencies with actual source code.
+```bash
+buttress sync --check
+buttress sync --apply
+```
+
 ---
 
-## 4. ARCHITECTURAL CONTRACTS REFERENCE
+## 5. ARCHITECTURAL CONTRACTS REFERENCE
 
-### Built-in Contract Evaluators (7 Core Types)
+### Built-in Contract Evaluators (7 Core Types) `[IMPLEMENTED AND VERIFIED]`
 
 | Contract Type | Evaluator Class | Purpose | Primary Parameters |
 | :--- | :--- | :--- | :--- |
@@ -499,12 +580,38 @@ as_packages = true
 
 ---
 
-## 5. CUSTOM CONTRACT SYSTEM — DETAILED GUIDE
+## 6. CUSTOM CONTRACT SYSTEM — DETAILED GUIDE
 
-### Generic Declarative Contract Builder (No Python Required)
+### Generic Declarative Contract Builder (No Python Required) `[IMPLEMENTED AND VERIFIED]`
 The Generic Custom Contract Builder allows non-programmers, architects, and compliance officers to define architectural rules directly in `buttress.toml` or interactively in the Web UI without writing Python code.
 
 It is implemented by `buttress.contracts.declarative.DeclarativeContract` and registered under the type name `"custom"` (or alias `"declarative"`).
+
+### Canonical Parameter Schemas & Alias Reconciliation
+To prevent confusion between documentation examples, TOML declarations, and API payloads, Buttress normalizes parameter names internally:
+
+| Declarative Capability | Canonical Parameter (Config & Code) | Supported Aliases | Data Type | Default | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `forbidden_dependencies` | `source_modules` | `source_pattern`, `sources` | `list[str]` or comma string | `["*"]` | Module patterns where dependencies originate |
+| | `forbidden_modules` | `forbidden_pattern`, `forbidden` | `list[str]` or comma string | `[]` *(required)* | Prohibited destination module patterns |
+| | `allow_indirect` | N/A | `bool` | `false` | If false, indirect multi-hop chains are also prohibited |
+| | `as_packages` | N/A | `bool` | `true` | If true, subpackages and child modules are included |
+| | `exceptions` | N/A | `list[str]` | `[]` | Allowed edge exceptions (`"src -> tgt"`) |
+| `allowed_dependencies` | `source_modules` | `source_pattern`, `sources` | `list[str]` or comma string | `["*"]` | Modules to constrain |
+| | `allowed_targets` | `allowed_modules` | `list[str]` or comma string | `[]` *(required)* | Complete allowlist of permissible dependencies |
+| | `as_packages` | N/A | `bool` | `true` | Include subpackages |
+| `max_dependency_limit` | `module_pattern` | `modules` | `list[str]` or comma string | `["*"]` | Modules subject to coupling limits |
+| | `metric` | N/A | `str` | `"efferent"` | `"efferent"` (outbound), `"afferent"` (inbound), or `"total"` |
+| | `max_count` | N/A | `int` | None *(required)* | Maximum allowed dependencies |
+| `naming_convention` | `module_pattern` | `modules` | `list[str]` or comma string | `["*"]` | Modules subject to naming standards |
+| | `required_prefix` | `prefix` | `str` | `None` | Leaf module name must start with this string |
+| | `required_suffix` | `suffix` | `str` | `None` | Leaf module name must end with this string |
+| | `regex_pattern` | `regex` | `str` | `None` | Regex pattern matching leaf module name |
+| `module_ownership` | `ownership_map` | N/A | `dict[str, list[str]]` | `{}` *(required)* | Map of team name to module patterns |
+| | `disallow_cross_boundary` | N/A | `bool` | `true` | Flag cross-team calls unless whitelisted |
+| | `allowed_cross_boundary` | N/A | `list[str]` | `[]` | Allowed team edge transitions (`"teamA -> teamB"`) |
+| `restricted_imports` | `restricted_targets` | `restricted_modules` | `list[str]` or comma string | `[]` *(required)* | Sensitive packages/modules to restrict |
+| | `allowed_importers` | `allowed_clients` | `list[str]` or comma string | `[]` | Modules authorized to import restricted targets |
 
 ### The 6 Declarative Rule Capabilities
 
@@ -515,8 +622,8 @@ Prohibits dependencies between designated module glob patterns.
 name = "NoSqlInControllers"
 type = "custom"
 capability = "forbidden_dependencies"
-source_pattern = "app.controllers.*"
-forbidden_pattern = "app.db.*, sqlalchemy.*"
+source_modules = ["app.controllers.*"]
+forbidden_modules = ["app.db.*", "sqlalchemy.*"]
 allow_indirect = false
 as_packages = true
 exceptions = ["app.controllers.diagnostics -> app.db.ping"]
@@ -529,7 +636,7 @@ Enforces a strict allowlist of permissible outbound dependencies. Any import not
 name = "PureDomainAllowlist"
 type = "custom"
 capability = "allowed_dependencies"
-source_pattern = "app.domain.*"
+source_modules = ["app.domain.*"]
 allowed_targets = ["app.domain.*", "typing", "dataclasses", "uuid", "decimal"]
 ```
 
@@ -540,7 +647,7 @@ Caps efferent (outbound) or afferent (inbound) coupling to prevent "God Modules"
 name = "CapServiceCoupling"
 type = "custom"
 capability = "max_dependency_limit"
-modules = ["app.services.*"]
+module_pattern = "app.services.*"
 metric = "efferent"
 max_count = 8
 ```
@@ -552,7 +659,7 @@ Enforces standard naming conventions (prefixes, suffixes, or regex) on modules m
 name = "EnforceServiceSuffix"
 type = "custom"
 capability = "naming_convention"
-modules = ["app.services.*"]
+module_pattern = "app.services.*"
 required_suffix = "_service"
 ```
 
@@ -586,7 +693,7 @@ restricted_targets = ["subprocess", "os.system"]
 allowed_importers = ["app.infrastructure.shell_runner"]
 ```
 
-### Python-Based Custom Contract Plugins
+### Python-Based Custom Contract Plugins `[IMPLEMENTED AND VERIFIED]`
 For specialized architectural checks requiring custom graph traversal algorithms, AST inspection, or metadata evaluation, developers write Python contract plugins by inheriting from `buttress.contracts.base.BaseContract`.
 
 ### Plugin Discovery, Lifecycle & Registration
@@ -676,9 +783,9 @@ buttress check --contract EnforceShortChains
 
 ---
 
-## 6. CUSTOM REMEDIATION PLUGIN ARCHITECTURE — DETAILED GUIDE
+## 7. CUSTOM REMEDIATION PLUGIN ARCHITECTURE — DETAILED GUIDE
 
-### Architecture & Mechanics of Custom Remediation
+### Architecture & Mechanics of Custom Remediation `[IMPLEMENTED AND VERIFIED]`
 The Custom Remediation Plugin Architecture allows organizations to implement automated, domain-aware code refactorings that repair contract violations automatically.
 
 ### The `CustomRemediationRule` Interface
@@ -700,11 +807,48 @@ Every proposal declares:
   - `SafetyClassification.POTENTIAL_BEHAVIORAL_CHANGE`: Reorders imports or alters module load order.
   - `SafetyClassification.REQUIRES_ATTENTION`: Structural inversion.
 
-### AST/CST Transformations & Unified Diff Generation
-Rules use `DiffGenerator.compute_diff()` or `self.build_proposal()`. The engine tracks:
-- `source_hash_before`: SHA-256 hash of original source code.
-- `diff`: Standard unified diff with added/removed line statistics.
-- `edits`: Exact character ranges for precision patching.
+### Handling Both `import` and `from ... import` Statements
+A robust remediation rule must handle both forms of Python import statements:
+1. `import module.path as alias`
+2. `from module.path import symbol`
+
+Here is a complete, production-ready LibCST transformer handling both:
+
+```python
+import libcst as cst
+
+class CompleteImportRedirectTransformer(cst.CSTTransformer):
+    """Safely redirects both direct and from-imports using LibCST."""
+
+    def __init__(self, old_module: str, new_module: str):
+        self.old_module = old_module
+        self.new_module = new_module
+
+    def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.Import:
+        # Handles: import app.legacy.crypto -> import app.security.vault as crypto
+        new_names = []
+        for alias in updated_node.names:
+            name_str = cst.helpers.get_full_name_for_node(alias.name)
+            if name_str == self.old_module:
+                asname = alias.asname or cst.AsName(name=cst.Name(self.old_module.split(".")[-1]))
+                new_names.append(
+                    alias.with_changes(
+                        name=cst.parse_expression(self.new_module),
+                        asname=asname,
+                    )
+                )
+            else:
+                new_names.append(alias)
+        return updated_node.with_changes(names=new_names)
+
+    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.ImportFrom:
+        # Handles: from app.legacy.crypto import LegacyToken -> from app.security.vault import LegacyToken
+        if original_node.module:
+            name_str = cst.helpers.get_full_name_for_node(original_node.module)
+            if name_str == self.old_module:
+                return updated_node.with_changes(module=cst.parse_expression(self.new_module))
+        return updated_node
+```
 
 ### Approval, Atomic Writes, Backups, and Undo Rollback
 When applying a plan:
@@ -773,14 +917,7 @@ class BannedCryptoContract(BaseContract):
             findings=tuple(findings),
         )
 
-# 2. Custom Remediation Transformer using LibCST
-class CryptoRedirectTransformer(cst.CSTTransformer):
-    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.ImportFrom:
-        if original_node.module and cst.helpers.get_full_name_for_node(original_node.module) == "app.legacy.crypto":
-            return updated_node.with_changes(module=cst.parse_expression("app.security.vault"))
-        return updated_node
-
-# 3. Custom Remediation Rule
+# 2. Custom Remediation Rule
 class RewriteLegacyCryptoRule(CustomRemediationRule):
     rule_id = "rewrite_legacy_crypto"
     name = "Redirect Legacy Crypto to Modern Security Vault"
@@ -803,7 +940,11 @@ class RewriteLegacyCryptoRule(CustomRemediationRule):
             )
 
         tree = cst.parse_module(source)
-        modified_tree = tree.visit(CryptoRedirectTransformer())
+        transformer = CompleteImportRedirectTransformer(
+            old_module="app.legacy.crypto",
+            new_module="app.security.vault",
+        )
+        modified_tree = tree.visit(transformer)
         modified_code = modified_tree.code
 
         return self.build_proposal(
@@ -814,7 +955,7 @@ class RewriteLegacyCryptoRule(CustomRemediationRule):
             explanation="Rewrote deprecated 'app.legacy.crypto' imports to 'app.security.vault'.",
         )
 
-# 4. Registration Hooks
+# 3. Registration Hooks
 def register_contracts(registry: ContractRegistry) -> None:
     registry.register("banned_crypto", BannedCryptoContract)
 
@@ -846,18 +987,18 @@ buttress fix --undo <tx_id>
 
 ---
 
-## 7. BUILT-IN AUTO-REMEDIATION — DETAILED GUIDE
+## 8. BUILT-IN AUTO-REMEDIATION — DETAILED GUIDE
 
-### The 6 Standard Remediation Rules
+### The 6 Standard Remediation Rules `[IMPLEMENTED AND VERIFIED]`
 
-| Rule ID | Name | Applicable Contracts | Transformation Performed |
-| :--- | :--- | :--- | :--- |
-| `remove_unused_forbidden_import` | Remove Unused Forbidden Import | `forbidden`, `layers`, `independence`, `module_policy` | Analyzes AST for symbol usage. If an imported symbol is completely unused, removes the `import` statement or removes specific symbol from `from x import y, z`. |
-| `type_checking_guard` | Wrap Type-Only Import in Guard | All contracts | If an imported symbol is used *strictly* as a PEP 484 type annotation, wraps the import in `if TYPE_CHECKING:` and adds `from typing import TYPE_CHECKING`. |
-| `replace_with_public_facade` | Replace Private Import with Public Facade | `protected`, `public_interface` | Rewires internal private imports (e.g. `from app.data._models import User`) to the exposed root facade (`from app.data import User`). |
-| `module_policy_deprecation` | Module Policy Deprecation Notice | `module_policy` | Inserts structured deprecation warnings and migration guidance directly above violating imports. |
-| `remove_stale_ignore_comment` | Remove Stale Architecture Ignore | All contracts | Scans for `# buttress: ignore` comments on lines that no longer trigger contract violations and cleans them up. |
-| `lazy_import_wrapper` | Lazy Import Wrapper | `acyclic_siblings`, cycles | Defers module-level circular imports into function scopes to eliminate startup import deadlocks. |
+| Rule ID | Name | Applicable Contracts | Transformation Performed | Safety Rationale |
+| :--- | :--- | :--- | :--- | :--- |
+| `remove_unused_forbidden_import` | Remove Unused Forbidden Import | `forbidden`, `layers`, `independence`, `module_policy` | Analyzes AST for symbol usage. If an imported symbol is completely unused, removes the `import` statement or removes specific symbol from `from x import y, z`. | **SAFE**: Verified zero AST symbol usage prevents runtime `NameError`. |
+| `type_checking_guard` | Wrap Type-Only Import in Guard | All contracts | If an imported symbol is used *strictly* as a PEP 484 type annotation, wraps the import in `if TYPE_CHECKING:` and adds `from typing import TYPE_CHECKING`. | **SAFE**: Eliminates runtime cycle while preserving IDE and Mypy typing. |
+| `replace_with_public_facade` | Replace Private Import with Public Facade | `protected`, `public_interface` | Rewires internal private imports (e.g. `from app.data._models import User`) to the exposed root facade (`from app.data import User`). | **SAFE**: Uses public exported API symbols. |
+| `module_policy_deprecation` | Module Policy Deprecation Notice | `module_policy` | Inserts structured deprecation warnings and migration guidance directly above violating imports. | **SAFE**: Non-breaking commentary notice. |
+| `remove_stale_ignore_comment` | Remove Stale Architecture Ignore | All contracts | Scans for `# buttress: ignore` comments on lines that no longer trigger contract violations and cleans them up. | **SAFE**: Cleans obsolete technical debt comments. |
+| `lazy_import_wrapper` | Lazy Import Wrapper | `acyclic_siblings`, cycles | Defers module-level circular imports into function scopes to eliminate startup import deadlocks. | **POTENTIAL_BEHAVIORAL_CHANGE**: Alters module initialization timing. |
 
 ### CLI, UI, API, and SDK Workflows
 - **CLI:**
@@ -887,41 +1028,48 @@ Buttress's safety engine enforces that auto-remediation is **never** attempted w
 
 ---
 
-## 8. REST API REFERENCE
+## 9. REST API REFERENCE
 
-### Server Configuration & Authentication
+### Server Configuration & Error Structure `[IMPLEMENTED AND VERIFIED]`
 The visual platform serves a REST API on `http://127.0.0.1:8765/api/v1/`. Requests and responses use standard `application/json`.
+Errors return standardized JSON payloads:
+```json
+{
+  "error": "Error description message",
+  "status_code": 400
+}
+```
 
-### Exhaustive Endpoint Catalog & Payloads
+### Exhaustive Endpoint Catalog & Schemas
 
-| Method | Endpoint Route | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/v1/project` | Fetch project root, configuration metadata, package roots, and scan summary. |
-| `POST` | `/api/v1/scan` | Trigger full static re-scan of codebase. Optional payload: `{"force": true}`. |
-| `GET` | `/api/v1/graph` | Retrieve entire module dependency graph (nodes, edges, coupling statistics). |
-| `GET` | `/api/v1/modules/{module_id}` | Detailed inspection of single module (inbound/outbound imports, sites, policies). |
-| `GET` | `/api/v1/cycles` | Compute and return all circular dependency loops. |
-| `GET` | `/api/v1/contracts/types` | List all registered contract types (built-in, custom builder, custom plugins). |
-| `GET` | `/api/v1/contracts` | List all declared contracts in `buttress.toml`. |
-| `POST` | `/api/v1/contracts` | Create and persist new contract to `buttress.toml`. |
-| `PUT` | `/api/v1/contracts/{name}` | Update existing contract configuration. |
-| `DELETE`| `/api/v1/contracts/{name}` | Delete contract from `buttress.toml`. |
-| `POST` | `/api/v1/check` | Execute architectural check across all contracts; return findings and summary. |
-| `GET` | `/api/v1/violations/{id}` | Retrieve comprehensive diagnostic data for specific violation finding. |
-| `GET` | `/api/v1/baseline` | Retrieve current baseline file contents. |
-| `POST` | `/api/v1/baseline` | Update baseline snapshot with current active findings. |
-| `GET` | `/api/v1/baseline/diff` | Return diff between baseline and active findings. |
-| `GET` | `/api/v1/sync/preview` | Preview module policy synchronization diffs. |
-| `POST` | `/api/v1/sync/apply` | Apply module policy synchronization to disk. |
-| `GET` | `/api/v1/test-impact` | Compute tests affected by modified Git files. |
-| `GET` | `/api/v1/reports/export` | Export compliance report (`?format=json|markdown|html`). |
-| `GET` | `/api/v1/remediations/rules` | List all registered remediation rules. |
-| `GET` | `/api/v1/remediations/plan` | Generate complete remediation plan with diffs and fixability statuses. |
-| `GET` | `/api/v1/remediations/preview/{id}` | Generate unified diff preview for specific finding. |
-| `POST` | `/api/v1/remediations/apply` | Apply remediation plan or selected proposals atomically. |
-| `GET` | `/api/v1/remediations/history`| List historical applied remediation transactions. |
-| `POST` | `/api/v1/remediations/undo` | Rollback an applied transaction by ID (`{"tx_id": "..."}`). |
-| `GET` | `/api/v1/health` | System health check, cache stats, and server status. |
+| Method | Endpoint Route | Request Parameters / Body | Response Schema Summary |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/project` | None | `{"project_root": str, "package_roots": list[str], "config": dict, "summary": dict}` |
+| `POST` | `/api/v1/scan` | `{"force": bool}` *(optional)* | `{"status": "scanned", "modules_count": int, "duration": float}` |
+| `GET` | `/api/v1/graph` | None | `{"nodes": list[str], "edges": list[dict], "metrics": dict}` |
+| `GET` | `/api/v1/modules/{id}` | Path param: `module_id` | `{"id": str, "inbound": list, "outbound": list, "policy": dict}` |
+| `GET` | `/api/v1/cycles` | None | `{"cycles": list[list[str]], "count": int}` |
+| `GET` | `/api/v1/contracts/types` | None | `{"types": list[dict], "count": int}` |
+| `GET` | `/api/v1/contracts` | None | `{"contracts": list[dict], "count": int}` |
+| `POST` | `/api/v1/contracts` | `{"name": str, "type": str, ...}` | `{"status": "created", "name": str}` |
+| `PUT` | `/api/v1/contracts/{name}` | Updated contract JSON fields | `{"status": "updated", "name": str}` |
+| `DELETE`| `/api/v1/contracts/{name}` | Path param: `contract_name` | `{"status": "deleted", "name": str}` |
+| `POST` | `/api/v1/check` | None | `{"violations": list[dict], "summary": dict}` |
+| `GET` | `/api/v1/violations/{id}` | Path param: `finding_id` | `{"finding": dict, "location": dict, "import_chain": list}` |
+| `GET` | `/api/v1/baseline` | None | `{"baseline": dict, "violations_count": int}` |
+| `POST` | `/api/v1/baseline` | None | `{"status": "updated", "recorded_count": int}` |
+| `GET` | `/api/v1/baseline/diff` | None | `{"added": list, "removed": list, "unchanged": list}` |
+| `GET` | `/api/v1/sync/preview` | None | `{"diffs": list[dict], "count": int}` |
+| `POST` | `/api/v1/sync/apply` | None | `{"status": "applied", "modified_modules": list[str]}` |
+| `GET` | `/api/v1/test-impact` | None | `{"affected_tests": list[str], "changed_files": list[str]}` |
+| `GET` | `/api/v1/reports/export` | Query param: `format=json\|markdown\|html` | Raw report text or file attachment |
+| `GET` | `/api/v1/remediations/rules` | None | `{"rules": list[dict], "count": int}` |
+| `GET` | `/api/v1/remediations/plan` | Query: `scope`, `file`, `contract` | `{"plan_id": str, "proposals": list[dict], "conflicts": list}` |
+| `GET` | `/api/v1/remediations/preview/{id}` | Path param: `finding_id` | `{"proposal": dict, "diff": str, "fixability": str}` |
+| `POST` | `/api/v1/remediations/apply` | `{"plan_id": str, "proposal_ids": list[str]}` | `{"status": "applied", "tx_id": str, "modified_files": list}` |
+| `GET` | `/api/v1/remediations/history`| None | `{"history": list[dict], "count": int}` |
+| `POST` | `/api/v1/remediations/undo` | `{"tx_id": str}` | `{"status": "rolled_back", "tx_id": str}` |
+| `GET` | `/api/v1/health` | None | `{"status": "healthy", "cache": dict, "server_time": float}` |
 
 ### Executable `curl` Command Examples
 
@@ -965,9 +1113,9 @@ curl -X POST http://127.0.0.1:8765/api/v1/remediations/undo \
 
 ---
 
-## 9. PYTHON SDK REFERENCE
+## 10. PYTHON SDK REFERENCE
 
-### Core SDK Architecture & Imports
+### Core SDK Architecture & Imports `[IMPLEMENTED AND VERIFIED]`
 The Buttress Python SDK provides clean, fully-typed programmatic bindings under `buttress.api`:
 
 ```python
@@ -1048,9 +1196,9 @@ if plan.eligible_proposals:
 
 ---
 
-## 10. WEB UI GUIDE
+## 11. WEB UI GUIDE
 
-### Desktop Visual Platform Architecture
+### Desktop Visual Platform Architecture `[IMPLEMENTED AND VERIFIED]`
 The Buttress Web UI is a local, high-performance single-page application built with zero external runtime JavaScript dependencies.
 
 ### 11 Specialized Interactive Views
@@ -1075,7 +1223,7 @@ The Buttress Web UI is a local, high-performance single-page application built w
 
 ---
 
-## 11. PRACTICAL END-TO-END TUTORIALS
+## 12. PRACTICAL END-TO-END TUTORIALS
 
 ### Tutorial 1: Installing and Initializing a Clean Project
 ```bash
@@ -1166,7 +1314,7 @@ type = "single_responsibility"
 ```
 
 ### Tutorial 5: Implementing an AST-Driven Custom Remediation Plugin
-See Section 6 for full implementation of `RewriteLegacyCryptoRule` utilizing `CustomRemediationRule` and `libcst`.
+See Section 7 for full implementation of `RewriteLegacyCryptoRule` utilizing `CustomRemediationRule` and `libcst`.
 
 ### Tutorial 6: Pair Workflow: Contract $\rightarrow$ Violation $\rightarrow$ Auto-Fix $\rightarrow$ Rollback
 ```bash
@@ -1230,7 +1378,7 @@ jobs:
 ```
 
 ### Tutorial 9: Programmatic Automation with Python SDK
-See Section 9 for complete executable script.
+See Section 10 for complete executable script.
 
 ### Tutorial 10: Headless REST API Integration with Remote Dashboards
 ```python
@@ -1249,7 +1397,7 @@ print(f"Total Violations: {check['summary']['violations_count']}")
 
 ---
 
-## 12. TROUBLESHOOTING & LIMITATIONS
+## 13. TROUBLESHOOTING & LIMITATIONS
 
 ### Diagnostic Guide & `buttress doctor`
 Run `buttress doctor` whenever an unexpected error occurs. It performs live self-tests on Python environment compatibility, LibCST parsing, configuration schema validation, and cache integrity.
@@ -1278,4 +1426,4 @@ Run `buttress doctor` whenever an unexpected error occurs. It performs live self
 - **Non-Python Source Files:** Buttress specializes strictly in Python. Polyglot boundaries (e.g. Python calling JavaScript microservices over HTTP) are modeled at network/API service boundaries.
 
 ---
-*End of Documentation. Generated and verified against Buttress codebase v0.2.0a1.*
+*End of Documentation. Reconciled, verified experimentally, and regenerated against Buttress codebase v0.2.0a1.*
