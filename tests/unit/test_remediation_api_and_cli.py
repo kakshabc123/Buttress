@@ -99,6 +99,12 @@ def test_rest_api_remediations(repo_with_violation: Path):
     assert undo_data["status"] == "rolled_back"
     assert undo_data["transaction"]["rolled_back"] is True
 
+    # 7. POST /api/v1/remediations/undo duplicate call returns 400 error
+    res_dup = router.dispatch(req)
+    assert res_dup.status_code == 400
+    dup_data = json.loads(res_dup.body.decode("utf-8"))
+    assert "already been rolled back" in dup_data["error"]["message"]
+
 
 def test_cli_fix_commands(repo_with_violation: Path):
     runner = CliRunner()

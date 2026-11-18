@@ -70,13 +70,30 @@ class RemediationService:
         candidates = self.registry.find_candidates(finding, project)
         if candidates:
             # Evaluate candidates, select the first automatically fixable or safe one
-            proposals = [c.evaluate(finding, project) for c in candidates]
+            proposals: list[RemediationProposal] = []
+            for c in candidates:
+                try:
+                    proposals.append(c.evaluate(finding, project))
+                except Exception as exc:
+                    logger.warning("Rule %s failed during evaluate for %s: %s", c.rule_id, finding.id, exc)
+                    proposals.append(
+                        RemediationProposal(
+                            proposal_id=f"prop_{finding.id}_{c.rule_id}",
+                            finding_id=finding.id,
+                            rule_id=c.rule_id,
+                            rule_name=c.name,
+                            fixability=FixabilityStatus.BLOCKED,
+                            explanation=f"Rule evaluation failed: {exc}",
+                            blocked_reason=str(exc),
+                        )
+                    )
             # Prioritize AUTOMATIC
             auto = next((p for p in proposals if p.fixability == FixabilityStatus.AUTOMATIC), None)
             if auto:
                 return auto
             # Otherwise return the first proposal (which explains manual or input requirement)
-            return proposals[0]
+            if proposals:
+                return proposals[0]
 
         # No candidate rule matched this finding
         return RemediationProposal(

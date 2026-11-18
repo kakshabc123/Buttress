@@ -1,5 +1,6 @@
 """Unit tests for built-in architectural remediation rules."""
 
+import ast
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from buttress.domain.finding import Finding, Severity
 from buttress.domain.module import SourceLocation
 from buttress.remediation.models import FixabilityStatus
+from buttress.remediation.rules.ast_utils import analyze_symbol_usage
 from buttress.remediation.rules.builtin import (
     LazyImportWrapperRule,
     ModulePolicyDeprecationRule,
@@ -338,3 +340,130 @@ def test_lazy_import_wrapper_rule_rejects_default_arg_usage(tmp_path: Path, mock
 
     proposal = rule.evaluate(finding, mock_context)
     assert proposal.fixability == FixabilityStatus.MANUAL
+
+
+def test_ast_utils_detects_default_argument_references():
+    tree = ast.parse("def create_item(default_cfg=ConfigService.DEFAULT):\n    pass\n")
+    usage = analyze_symbol_usage(tree, "ConfigService")
+    assert usage.total_references == 1
+    assert usage.runtime_references == 1
+    assert usage.annotation_references == 0
+
+
+def test_ast_utils_detects_complex_all_exports():
+    # Test BinOp concatenation in __all__
+    t1 = ast.parse('__all__ = ["BaseClass"] + ["PublicFacade"]\n')
+    u1 = analyze_symbol_usage(t1, "PublicFacade")
+    assert u1.total_references == 1
+    assert u1.runtime_references == 1
+
+    # Test append method call on __all__
+    t2 = ast.parse('__all__.append("ExportedItem")\n')
+    u2 = analyze_symbol_usage(t2, "ExportedItem")
+    assert u2.total_references == 1
+    assert u2.runtime_references == 1
+
+    # Test extend method call on __all__
+    t3 = ast.parse('__all__.extend(["ServiceA", "ServiceB"])\n')
+    u3 = analyze_symbol_usage(t3, "ServiceB")
+    assert u3.total_references == 1
+    assert u3.runtime_references == 1
+
+
+def test_type_checking_guard_splits_multi_symbol_import(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "from mypkg.models import HeavyModel, calculate_tax\n\n"
+        "def process(item: HeavyModel) -> int:\n"
+        "    return calculate_tax(item)\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_tc_multi",
+        rule_name="forbidden_boundary",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden direct import of 'mypkg.models.HeavyModel'.",
+        location=loc,
+        import_chain=("pkg.mod", "mypkg.models"),
+    )
+
+    rule = WrapTypeCheckingGuardRule()
+    assert rule.can_remediate(finding, mock_context)
+
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.AUTOMATIC
+    assert proposal.diff is not None
+    # calculate_tax must remain at the top level
+    assert "from mypkg.models import calculate_tax" in proposal.diff.modified_content
+    # HeavyModel must be wrapped inside if TYPE_CHECKING:
+    assert "if TYPE_CHECKING:\n    from mypkg.models import HeavyModel" in proposal.diff.modified_content
+
+
+def test_lazy_import_wrapper_splits_multi_symbol_import(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "from sibling_mod import util_a, util_b\n\n"
+        "def run_a():\n"
+        "    return util_a()\n\n"
+        "def run_b():\n"
+        "    return util_b()\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_lazy_multi",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular sibling cycle on 'util_a'",
+        location=loc,
+        import_chain=("pkg.mod", "sibling_mod"),
+    )
+
+    rule = LazyImportWrapperRule()
+    assert rule.can_remediate(finding, mock_context)
+
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.AUTOMATIC
+    assert proposal.diff is not None
+    # util_b must remain at the top level
+    assert "from sibling_mod import util_b" in proposal.diff.modified_content
+    # util_a must be deferred into run_a
+    assert "def run_a():\n    from sibling_mod import util_a\n    return util_a()" in proposal.diff.modified_content
+
+
+def test_lazy_import_wrapper_supports_class_methods(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "from sibling_mod import compute\n\n"
+        "class Processor:\n"
+        "    def execute(self):\n"
+        "        return compute()\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_lazy_method",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular sibling cycle on 'compute'",
+        location=loc,
+        import_chain=("pkg.mod", "sibling_mod"),
+    )
+
+    rule = LazyImportWrapperRule()
+    assert rule.can_remediate(finding, mock_context)
+
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.AUTOMATIC
+    assert proposal.diff is not None
+    assert "        from sibling_mod import compute" in proposal.diff.modified_content

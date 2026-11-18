@@ -26,7 +26,7 @@ class FunctionUsageFinder(ast.NodeVisitor):
     def __init__(self, target_symbol: str) -> None:
         self.target_symbol = target_symbol
         self.current_function: Optional[ast.FunctionDef | ast.AsyncFunctionDef] = None
-        self.functions_using_symbol: set[str] = set()
+        self.functions_using_symbol: set[ast.FunctionDef | ast.AsyncFunctionDef] = set()
         self.used_outside_functions = False
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
@@ -67,14 +67,14 @@ class FunctionUsageFinder(ast.NodeVisitor):
     def visit_Name(self, node: ast.Name) -> None:
         if node.id == self.target_symbol:
             if self.current_function:
-                self.functions_using_symbol.add(self.current_function.name)
+                self.functions_using_symbol.add(self.current_function)
             else:
                 self.used_outside_functions = True
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if isinstance(node.value, ast.Name) and node.value.id == self.target_symbol:
             if self.current_function:
-                self.functions_using_symbol.add(self.current_function.name)
+                self.functions_using_symbol.add(self.current_function)
             else:
                 self.used_outside_functions = True
         self.generic_visit(node)
@@ -213,24 +213,8 @@ class LazyImportWrapperRule(BaseRemediationRule):
                 ),
             )
 
-        target_func_name = next(iter(finder.functions_using_symbol))
-        target_func_node = next(
-            (
-                n for n in tree.body
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == target_func_name
-            ),
-            None,
-        )
-
-        if not target_func_node:
-            return RemediationProposal(
-                proposal_id=f"prop_{finding.id}",
-                finding_id=finding.id,
-                rule_id=self.rule_id,
-                rule_name=self.name,
-                fixability=FixabilityStatus.MANUAL,
-                explanation=f"Function node for '{target_func_name}' could not be located in AST.",
-            )
+        target_func_node = next(iter(finder.functions_using_symbol))
+        target_func_name = target_func_node.name
 
         # Build lazy transformation
         lines = source.replace("\r\n", "\n").split("\n")
@@ -238,24 +222,106 @@ class LazyImportWrapperRule(BaseRemediationRule):
         end_line = getattr(node, "end_lineno", node.lineno)
         raw_import_stmt = "\n".join(lines[node.lineno - 1:end_line])
 
-        # Edits: 1) delete top-level import, 2) insert indented into target function
-        edits: list[FileEdit] = [
-            FileEdit(
-                file_path=rel_path,
-                start_line=node.lineno,
-                start_col=0,
-                end_line=end_line + 1 if end_line < len(lines) else end_line,
-                end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
-                replacement="",
-                original_text=raw_import_stmt,
-            ),
-        ]
-
         # Determine function indentation
         func_first_line = lines[target_func_node.lineno - 1]
         base_indent = len(func_first_line) - len(func_first_line.lstrip())
         inner_indent = " " * (base_indent + 4)
-        indented_stmt = f"{inner_indent}{raw_import_stmt.strip()}\n"
+
+        edits: list[FileEdit] = []
+
+        # Check multi-symbol import splitting
+        if isinstance(node, ast.ImportFrom) and len(node.names) > 1:
+            matching_alias = next((a for a in node.names if a.name == target_sym or a.asname == target_sym), None)
+            if matching_alias:
+                remaining_names = [
+                    (f"{a.name} as {a.asname}" if a.asname else a.name)
+                    for a in node.names
+                    if a != matching_alias
+                ]
+                indent = lines[node.lineno - 1][:node.col_offset]
+                mod_str = ("." * (node.level or 0)) + (node.module or "")
+                new_top_stmt = f"{indent}from {mod_str} import {', '.join(remaining_names)}"
+
+                edits.append(
+                    FileEdit(
+                        file_path=rel_path,
+                        start_line=node.lineno,
+                        start_col=0,
+                        end_line=end_line,
+                        end_col=len(lines[end_line - 1]),
+                        replacement=new_top_stmt,
+                        original_text=raw_import_stmt,
+                    )
+                )
+
+                sym_part = f"{matching_alias.name} as {matching_alias.asname}" if matching_alias.asname else matching_alias.name
+                func_import_stmt = f"from {mod_str} import {sym_part}"
+                indented_stmt = f"{inner_indent}{func_import_stmt}\n"
+            else:
+                edits.append(
+                    FileEdit(
+                        file_path=rel_path,
+                        start_line=node.lineno,
+                        start_col=0,
+                        end_line=end_line + 1 if end_line < len(lines) else end_line,
+                        end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
+                        replacement="",
+                        original_text=raw_import_stmt,
+                    )
+                )
+                indented_stmt = f"{inner_indent}{raw_import_stmt.strip()}\n"
+        elif isinstance(node, ast.Import) and len(node.names) > 1:
+            matching_alias = next((a for a in node.names if a.name == target_sym or a.asname == target_sym), None)
+            if matching_alias:
+                remaining_names = [
+                    (f"{a.name} as {a.asname}" if a.asname else a.name)
+                    for a in node.names
+                    if a != matching_alias
+                ]
+                indent = lines[node.lineno - 1][:node.col_offset]
+                new_top_stmt = f"{indent}import {', '.join(remaining_names)}"
+
+                edits.append(
+                    FileEdit(
+                        file_path=rel_path,
+                        start_line=node.lineno,
+                        start_col=0,
+                        end_line=end_line,
+                        end_col=len(lines[end_line - 1]),
+                        replacement=new_top_stmt,
+                        original_text=raw_import_stmt,
+                    )
+                )
+
+                sym_part = f"{matching_alias.name} as {matching_alias.asname}" if matching_alias.asname else matching_alias.name
+                func_import_stmt = f"import {sym_part}"
+                indented_stmt = f"{inner_indent}{func_import_stmt}\n"
+            else:
+                edits.append(
+                    FileEdit(
+                        file_path=rel_path,
+                        start_line=node.lineno,
+                        start_col=0,
+                        end_line=end_line + 1 if end_line < len(lines) else end_line,
+                        end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
+                        replacement="",
+                        original_text=raw_import_stmt,
+                    )
+                )
+                indented_stmt = f"{inner_indent}{raw_import_stmt.strip()}\n"
+        else:
+            edits.append(
+                FileEdit(
+                    file_path=rel_path,
+                    start_line=node.lineno,
+                    start_col=0,
+                    end_line=end_line + 1 if end_line < len(lines) else end_line,
+                    end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
+                    replacement="",
+                    original_text=raw_import_stmt,
+                )
+            )
+            indented_stmt = f"{inner_indent}{raw_import_stmt.strip()}\n"
 
         # Insert as first statement in function body (or after docstring if docstring exists)
         insert_line = target_func_node.lineno

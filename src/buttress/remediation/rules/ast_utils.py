@@ -46,6 +46,17 @@ class SymbolUsageVisitor(ast.NodeVisitor):
             self.visit(node.args.kwarg.annotation)
             self._in_annotation = False
 
+        # Type parameters (PEP 695 / Python 3.12+)
+        if hasattr(node, "type_params"):
+            for tp in node.type_params:
+                self._in_annotation = True
+                self.visit(tp)
+                self._in_annotation = False
+
+        # Default argument values evaluate at runtime definition time
+        for default in node.args.defaults + [d for d in node.args.kw_defaults if d]:
+            self.visit(default)
+
         # Visit decorators and body as runtime
         for dec in node.decorator_list:
             self.visit(dec)
@@ -71,6 +82,16 @@ class SymbolUsageVisitor(ast.NodeVisitor):
             self._in_annotation = True
             self.visit(node.args.kwarg.annotation)
             self._in_annotation = False
+
+        if hasattr(node, "type_params"):
+            for tp in node.type_params:
+                self._in_annotation = True
+                self.visit(tp)
+                self._in_annotation = False
+
+        for default in node.args.defaults + [d for d in node.args.kw_defaults if d]:
+            self.visit(default)
+
         for dec in node.decorator_list:
             self.visit(dec)
         for stmt in node.body:
@@ -85,13 +106,6 @@ class SymbolUsageVisitor(ast.NodeVisitor):
                 self.runtime_references += 1
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
-        # If accessing module.attr
-        if isinstance(node.value, ast.Name) and node.value.id == self.target_symbol:
-            self.total_references += 1
-            if self._in_annotation:
-                self.annotation_references += 1
-            else:
-                self.runtime_references += 1
         self.generic_visit(node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
@@ -114,12 +128,19 @@ class SymbolUsageVisitor(ast.NodeVisitor):
             self._check_all_export(node.value)
         self.generic_visit(node)
 
+    def visit_Call(self, node: ast.Call) -> None:
+        # Detect __all__.append("Symbol") or __all__.extend(["Symbol"])
+        if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "__all__":
+            if node.func.attr in ("append", "extend"):
+                for arg in node.args:
+                    self._check_all_export(arg)
+        self.generic_visit(node)
+
     def _check_all_export(self, value_node: ast.AST) -> None:
-        if isinstance(value_node, (ast.List, ast.Tuple, ast.Set)):
-            for elt in value_node.elts:
-                if isinstance(elt, ast.Constant) and elt.value == self.target_symbol:
-                    self.total_references += 1
-                    self.runtime_references += 1
+        for sub in ast.walk(value_node):
+            if isinstance(sub, ast.Constant) and sub.value == self.target_symbol:
+                self.total_references += 1
+                self.runtime_references += 1
 
 
 def analyze_symbol_usage(tree: ast.AST, symbol: str) -> SymbolUsageVisitor:

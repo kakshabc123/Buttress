@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -115,11 +116,12 @@ class TransactionManager:
         for p in proposals_to_apply:
             if not p.file_path:
                 continue
-            if p.file_path not in edits_by_file:
-                edits_by_file[p.file_path] = []
-            edits_by_file[p.file_path].extend(p.edits)
+            norm_file = Path(p.file_path).as_posix()
+            if norm_file not in edits_by_file:
+                edits_by_file[norm_file] = []
+            edits_by_file[norm_file].extend(p.edits)
             if p.source_hash_before:
-                expected_hashes[p.file_path] = p.source_hash_before
+                expected_hashes[norm_file] = p.source_hash_before
 
         tx_id = f"tx_{int(time.time())}_{uuid.uuid4().hex[:8]}"
         tx_backup_dir = self.backup_dir / tx_id
@@ -131,38 +133,43 @@ class TransactionManager:
         new_hashes: dict[str, str] = {}
 
         # 1. Verification and Backup Phase
-        for rel_path, edits in edits_by_file.items():
-            abs_path = self._resolve_safe_path(rel_path)
-            if not abs_path.is_file():
-                raise RemediationTransactionError(f"Target source file does not exist: {abs_path}", tx_id=tx_id)
+        try:
+            for rel_path, edits in edits_by_file.items():
+                abs_path = self._resolve_safe_path(rel_path)
+                if not abs_path.is_file():
+                    raise RemediationTransactionError(f"Target source file does not exist: {abs_path}", tx_id=tx_id)
 
-            current_content = abs_path.read_text(encoding="utf-8")
-            current_hash = self.compute_file_hash(current_content)
+                current_content = abs_path.read_text(encoding="utf-8")
+                current_hash = self.compute_file_hash(current_content)
 
-            # Stale preview check
-            if rel_path in expected_hashes:
-                exp = expected_hashes[rel_path]
-                if exp and exp != current_hash:
-                    raise StaleFileError(rel_path, exp, current_hash)
+                # Stale preview check
+                if rel_path in expected_hashes:
+                    exp = expected_hashes[rel_path]
+                    if exp and exp != current_hash:
+                        raise StaleFileError(rel_path, exp, current_hash)
 
-            original_contents[rel_path] = current_content
-            original_hashes[rel_path] = current_hash
+                original_contents[rel_path] = current_content
+                original_hashes[rel_path] = current_hash
 
-            # Save backup snapshot with mirrored path to prevent collisions
-            backup_file = self._get_backup_file_path(tx_backup_dir, rel_path)
-            backup_file.parent.mkdir(parents=True, exist_ok=True)
-            backup_file.write_text(current_content, encoding="utf-8")
+                # Save backup snapshot with mirrored path to prevent collisions
+                backup_file = self._get_backup_file_path(tx_backup_dir, rel_path)
+                backup_file.parent.mkdir(parents=True, exist_ok=True)
+                backup_file.write_text(current_content, encoding="utf-8")
 
-            # Transform content in memory
-            try:
-                mod_content = SourceCodeTransformer.apply_edits(current_content, edits)
-                modified_contents[rel_path] = mod_content
-                new_hashes[rel_path] = self.compute_file_hash(mod_content)
-            except Exception as exc:
-                raise RemediationTransactionError(
-                    f"Transformation failed in memory for '{rel_path}': {exc}",
-                    tx_id=tx_id,
-                ) from exc
+                # Transform content in memory
+                try:
+                    mod_content = SourceCodeTransformer.apply_edits(current_content, edits)
+                    modified_contents[rel_path] = mod_content
+                    new_hashes[rel_path] = self.compute_file_hash(mod_content)
+                except Exception as exc:
+                    raise RemediationTransactionError(
+                        f"Transformation failed in memory for '{rel_path}': {exc}",
+                        tx_id=tx_id,
+                    ) from exc
+        except Exception:
+            # Clean up orphaned backup directory on phase 1 failure
+            shutil.rmtree(tx_backup_dir, ignore_errors=True)
+            raise
 
         # 2. Atomic Write Phase
         written_files: list[str] = []
@@ -177,6 +184,7 @@ class TransactionManager:
             for rel_path in written_files:
                 abs_path = self._resolve_safe_path(rel_path)
                 atomic_write(abs_path, original_contents[rel_path], encoding="utf-8")
+            shutil.rmtree(tx_backup_dir, ignore_errors=True)
             raise RemediationTransactionError(f"Write operation failed; transaction rolled back: {exc}", tx_id=tx_id) from exc
 
         # 3. Create and Persist Transaction Record
@@ -223,18 +231,21 @@ class TransactionManager:
                 )
 
         # 2. Restore Files from Backup Atomically
+        # Verify all backup files exist before restoring any file
+        files_to_restore: list[tuple[Path, Path]] = []
         for rel_path in record.modified_files:
             backup_file = self._get_backup_file_path(tx_backup_dir, rel_path)
             if not backup_file.is_file():
-                # Backward compatibility fallback for legacy flattened backup files
                 legacy_file = tx_backup_dir / (rel_path.replace("/", "_").replace("\\", "_") + ".bak")
                 if legacy_file.is_file():
                     backup_file = legacy_file
                 else:
                     raise RemediationTransactionError(f"Missing backup file for '{rel_path}' in {tx_backup_dir}", tx_id=tx_id)
-
-            backup_content = backup_file.read_text(encoding="utf-8")
             abs_path = self._resolve_safe_path(rel_path)
+            files_to_restore.append((abs_path, backup_file))
+
+        for abs_path, backup_file in files_to_restore:
+            backup_content = backup_file.read_text(encoding="utf-8")
             atomic_write(abs_path, backup_content, encoding="utf-8")
 
         # 3. Update History

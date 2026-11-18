@@ -1,5 +1,6 @@
 """Unit tests for transaction safety, stale preview rejection, backups, and rollback."""
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -264,3 +265,42 @@ def test_transaction_backup_mirrored_paths_no_collision(tmp_path: Path):
     mgr.rollback_transaction(record.tx_id)
     assert file1.read_text(encoding="utf-8") == content1
     assert file2.read_text(encoding="utf-8") == content2
+
+
+def test_transaction_cleans_up_orphaned_dir_on_phase1_failure(temp_project: Path):
+    src_file = temp_project / "app.py"
+    orig_content = src_file.read_text(encoding="utf-8")
+    orig_hash = hashlib.sha256(orig_content.encode("utf-8")).hexdigest()
+
+    proposal = RemediationProposal(
+        proposal_id="p_fail",
+        finding_id="f_fail",
+        rule_id="r1",
+        rule_name="Remove Bad Import",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Remove import bad_dep",
+        file_path="app.py",
+        source_hash_before=orig_hash,
+        edits=(
+            FileEdit(Path("app.py"), start_line=1, start_col=0, end_line=2, end_col=0, replacement=""),
+        ),
+    )
+
+    plan = RemediationPlan(
+        plan_id="plan_fail",
+        created_at=100.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(proposal,),
+    )
+
+    # Tamper with file to cause StaleFileError during apply_plan
+    src_file.write_text("concurrent edit\n", encoding="utf-8")
+
+    mgr = TransactionManager(project_root=temp_project)
+    with pytest.raises(StaleFileError):
+        mgr.apply_plan(plan)
+
+    # Verify no orphaned backup directory was left behind
+    if mgr.backup_dir.is_dir():
+        subdirs = [d for d in mgr.backup_dir.iterdir() if d.is_dir()]
+        assert len(subdirs) == 0, f"Expected 0 orphaned backup dirs, found {subdirs}"

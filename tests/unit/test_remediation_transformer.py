@@ -132,3 +132,30 @@ def test_transformer_preserves_multiline_docstring_blank_lines():
     # Exact multi-line string content with consecutive newlines preserved
     assert "Heading line.\n\n\n\nParagraph after 3 blank lines." in modified
     assert "def main():" in modified
+
+
+def test_transformer_remove_ignore_comment_with_reason_text():
+    source = "val = 42  # buttress: ignore[forbidden] -- temporary workaround until v2\n"
+    modified, edits = SourceCodeTransformer.remove_ignore_comment(Path("test.py"), source, target_line=1)
+    assert "# buttress: ignore" not in modified
+    assert "temporary workaround" not in modified
+    assert modified.strip() == "val = 42"
+
+
+def test_transformer_replace_module_target_avoids_substring_false_positive():
+    source = (
+        "import myapp.internal\n"
+        "from myapp.internal import Service\n\n"
+        "def run():\n"
+        "    return Service()\n"
+    )
+    # Replacing 'app' should NOT touch 'myapp.internal'
+    modified, edits = SourceCodeTransformer.replace_module_target(
+        file_path=Path("test.py"),
+        source=source,
+        target_line=1,
+        old_module="app",
+        new_module="core",
+    )
+    assert "myapp.internal" in modified
+    assert "mycore" not in modified

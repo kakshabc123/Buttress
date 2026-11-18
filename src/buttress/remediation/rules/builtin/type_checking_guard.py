@@ -144,6 +144,7 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
             file_path=rel_path,
             source=source,
             target_line=finding.location.line,
+            symbol=target_sym if isinstance(node, ast.ImportFrom) and len(node.names) > 1 else None,
         )
 
         diff = DiffGenerator.compute_diff(

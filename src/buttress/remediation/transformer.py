@@ -196,6 +196,7 @@ class SourceCodeTransformer:
         file_path: Path,
         source: str,
         target_line: int,
+        symbol: Optional[str] = None,
     ) -> tuple[str, list[FileEdit]]:
         """Wrap an import statement into an `if TYPE_CHECKING:` guard block."""
         tree = ast.parse(source)
@@ -226,19 +227,59 @@ class SourceCodeTransformer:
 
         edits: list[FileEdit] = []
 
-        # 1. Remove the original import from its current position
-        orig_text = "\n".join(import_stmt_lines)
-        edits.append(
-            FileEdit(
-                file_path=file_path,
-                start_line=node.lineno,
-                start_col=0,
-                end_line=end_line + 1 if end_line < len(lines) else end_line,
-                end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
-                replacement="",
-                original_text=orig_text,
+        # 1. Remove the original import (or specific symbol from multi-symbol import)
+        if symbol and isinstance(node, ast.ImportFrom) and len(node.names) > 1:
+            matching_alias = next((a for a in node.names if a.name == symbol or a.asname == symbol), None)
+            if matching_alias:
+                remaining_names = [
+                    (f"{a.name} as {a.asname}" if a.asname else a.name)
+                    for a in node.names
+                    if a != matching_alias
+                ]
+                indent = lines[node.lineno - 1][:node.col_offset]
+                mod_str = ("." * (node.level or 0)) + (node.module or "")
+                new_top_stmt = f"{indent}from {mod_str} import {', '.join(remaining_names)}"
+
+                edits.append(
+                    FileEdit(
+                        file_path=file_path,
+                        start_line=node.lineno,
+                        start_col=0,
+                        end_line=end_line,
+                        end_col=len(lines[end_line - 1]),
+                        replacement=new_top_stmt,
+                        original_text="\n".join(lines[node.lineno - 1:end_line]),
+                    )
+                )
+
+                sym_part = f"{matching_alias.name} as {matching_alias.asname}" if matching_alias.asname else matching_alias.name
+                import_stmt_lines = [f"from {mod_str} import {sym_part}"]
+            else:
+                orig_text = "\n".join(import_stmt_lines)
+                edits.append(
+                    FileEdit(
+                        file_path=file_path,
+                        start_line=node.lineno,
+                        start_col=0,
+                        end_line=end_line + 1 if end_line < len(lines) else end_line,
+                        end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
+                        replacement="",
+                        original_text=orig_text,
+                    )
+                )
+        else:
+            orig_text = "\n".join(import_stmt_lines)
+            edits.append(
+                FileEdit(
+                    file_path=file_path,
+                    start_line=node.lineno,
+                    start_col=0,
+                    end_line=end_line + 1 if end_line < len(lines) else end_line,
+                    end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
+                    replacement="",
+                    original_text=orig_text,
+                )
             )
-        )
 
         # 2. Insert inside existing TYPE_CHECKING block or create a new block
         indented_import = "\n".join("    " + line.strip() for line in import_stmt_lines)
@@ -316,18 +357,25 @@ class SourceCodeTransformer:
             # import old -> import new
             new_names: list[str] = []
             for alias in node.names:
-                if alias.name == old_module or alias.name.startswith(old_module + "."):
-                    remapped = alias.name.replace(old_module, new_module, 1)
-                    as_part = f" as {alias.asname}" if alias.asname else ""
-                    new_names.append(f"{remapped}{as_part}")
+                if alias.name == old_module:
+                    remapped = new_module
+                elif alias.name.startswith(old_module + "."):
+                    remapped = new_module + alias.name[len(old_module):]
                 else:
-                    as_part = f" as {alias.asname}" if alias.asname else ""
-                    new_names.append(f"{alias.name}{as_part}")
+                    remapped = alias.name
+                as_part = f" as {alias.asname}" if alias.asname else ""
+                new_names.append(f"{remapped}{as_part}")
             new_stmt = f"{indent}import {', '.join(new_names)}"
 
         elif isinstance(node, ast.ImportFrom):
             current_mod = ("." * (node.level or 0)) + (node.module or "")
-            remapped_mod = current_mod.replace(old_module, new_module, 1)
+            if current_mod == old_module:
+                remapped_mod = new_module
+            elif current_mod.startswith(old_module + "."):
+                remapped_mod = new_module + current_mod[len(old_module):]
+            else:
+                pattern = r"(?<![a-zA-Z0-9_])" + re.escape(old_module) + r"(?![a-zA-Z0-9_])"
+                remapped_mod = re.sub(pattern, new_module, current_mod, count=1)
             sym_parts = [
                 (f"{a.name} as {a.asname}" if a.asname else a.name)
                 for a in node.names
@@ -376,7 +424,6 @@ class SourceCodeTransformer:
             return source, []
 
         start_col = match.start()
-        end_col = match.end()
 
         # If the comment is the only thing on the line, delete the line
         if line_text[:start_col].strip() == "":
@@ -390,15 +437,25 @@ class SourceCodeTransformer:
                 original_text=line_text,
             )
         else:
-            # Inline comment at the end of code
+            # Inline comment at the end of code:
+            # Check if there is another comment directive (such as noqa) after this comment
+            rest = line_text[match.end():]
+            next_hash = rest.find("#")
+            if next_hash != -1:
+                end_col = match.end() + next_hash
+                replacement = "  "
+            else:
+                end_col = len(line_text)
+                replacement = ""
+
             edit = FileEdit(
                 file_path=file_path,
                 start_line=target_line,
                 start_col=start_col,
                 end_line=target_line,
                 end_col=end_col,
-                replacement="",
-                original_text=match.group(0),
+                replacement=replacement,
+                original_text=line_text[start_col:end_col],
             )
 
         modified = SourceCodeTransformer.apply_edits(source, [edit])

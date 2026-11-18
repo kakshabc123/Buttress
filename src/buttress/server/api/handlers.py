@@ -6,6 +6,11 @@ import json
 from typing import Any
 
 from buttress.api.project import Project
+from buttress.remediation.transaction import (
+    RemediationTransactionError,
+    RollbackConflictError,
+    StaleFileError,
+)
 from buttress.server.router import (
     Request,
     Response,
@@ -621,6 +626,10 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "transaction": record.to_dict(),
                 "verification": verification.to_dict(),
             })
+        except StaleFileError as exc:
+            return error_response(f"Remediation aborted: {exc}", status_code=409, code="STALE_FILE_CONFLICT")
+        except RemediationTransactionError as exc:
+            return error_response(f"Remediation transaction failed: {exc}", status_code=400, code="TRANSACTION_FAILED")
         except Exception as exc:
             return error_response(f"Remediation application failed: {exc}", status_code=500)
 
@@ -651,6 +660,10 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "transaction": record.to_dict(),
                 "verification": verification.to_dict(),
             })
+        except RollbackConflictError as exc:
+            return error_response(f"Rollback aborted: {exc}", status_code=409, code="ROLLBACK_CONFLICT")
+        except RemediationTransactionError as exc:
+            return error_response(f"Rollback failed: {exc}", status_code=400, code="ROLLBACK_FAILED")
         except Exception as exc:
             return error_response(f"Rollback failed: {exc}", status_code=500)
 
