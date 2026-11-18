@@ -254,3 +254,147 @@ class TestServerEndpoints:
         except urllib.error.HTTPError as exc:
             assert exc.code == 400
 
+    def test_api_security_headers_present(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        req = urllib.request.Request(f"{base_url}api/v1/project")
+        with urllib.request.urlopen(req) as resp:
+            assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+            assert resp.headers.get("X-Frame-Options") == "DENY"
+            assert resp.headers.get("Referrer-Policy") == "no-referrer"
+
+    def test_api_module_not_found_404(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        req = urllib.request.Request(f"{base_url}api/v1/modules/nonexistent.module.id")
+        try:
+            with urllib.request.urlopen(req):
+                raise AssertionError("Expected 404 for nonexistent module")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404
+            data = json.loads(exc.read().decode("utf-8"))
+            assert data["error"]["code"] == "NOT_FOUND"
+
+    def test_api_invalid_content_length(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        req = urllib.request.Request(
+            f"{base_url}api/v1/check",
+            data=b"{}",
+            headers={"Content-Length": "not-a-number"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req):
+                raise AssertionError("Expected 400 for invalid Content-Length")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+            data = json.loads(exc.read().decode("utf-8"))
+            assert data["error"]["code"] == "BAD_REQUEST"
+
+    def test_api_put_contract(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        payload = json.dumps({
+            "name": "PutContractTest",
+            "type": "forbidden",
+            "description": "Updated via PUT",
+            "severity": "info",
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}api/v1/contracts/PutContractTest",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert data["status"] == "updated"
+            assert data["contract"]["name"] == "PutContractTest"
+
+        # Fetch single contract via GET
+        req_get = urllib.request.Request(f"{base_url}api/v1/contracts/PutContractTest")
+        with urllib.request.urlopen(req_get) as resp_get:
+            assert resp_get.status == 200
+            data_get = json.loads(resp_get.read().decode("utf-8"))
+            assert data_get["name"] == "PutContractTest"
+
+        # Clean up
+        req_del = urllib.request.Request(f"{base_url}api/v1/contracts/PutContractTest", method="DELETE")
+        with urllib.request.urlopen(req_del) as resp_del:
+            assert resp_del.status == 200
+
+    def test_api_get_single_contract_not_found(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        req = urllib.request.Request(f"{base_url}api/v1/contracts/NonExistentContractName")
+        try:
+            with urllib.request.urlopen(req):
+                raise AssertionError("Expected 404 for nonexistent contract")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404
+            data = json.loads(exc.read().decode("utf-8"))
+            assert data["error"]["code"] == "NOT_FOUND"
+
+    def test_api_remediations_endpoints(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        # 1. Rules list
+        req_rules = urllib.request.Request(f"{base_url}api/v1/remediations/rules")
+        with urllib.request.urlopen(req_rules) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "rules" in data
+            assert data["count"] >= 5
+
+        # 2. Plan evaluation
+        req_plan = urllib.request.Request(f"{base_url}api/v1/remediations/plan")
+        with urllib.request.urlopen(req_plan) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "proposals" in data
+
+        # 3. History
+        req_hist = urllib.request.Request(f"{base_url}api/v1/remediations/history")
+        with urllib.request.urlopen(req_hist) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "transactions" in data
+
+        # 4. Undo without tx_id should return 400
+        req_undo = urllib.request.Request(
+            f"{base_url}api/v1/remediations/undo",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req_undo):
+                raise AssertionError("Expected 400 for undo without tx_id")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+            data = json.loads(exc.read().decode("utf-8"))
+            assert data["error"]["code"] == "BAD_REQUEST"
+
+    def test_api_baseline_and_sync_and_impact(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        # Baseline
+        req_bl = urllib.request.Request(f"{base_url}api/v1/baseline")
+        with urllib.request.urlopen(req_bl) as resp:
+            assert resp.status == 200
+
+        # Baseline diff
+        req_diff = urllib.request.Request(f"{base_url}api/v1/baseline/diff")
+        with urllib.request.urlopen(req_diff) as resp:
+            assert resp.status == 200
+
+        # Sync preview
+        req_sync = urllib.request.Request(f"{base_url}api/v1/sync/preview")
+        with urllib.request.urlopen(req_sync) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "proposals" in data
+
+        # Test impact
+        req_impact = urllib.request.Request(f"{base_url}api/v1/test-impact")
+        with urllib.request.urlopen(req_impact) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "is_git" in data
+
+

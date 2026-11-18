@@ -68,8 +68,19 @@ def text_response(text: str, status_code: int = 200, content_type: str = "text/p
     )
 
 
-def error_response(message: str, status_code: int = 400, code: str = "BAD_REQUEST") -> Response:
+def error_response(message: str, status_code: int = 400, code: Optional[str] = None) -> Response:
     """Construct a standardized error JSON response."""
+    if code is None:
+        if status_code == 404:
+            code = "NOT_FOUND"
+        elif status_code == 405:
+            code = "METHOD_NOT_ALLOWED"
+        elif status_code == 403:
+            code = "FORBIDDEN"
+        elif status_code >= 500:
+            code = "INTERNAL_SERVER_ERROR"
+        else:
+            code = "BAD_REQUEST"
     return json_response({"error": {"code": code, "message": message}}, status_code=status_code)
 
 

@@ -236,6 +236,21 @@ def register_api_routes(router: Router, project: Project) -> None:
         except Exception as exc:
             return error_response(f"Failed to fetch contracts: {exc}", status_code=500)
 
+    @router.get("/api/v1/contracts/{contract_name}")
+    def get_single_contract(req: Request) -> Response:
+        """Fetch a specific architectural contract by name."""
+        try:
+            contract_name = req.path_params.get("contract_name", "")
+            if contract_name == "types":
+                return get_contract_types(req)
+            contracts = project.config.contracts or []
+            matched = next((c for c in contracts if c.get("name") == contract_name), None)
+            if not matched:
+                return error_response(f"Contract '{contract_name}' not found", status_code=404, code="NOT_FOUND")
+            return json_response(matched)
+        except Exception as exc:
+            return error_response(f"Failed to fetch contract: {exc}", status_code=500)
+
     @router.post("/api/v1/contracts")
     def post_contracts(req: Request) -> Response:
         """Create or update a contract definition."""
@@ -278,6 +293,36 @@ def register_api_routes(router: Router, project: Project) -> None:
             return json_response({"status": "deleted", "contract_name": contract_name})
         except Exception as exc:
             return error_response(f"Failed to delete contract: {exc}", status_code=500)
+
+    @router.put("/api/v1/contracts/{contract_name}")
+    def put_contract(req: Request) -> Response:
+        """Update an architectural contract by name."""
+        try:
+            contract_name = req.path_params.get("contract_name", "")
+            try:
+                body = req.json()
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                return error_response(f"Invalid JSON request body: {exc}", status_code=400)
+            if not isinstance(body, dict):
+                return error_response("Request body must be a JSON object", status_code=400)
+
+            name = body.get("name") or contract_name
+            ctype = body.get("type", "forbidden")
+
+            updated_contract = {
+                "name": name,
+                "type": ctype,
+                "description": body.get("description", ""),
+                "severity": body.get("severity", "error"),
+            }
+            for k, v in body.items():
+                if k not in updated_contract:
+                    updated_contract[k] = v
+
+            project.add_or_update_contract(updated_contract)
+            return json_response({"status": "updated", "contract": updated_contract}, status_code=200)
+        except Exception as exc:
+            return error_response(f"Failed to update contract: {exc}", status_code=500)
 
     @router.get("/api/v1/violations/{finding_id}")
     def get_violation(req: Request) -> Response:

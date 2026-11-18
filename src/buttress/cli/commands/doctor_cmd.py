@@ -36,7 +36,7 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
 
     # 2. Python environment
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    py_ok = sys.version_info >= (3, 9)
+    py_ok = sys.version_info >= (3, 10)
     table.add_row(
         "Python Runtime",
         "[bold green]OK[/bold green]" if py_ok else "[bold red]FAIL[/bold red]",

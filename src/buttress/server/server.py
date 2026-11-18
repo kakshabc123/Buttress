@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
 import threading
@@ -54,7 +55,15 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
 
         # 2. Check if API request
         if path.startswith("/api/"):
-            content_length = int(self.headers.get("Content-Length", 0))
+            try:
+                raw_cl = self.headers.get("Content-Length", "0")
+                content_length = int(raw_cl)
+                if content_length < 0:
+                    content_length = 0
+            except (ValueError, TypeError):
+                self._send_response(error_response("Invalid Content-Length header", status_code=400, code="BAD_REQUEST"))
+                return
+
             body_bytes = self.rfile.read(content_length) if content_length > 0 else b""
             req = Request(
                 method=method,
@@ -64,9 +73,15 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
                 body_bytes=body_bytes,
                 path_params={},
             )
-            response = self.server.router.dispatch(req)
-            if response is None:
-                response = error_response(f"API endpoint not found: {method} {path}", status_code=404, code="NOT_FOUND")
+            try:
+                response = self.server.router.dispatch(req)
+                if response is None:
+                    response = error_response(f"API endpoint not found: {method} {path}", status_code=404, code="NOT_FOUND")
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                response = error_response(f"Malformed JSON request body: {exc}", status_code=400, code="BAD_REQUEST")
+            except Exception as exc:
+                response = error_response(f"Internal server error: {exc}", status_code=500, code="INTERNAL_SERVER_ERROR")
+
             self._send_response(response)
             return
 
@@ -130,7 +145,11 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
     def _send_response(self, resp: Response) -> None:
         """Send formatted HTTP response to client."""
         self.send_response(resp.status_code)
-        for key, val in resp.headers.items():
+        headers = dict(resp.headers)
+        headers.setdefault("X-Content-Type-Options", "nosniff")
+        headers.setdefault("X-Frame-Options", "DENY")
+        headers.setdefault("Referrer-Policy", "no-referrer")
+        for key, val in headers.items():
             self.send_header(key, val)
         self.send_header("Content-Length", str(len(resp.body)))
         self.end_headers()

@@ -369,6 +369,42 @@ class DependencyGraph:
 
         return None
 
+    def find_shortest_chains_to_targets(
+        self,
+        source: str,
+        targets: set[str],
+        *,
+        include_type_checking: bool = True,
+    ) -> dict[str, list[str]]:
+        """Breadth-First Search finding shortest import chains from source to multiple targets in a single pass."""
+        if not targets or source not in self._nodes:
+            return {}
+
+        found: dict[str, list[str]] = {}
+        remaining_targets = set(targets)
+        if source in remaining_targets:
+            found[source] = [source]
+            remaining_targets.remove(source)
+            if not remaining_targets:
+                return found
+
+        queue: deque[tuple[str, list[str]]] = deque([(source, [source])])
+        visited: set[str] = {source}
+
+        while queue and remaining_targets:
+            curr, path = queue.popleft()
+            for neighbor in self.direct_dependencies(
+                curr, include_type_checking=include_type_checking
+            ):
+                if neighbor in remaining_targets:
+                    found[neighbor] = path + [neighbor]
+                    remaining_targets.remove(neighbor)
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, path + [neighbor]))
+
+        return found
+
     def find_all_chains(
         self,
         source: str,

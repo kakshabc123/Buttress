@@ -44,6 +44,31 @@ class TestDependencyGraph:
         no_chain = simple_graph.find_shortest_chain("myapp.infrastructure", "myapp.interfaces")
         assert no_chain is None
 
+    def test_find_shortest_chains_to_targets(self, simple_graph: DependencyGraph) -> None:
+        # Multiple reachable targets in a single pass
+        targets = {"myapp.domain", "myapp.infrastructure", "myapp.nonexistent"}
+        chains = simple_graph.find_shortest_chains_to_targets("myapp.interfaces", targets)
+        assert len(chains) == 2
+        assert chains["myapp.domain"] == ["myapp.interfaces", "myapp.services", "myapp.domain"]
+        assert chains["myapp.infrastructure"] == [
+            "myapp.interfaces",
+            "myapp.services",
+            "myapp.domain",
+            "myapp.infrastructure",
+        ]
+        assert "myapp.nonexistent" not in chains
+
+        # Empty targets set
+        assert simple_graph.find_shortest_chains_to_targets("myapp.interfaces", set()) == {}
+
+        # Non-existent source
+        assert simple_graph.find_shortest_chains_to_targets("nonexistent", {"myapp.domain"}) == {}
+
+        # Source is itself one of the targets
+        self_chain = simple_graph.find_shortest_chains_to_targets("myapp.services", {"myapp.services", "myapp.domain"})
+        assert self_chain["myapp.services"] == ["myapp.services"]
+        assert self_chain["myapp.domain"] == ["myapp.services", "myapp.domain"]
+
     def test_find_cycles_tarjan(self, cyclic_graph: DependencyGraph) -> None:
         cycles = cyclic_graph.find_cycles()
         assert len(cycles) >= 1

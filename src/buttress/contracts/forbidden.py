@@ -62,12 +62,11 @@ class ForbiddenContract(BaseContract):
         forbidden_targets = expand_module_patterns(self.forbidden_modules, all_nodes, as_packages=self.as_packages)
 
         for src in sorted(sources):
-            for tgt in sorted(forbidden_targets):
-                if src == tgt:
-                    continue
-
-                if self.allow_indirect:
-                    # Only direct dependencies are prohibited
+            if self.allow_indirect:
+                # Only direct dependencies are prohibited
+                for tgt in sorted(forbidden_targets):
+                    if src == tgt:
+                        continue
                     if graph.has_edge(src, tgt):
                         if any(rule.matches_edge(src, tgt) for rule in self.ignore_rules):
                             continue
@@ -94,44 +93,46 @@ class ForbiddenContract(BaseContract):
                             fingerprint=fp,
                         )
                         findings.append(finding)
-                else:
-                    # Both direct and indirect dependencies are prohibited
-                    chain = graph.find_shortest_chain(src, tgt)
-                    if chain:
-                        # Check if any edge in the chain is ignored
-                        is_ignored = False
-                        for i in range(len(chain) - 1):
-                            if any(rule.matches_edge(chain[i], chain[i + 1]) for rule in self.ignore_rules):
-                                is_ignored = True
-                                break
-                        if is_ignored:
-                            continue
+            else:
+                # Both direct and indirect dependencies are prohibited
+                targets_set = set(forbidden_targets) - {src}
+                chains_map = graph.find_shortest_chains_to_targets(src, targets_set)
+                for tgt in sorted(chains_map.keys()):
+                    chain = chains_map[tgt]
+                    # Check if any edge in the chain is ignored
+                    is_ignored = False
+                    for i in range(len(chain) - 1):
+                        if any(rule.matches_edge(chain[i], chain[i + 1]) for rule in self.ignore_rules):
+                            is_ignored = True
+                            break
+                    if is_ignored:
+                        continue
 
-                        # Extract location of the first import in the chain
-                        first_edge = graph.get_edge(chain[0], chain[1])
-                        loc = first_edge.sites[0].location if first_edge and first_edge.sites else None
-                        chain_str = " -> ".join(chain)
-                        fp = compute_finding_fingerprint(
-                            rule_name=self.name,
-                            contract_type=self.contract_type,
-                            source_module=src,
-                            target_module=tgt,
-                            relative_file_path=loc.file_path.as_posix() if loc else None,
-                        )
-                        finding = Finding(
-                            id=f"forbidden_{src}_{tgt}",
-                            rule_name=self.name,
-                            contract_type=self.contract_type,
-                            severity=self.severity,
-                            message=f"Forbidden import chain from '{src}' to '{tgt}': {chain_str}",
-                            location=loc,
-                            import_chain=tuple(chain),
-                            guidance=self.guidance or f"Break the dependency chain from '{src}' to '{tgt}'.",
-                            rationale=self.rationale,
-                            team_owner=self.team_owner,
-                            fingerprint=fp,
-                        )
-                        findings.append(finding)
+                    # Extract location of the first import in the chain
+                    first_edge = graph.get_edge(chain[0], chain[1])
+                    loc = first_edge.sites[0].location if first_edge and first_edge.sites else None
+                    chain_str = " -> ".join(chain)
+                    fp = compute_finding_fingerprint(
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        source_module=src,
+                        target_module=tgt,
+                        relative_file_path=loc.file_path.as_posix() if loc else None,
+                    )
+                    finding = Finding(
+                        id=f"forbidden_{src}_{tgt}",
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        severity=self.severity,
+                        message=f"Forbidden import chain from '{src}' to '{tgt}': {chain_str}",
+                        location=loc,
+                        import_chain=tuple(chain),
+                        guidance=self.guidance or f"Break the dependency chain from '{src}' to '{tgt}'.",
+                        rationale=self.rationale,
+                        team_owner=self.team_owner,
+                        fingerprint=fp,
+                    )
+                    findings.append(finding)
 
         # Append unmatched ignore findings
         unmatched_findings = create_unmatched_ignore_findings(
