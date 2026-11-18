@@ -225,8 +225,26 @@ class Project:
         def _modify(raw: dict[str, Any]) -> None:
             is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
             target_dict = raw["tool"]["buttress"] if is_pyproject else raw
-            contracts_list = target_dict.setdefault("contracts", [])
-            new_list = [c for c in contracts_list if c.get("name") != contract_name]
+            contracts_raw = target_dict.setdefault("contracts", [])
+            if isinstance(contracts_raw, dict):
+                contracts_list = []
+                for c_type, entries in contracts_raw.items():
+                    if isinstance(entries, list):
+                        for entry in entries:
+                            if isinstance(entry, dict):
+                                item = dict(entry)
+                                item.setdefault("type", c_type)
+                                contracts_list.append(item)
+                    elif isinstance(entries, dict):
+                        item = dict(entries)
+                        item.setdefault("type", c_type)
+                        contracts_list.append(item)
+            elif isinstance(contracts_raw, list):
+                contracts_list = contracts_raw
+            else:
+                contracts_list = []
+
+            new_list = [c for c in contracts_list if isinstance(c, dict) and c.get("name") != contract_name]
             new_list.append(dict(contract))
             target_dict["contracts"] = new_list
 
@@ -249,9 +267,27 @@ class Project:
         def _modify(raw: dict[str, Any]) -> None:
             is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
             target_dict = raw["tool"]["buttress"] if is_pyproject else raw
-            contracts_list = target_dict.get("contracts", [])
+            contracts_raw = target_dict.get("contracts", [])
+            if isinstance(contracts_raw, dict):
+                contracts_list = []
+                for c_type, entries in contracts_raw.items():
+                    if isinstance(entries, list):
+                        for entry in entries:
+                            if isinstance(entry, dict):
+                                item = dict(entry)
+                                item.setdefault("type", c_type)
+                                contracts_list.append(item)
+                    elif isinstance(entries, dict):
+                        item = dict(entries)
+                        item.setdefault("type", c_type)
+                        contracts_list.append(item)
+            elif isinstance(contracts_raw, list):
+                contracts_list = contracts_raw
+            else:
+                contracts_list = []
+
             initial_len = len(contracts_list)
-            new_list = [c for c in contracts_list if c.get("name") != contract_name]
+            new_list = [c for c in contracts_list if isinstance(c, dict) and c.get("name") != contract_name]
             if len(new_list) < initial_len:
                 found[0] = True
             target_dict["contracts"] = new_list

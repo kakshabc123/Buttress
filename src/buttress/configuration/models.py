@@ -9,7 +9,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from buttress.domain.finding import Severity
 
@@ -307,6 +307,28 @@ class ButtressConfig(BaseModel):
         default_factory=list,
         description="List of architectural contracts to enforce.",
     )
+
+    @field_validator("contracts", mode="before")
+    @classmethod
+    def normalize_contracts_list(cls, v: Any) -> list[dict[str, Any]]:
+        """Normalize contracts whether declared as a list of dicts or a dictionary of table-arrays."""
+        if isinstance(v, list):
+            return v
+        if isinstance(v, dict):
+            normalized: list[dict[str, Any]] = []
+            for c_type, entries in v.items():
+                if isinstance(entries, list):
+                    for entry in entries:
+                        if isinstance(entry, dict):
+                            item = dict(entry)
+                            item.setdefault("type", c_type)
+                            normalized.append(item)
+                elif isinstance(entries, dict):
+                    item = dict(entries)
+                    item.setdefault("type", c_type)
+                    normalized.append(item)
+            return normalized
+        return v
     modules: list[ModuleConfig] = Field(
         default_factory=list,
         description="List of Tach-compatible explicit module boundary declarations.",

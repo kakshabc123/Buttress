@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 from buttress.configuration.models import ButtressConfig, ContractType
+from buttress.contracts.declarative import DeclarativeCapability
 from buttress.domain.exceptions import (
     ConflictingConfigurationError,
     InvalidModulePatternError,
@@ -154,6 +155,59 @@ def validate_configuration_semantics(
                     f"Acyclic siblings contract '{name}' requires a non-empty 'parent_package' string.",
                     resource=res_str,
                 )
+
+        elif c_type in (ContractType.CUSTOM.value, ContractType.DECLARATIVE.value):
+            cap_val = contract_dict.get("capability", "forbidden_dependencies")
+            valid_caps = {c.value for c in DeclarativeCapability}
+            if cap_val not in valid_caps:
+                raise ConflictingConfigurationError(
+                    f"Custom contract '{name}' has unknown capability '{cap_val}'. Valid capabilities: {sorted(valid_caps)}.",
+                    resource=res_str,
+                    details={"contract": name, "invalid_capability": cap_val},
+                )
+            if cap_val == DeclarativeCapability.FORBIDDEN_DEPENDENCIES.value:
+                has_src = bool(contract_dict.get("source_pattern") or contract_dict.get("source_modules"))
+                has_forb = bool(contract_dict.get("forbidden_pattern") or contract_dict.get("forbidden_modules"))
+                if not has_src or not has_forb:
+                    raise ConflictingConfigurationError(
+                        f"Custom contract '{name}' with capability 'forbidden_dependencies' requires source pattern/modules and forbidden pattern/modules.",
+                        resource=res_str,
+                    )
+            elif cap_val == DeclarativeCapability.ALLOWED_DEPENDENCIES.value:
+                has_src = bool(contract_dict.get("source_pattern") or contract_dict.get("source_modules"))
+                has_allowed = bool(contract_dict.get("allowed_targets"))
+                if not has_src or not has_allowed:
+                    raise ConflictingConfigurationError(
+                        f"Custom contract '{name}' with capability 'allowed_dependencies' requires source pattern/modules and 'allowed_targets'.",
+                        resource=res_str,
+                    )
+            elif cap_val == DeclarativeCapability.MAX_DEPENDENCY_LIMIT.value:
+                if contract_dict.get("max_count") is None or not isinstance(contract_dict.get("max_count"), int):
+                    raise ConflictingConfigurationError(
+                        f"Custom contract '{name}' with capability 'max_dependency_limit' requires integer 'max_count'.",
+                        resource=res_str,
+                    )
+            elif cap_val == DeclarativeCapability.NAMING_CONVENTION.value:
+                has_rule = bool(contract_dict.get("required_prefix") or contract_dict.get("required_suffix") or contract_dict.get("regex_pattern"))
+                if not has_rule:
+                    raise ConflictingConfigurationError(
+                        f"Custom contract '{name}' with capability 'naming_convention' requires at least one of 'required_prefix', 'required_suffix', or 'regex_pattern'.",
+                        resource=res_str,
+                    )
+            elif cap_val == DeclarativeCapability.MODULE_OWNERSHIP.value:
+                if not contract_dict.get("ownership_map"):
+                    raise ConflictingConfigurationError(
+                        f"Custom contract '{name}' with capability 'module_ownership' requires non-empty 'ownership_map'.",
+                        resource=res_str,
+                    )
+            elif cap_val == DeclarativeCapability.RESTRICTED_IMPORTS.value:
+                has_rest = bool(contract_dict.get("restricted_targets"))
+                has_imp = bool(contract_dict.get("allowed_importers"))
+                if not has_rest or not has_imp:
+                    raise ConflictingConfigurationError(
+                        f"Custom contract '{name}' with capability 'restricted_imports' requires 'restricted_targets' and 'allowed_importers'.",
+                        resource=res_str,
+                    )
 
     # 2. Validate Tach module policies
     seen_module_paths: set[str] = set()

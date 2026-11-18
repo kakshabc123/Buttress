@@ -19,7 +19,8 @@ class ConflictDetector:
 
         for p in proposals:
             if p.file_path and p.edits:
-                by_file[p.file_path].append(p)
+                norm_path = str(p.file_path).replace("\\", "/")
+                by_file[norm_path].append(p)
 
         for file_path, file_proposals in by_file.items():
             if len(file_proposals) <= 1:
@@ -50,7 +51,8 @@ class ConflictDetector:
 
         for p in proposals:
             if p.file_path and p.edits:
-                by_file[p.file_path].append(p)
+                norm_path = str(p.file_path).replace("\\", "/")
+                by_file[norm_path].append(p)
 
         for file_path, file_proposals in by_file.items():
             if len(file_proposals) <= 1:

@@ -126,3 +126,28 @@ def test_ineffective_contract_detector() -> None:
     assert any("source module 'nonexistent.source' matches zero" in w for w in warnings)
     assert any("forbidden module 'nonexistent.target' matches zero" in w for w in warnings)
     assert any("layer 'phantom_layer_1' matches zero" in w for w in warnings)
+
+
+def test_ineffective_declarative_contract_detector() -> None:
+    from buttress.contracts.declarative import DeclarativeCapability, DeclarativeContract
+
+    custom_forbidden = DeclarativeContract(
+        name="CustomDeadForbidden",
+        capability=DeclarativeCapability.FORBIDDEN_DEPENDENCIES.value,
+        source_modules=["missing.source"],
+        forbidden_modules=["missing.target"],
+    )
+    custom_allowed = DeclarativeContract(
+        name="CustomDeadAllowed",
+        capability=DeclarativeCapability.ALLOWED_DEPENDENCIES.value,
+        source_modules=["missing.client"],
+        allowed_targets=["missing.allowed"],
+    )
+    known = {"app.main", "app.services", "app.domain"}
+
+    warnings = ContractAnalyzer.detect_ineffective_contracts([custom_forbidden, custom_allowed], known)
+    assert len(warnings) == 4
+    assert any("source module 'missing.source' matches zero" in w for w in warnings)
+    assert any("forbidden module 'missing.target' matches zero" in w for w in warnings)
+    assert any("source module 'missing.client' matches zero" in w for w in warnings)
+    assert any("allowed target 'missing.allowed' matches zero" in w for w in warnings)

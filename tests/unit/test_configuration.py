@@ -223,6 +223,69 @@ class TestSemanticValidation:
             validate_configuration_semantics(config)
 
 
+    def test_custom_contract_semantic_validation_valid(self) -> None:
+        config = ButtressConfig(
+            contracts=[
+                {
+                    "name": "CustomRule",
+                    "type": "custom",
+                    "capability": "forbidden_dependencies",
+                    "source_modules": ["app.web"],
+                    "forbidden_modules": ["app.db"],
+                }
+            ]
+        )
+        # Should not raise
+        validate_configuration_semantics(config)
+
+    def test_custom_contract_semantic_validation_unknown_capability(self) -> None:
+        config = ButtressConfig(
+            contracts=[
+                {
+                    "name": "InvalidRule",
+                    "type": "custom",
+                    "capability": "non_existent_capability",
+                }
+            ]
+        )
+        with pytest.raises(ConflictingConfigurationError, match="unknown capability"):
+            validate_configuration_semantics(config)
+
+    def test_custom_contract_semantic_validation_missing_fields(self) -> None:
+        config = ButtressConfig(
+            contracts=[
+                {
+                    "name": "IncompleteRule",
+                    "type": "custom",
+                    "capability": "forbidden_dependencies",
+                    "source_modules": ["app.web"],
+                    # missing forbidden_modules/forbidden_pattern
+                }
+            ]
+        )
+        with pytest.raises(ConflictingConfigurationError, match="requires source pattern/modules and forbidden"):
+            validate_configuration_semantics(config)
+
+    def test_contracts_table_array_normalization(self) -> None:
+        # Test dict structure parsing from [[contracts.forbidden]] or [[contracts.custom]]
+        config = ButtressConfig(
+            contracts={  # type: ignore[arg-type]
+                "forbidden": [
+                    {"name": "NoLegacy", "source_modules": ["app.api"], "forbidden_modules": ["app.legacy"]}
+                ],
+                "layers": [
+                    {"name": "LayersRule", "layers": ["ui", "service", "repo"]}
+                ],
+            }
+        )
+        assert isinstance(config.contracts, list)
+        assert len(config.contracts) == 2
+        assert config.contracts[0]["name"] == "NoLegacy"
+        assert config.contracts[0]["type"] == "forbidden"
+        assert config.contracts[1]["name"] == "LayersRule"
+        assert config.contracts[1]["type"] == "layers"
+
+
 class TestJsonSchemaAndPrecedence:
     def test_generate_json_schema(self) -> None:
         schema = generate_json_schema()

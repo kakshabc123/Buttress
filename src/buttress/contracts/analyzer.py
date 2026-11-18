@@ -12,6 +12,7 @@ from typing import Optional, Sequence, Set
 
 from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
 from buttress.contracts.base import BaseContract
+from buttress.contracts.declarative import DeclarativeCapability, DeclarativeContract
 from buttress.contracts.forbidden import ForbiddenContract
 from buttress.contracts.independence import IndependenceContract
 from buttress.contracts.layers import LayersContract
@@ -155,6 +156,54 @@ class ContractAnalyzer:
                         ineffective_warnings.append(
                             f"Ineffective module policy: path '{pol.path}' matches zero project modules."
                         )
+
+            elif isinstance(contract, DeclarativeContract):
+                cap = getattr(contract, "capability", "")
+                if cap == DeclarativeCapability.FORBIDDEN_DEPENDENCIES.value:
+                    for src in getattr(contract, "source_modules", []):
+                        if not _has_matching_module(src):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': source module '{src}' matches zero project modules."
+                            )
+                    for tgt in getattr(contract, "forbidden_modules", []):
+                        if not _has_matching_module(tgt):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': forbidden module '{tgt}' matches zero project modules."
+                            )
+                elif cap == DeclarativeCapability.ALLOWED_DEPENDENCIES.value:
+                    for src in getattr(contract, "source_modules", []):
+                        if not _has_matching_module(src):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': source module '{src}' matches zero project modules."
+                            )
+                    for tgt in getattr(contract, "allowed_targets", []):
+                        if not _has_matching_module(tgt):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': allowed target '{tgt}' matches zero project modules."
+                            )
+                elif cap in (DeclarativeCapability.MAX_DEPENDENCY_LIMIT.value, DeclarativeCapability.NAMING_CONVENTION.value):
+                    for pat in getattr(contract, "module_patterns", []):
+                        if not _has_matching_module(pat):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': module pattern '{pat}' matches zero project modules."
+                            )
+                elif cap == DeclarativeCapability.MODULE_OWNERSHIP.value:
+                    for pat in getattr(contract, "ownership_map", {}).keys():
+                        if not _has_matching_module(pat):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': ownership module pattern '{pat}' matches zero project modules."
+                            )
+                elif cap == DeclarativeCapability.RESTRICTED_IMPORTS.value:
+                    for tgt in getattr(contract, "restricted_targets", []):
+                        if not _has_matching_module(tgt):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': restricted target '{tgt}' matches zero project modules."
+                            )
+                    for imp in getattr(contract, "allowed_importers", []):
+                        if imp != "*" and not _has_matching_module(imp):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': allowed importer '{imp}' matches zero project modules."
+                            )
 
         return ineffective_warnings
 

@@ -135,3 +135,34 @@ class TestPublicApi:
         ext_res = check_external_dependencies(scan_res, declared_dependencies=["pydantic"])
         assert "pydantic" in ext_res.declared_dependencies
 
+    def test_add_and_delete_contract_with_table_arrays(self, tmp_path: Path) -> None:
+        toml_content = """
+source_roots = ["src"]
+
+[[contracts.forbidden]]
+name = "InitialForbidden"
+source_modules = ["a"]
+forbidden_modules = ["b"]
+"""
+        (tmp_path / "buttress.toml").write_text(toml_content.strip(), encoding="utf-8")
+        project = Project.open(tmp_path)
+        assert len(project.contracts) == 1
+        assert project.contracts[0]["name"] == "InitialForbidden"
+
+        # Add or update contract
+        new_c = {
+            "name": "NewRule",
+            "type": "custom",
+            "capability": "forbidden_dependencies",
+            "source_modules": ["x"],
+            "forbidden_modules": ["y"],
+        }
+        project.add_or_update_contract(new_c)
+        assert len(project.contracts) == 2
+
+        # Delete contract
+        deleted = project.delete_contract("InitialForbidden")
+        assert deleted is True
+        assert len(project.contracts) == 1
+        assert project.contracts[0]["name"] == "NewRule"
+

@@ -122,6 +122,37 @@ def test_conflict_detector_non_overlapping():
     assert plan.total_violations == 2
 
 
+def test_conflict_detector_cross_platform_path_normalization():
+    p1 = RemediationProposal(
+        proposal_id="p1",
+        finding_id="f1",
+        rule_id="r1",
+        rule_name="Rule 1",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Fix 1",
+        file_path="src\\a.py",  # Windows backslash path
+        edits=(
+            FileEdit(Path("src/a.py"), start_line=5, start_col=0, end_line=7, end_col=10, replacement=""),
+        ),
+    )
+    p2 = RemediationProposal(
+        proposal_id="p2",
+        finding_id="f2",
+        rule_id="r2",
+        rule_name="Rule 2",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Fix 2",
+        file_path="src/a.py",  # Forward slash path
+        edits=(
+            FileEdit(Path("src/a.py"), start_line=6, start_col=0, end_line=8, end_col=10, replacement=""),
+        ),
+    )
+
+    conflicts = ConflictDetector.detect_conflicts([p1, p2])
+    assert len(conflicts) == 1
+    assert "overlaps with proposal" in conflicts[0]
+
+
 def test_conflict_detector_adjacent_lines_no_false_positive():
     """Verify that adjacent consecutive line edits do NOT register as overlapping conflicts."""
     p1 = RemediationProposal(

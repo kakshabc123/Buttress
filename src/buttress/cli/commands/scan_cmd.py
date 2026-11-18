@@ -94,6 +94,9 @@ def scan_cmd(
     """Scan Python source files, extract imports, and report dependency graph metrics."""
     config, _ = resolve_project_configuration(ctx)
 
+    if full:
+        ctx.cache_enabled = False
+
     if include_tests:
         config.exclude_patterns = [p for p in config.exclude_patterns if "test" not in p]
 
