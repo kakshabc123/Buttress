@@ -180,10 +180,13 @@ class TransactionManager:
                 written_files.append(rel_path)
         except Exception as exc:
             logger.error("Error during atomic write phase: %s. Rolling back written files.", exc)
-            # Rollback already written files from backup
+            # Rollback already written files from backup with per-file resilience
             for rel_path in written_files:
                 abs_path = self._resolve_safe_path(rel_path)
-                atomic_write(abs_path, original_contents[rel_path], encoding="utf-8")
+                try:
+                    atomic_write(abs_path, original_contents[rel_path], encoding="utf-8")
+                except Exception as rb_exc:
+                    logger.critical("Failed to rollback file '%s' during transaction abort: %s", rel_path, rb_exc)
             shutil.rmtree(tx_backup_dir, ignore_errors=True)
             raise RemediationTransactionError(f"Write operation failed; transaction rolled back: {exc}", tx_id=tx_id) from exc
 

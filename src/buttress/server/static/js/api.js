@@ -55,6 +55,16 @@ export const API = {
     return await res.json();
   },
 
+  async updateContract(contractName, contractData) {
+    const res = await fetch(`/api/v1/contracts/${encodeURIComponent(contractName)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(contractData),
+    });
+    if (!res.ok) throw new Error(`Failed to update contract: ${res.statusText}`);
+    return await res.json();
+  },
+
   async deleteContract(contractName) {
     const res = await fetch(`/api/v1/contracts/${encodeURIComponent(contractName)}`, {
       method: "DELETE",

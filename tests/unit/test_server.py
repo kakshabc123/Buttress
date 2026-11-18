@@ -397,4 +397,22 @@ class TestServerEndpoints:
             data = json.loads(resp.read().decode("utf-8"))
             assert "is_git" in data
 
+    def test_api_oversized_payload_rejected(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+        # Craft an HTTP request declaring a Content-Length exceeding the 10MB limit
+        req = urllib.request.Request(
+            f"{base_url}api/v1/contracts",
+            data=b"{}",
+            headers={"Content-Length": str(15 * 1024 * 1024), "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req):
+                raise AssertionError("Expected 413 for oversized request payload")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 413
+            data = json.loads(exc.read().decode("utf-8"))
+            assert data["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
 

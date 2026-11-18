@@ -64,6 +64,12 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
                 self._send_response(error_response("Invalid Content-Length header", status_code=400, code="BAD_REQUEST"))
                 return
 
+            # Security: Bound request body size to mitigate Denial of Service (DoS) memory exhaustion
+            max_body_size = 10 * 1024 * 1024  # 10 MB payload limit
+            if content_length > max_body_size:
+                self._send_response(error_response("Request payload exceeds maximum allowed size (10MB)", status_code=413, code="PAYLOAD_TOO_LARGE"))
+                return
+
             body_bytes = self.rfile.read(content_length) if content_length > 0 else b""
             req = Request(
                 method=method,

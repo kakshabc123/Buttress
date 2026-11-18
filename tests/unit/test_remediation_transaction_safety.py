@@ -304,3 +304,70 @@ def test_transaction_cleans_up_orphaned_dir_on_phase1_failure(temp_project: Path
     if mgr.backup_dir.is_dir():
         subdirs = [d for d in mgr.backup_dir.iterdir() if d.is_dir()]
         assert len(subdirs) == 0, f"Expected 0 orphaned backup dirs, found {subdirs}"
+
+
+def test_transaction_multi_file_partial_write_failure_rolls_back_written_files(tmp_path: Path, monkeypatch):
+    """Verify that if writing fails halfway through a multi-file transaction, earlier written files are rolled back."""
+    proj_dir = tmp_path / "multi_proj"
+    proj_dir.mkdir()
+    file1 = proj_dir / "file1.py"
+    file2 = proj_dir / "file2.py"
+    orig1 = "import bad1\nx = 1\n"
+    orig2 = "import bad2\ny = 2\n"
+    file1.write_text(orig1, encoding="utf-8")
+    file2.write_text(orig2, encoding="utf-8")
+
+    p1 = RemediationProposal(
+        proposal_id="p1",
+        finding_id="f1",
+        rule_id="r1",
+        rule_name="Rule 1",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Fix file 1",
+        file_path="file1.py",
+        source_hash_before=TransactionManager.compute_file_hash(orig1),
+        edits=(FileEdit(Path("file1.py"), start_line=1, start_col=0, end_line=2, end_col=0, replacement=""),),
+    )
+    p2 = RemediationProposal(
+        proposal_id="p2",
+        finding_id="f2",
+        rule_id="r2",
+        rule_name="Rule 2",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Fix file 2",
+        file_path="file2.py",
+        source_hash_before=TransactionManager.compute_file_hash(orig2),
+        edits=(FileEdit(Path("file2.py"), start_line=1, start_col=0, end_line=2, end_col=0, replacement=""),),
+    )
+    plan = RemediationPlan(
+        plan_id="plan_multi",
+        created_at=100.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(p1, p2),
+    )
+
+    mgr = TransactionManager(project_root=proj_dir)
+
+    import buttress.remediation.transaction as tx_mod
+    real_atomic_write = tx_mod.atomic_write
+
+    def mock_atomic_write(path, content, **kwargs):
+        if "file2.py" in str(path):
+            raise OSError("Disk full simulation")
+        return real_atomic_write(path, content, **kwargs)
+
+    monkeypatch.setattr(tx_mod, "atomic_write", mock_atomic_write)
+
+    from buttress.remediation.transaction import RemediationTransactionError
+    with pytest.raises(RemediationTransactionError, match="Write operation failed; transaction rolled back"):
+        mgr.apply_plan(plan)
+
+    # file1 must be rolled back to orig1
+    assert file1.read_text(encoding="utf-8") == orig1
+    assert file2.read_text(encoding="utf-8") == orig2
+
+    # Backup directory should be cleaned up
+    if mgr.backup_dir.is_dir():
+        subdirs = [d for d in mgr.backup_dir.iterdir() if d.is_dir()]
+        assert len(subdirs) == 0
+
