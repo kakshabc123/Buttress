@@ -10,6 +10,7 @@ import fnmatch
 import re
 import time
 from enum import Enum
+from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from buttress.contracts.base import (
@@ -18,8 +19,23 @@ from buttress.contracts.base import (
     expand_module_patterns,
 )
 from buttress.domain.contract import BaseContract, ContractResult
-from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
+from buttress.domain.finding import Finding, Severity, SourceLocation, compute_finding_fingerprint
 from buttress.domain.graph import DependencyGraph
+
+
+def _matches_pattern(mod: str, pat: str, as_packages: bool) -> bool:
+    """Check if module matches pattern, supporting exact match, fnmatch glob, or package hierarchy."""
+    clean_pat = pat.strip()
+    if mod == clean_pat or fnmatch.fnmatch(mod, clean_pat):
+        return True
+    if as_packages:
+        if mod.startswith(f"{clean_pat}."):
+            return True
+        if clean_pat.endswith(".*"):
+            root = clean_pat[:-2]
+            if mod == root or mod.startswith(f"{root}."):
+                return True
+    return False
 
 
 class DeclarativeCapability(str, Enum):
@@ -127,8 +143,10 @@ class DeclarativeContract(BaseContract):
         self.max_count = int(max_count) if max_count is not None else None
 
         # Capability: naming_convention
-        self.required_prefix = required_prefix.strip() if required_prefix else None
-        self.required_suffix = required_suffix.strip() if required_suffix else None
+        prefix_val = required_prefix or kwargs.get("prefix")
+        suffix_val = required_suffix or kwargs.get("suffix")
+        self.required_prefix = prefix_val.strip() if prefix_val else None
+        self.required_suffix = suffix_val.strip() if suffix_val else None
         self.regex_pattern = regex_pattern.strip() if regex_pattern else None
 
         # Capability: module_ownership
@@ -346,7 +364,14 @@ class DeclarativeContract(BaseContract):
             for tgt in sorted(graph.direct_dependencies(src)):
                 if src == tgt:
                     continue
-                if tgt in allowed:
+                is_allowed = (
+                    tgt in allowed
+                    or any(
+                        _matches_pattern(tgt, pat, self.as_packages)
+                        for pat in self.allowed_targets
+                    )
+                )
+                if is_allowed:
                     continue
                 if any(rule.matches_edge(src, tgt) for rule in self.ignore_rules):
                     continue
@@ -397,10 +422,19 @@ class DeclarativeContract(BaseContract):
 
             count = efferent if self.metric == "efferent" else (afferent if self.metric == "afferent" else total)
             if count > self.max_count:
+                # Attempt to extract location from first edge if present
+                loc = None
+                direct_deps = list(graph.direct_dependencies(mod))
+                if direct_deps:
+                    first_edge = graph.get_edge(mod, direct_deps[0])
+                    if first_edge and first_edge.sites:
+                        loc = first_edge.sites[0].location
+
                 fp = compute_finding_fingerprint(
                     rule_name=self.name,
                     contract_type=self.contract_type,
                     source_module=mod,
+                    relative_file_path=loc.file_path.as_posix() if loc else None,
                 )
                 findings.append(
                     Finding(
@@ -410,6 +444,7 @@ class DeclarativeContract(BaseContract):
                         severity=self.severity,
                         message=f"Declarative contract violation: module '{mod}' has {count} {self.metric} dependencies, exceeding maximum limit of {self.max_count}.",
                         import_chain=(mod,),
+                        location=loc,
                         guidance=self.guidance or f"Refactor '{mod}' to reduce its {self.metric} coupling below {self.max_count}.",
                         rationale=self.rationale,
                         team_owner=self.team_owner,
@@ -445,10 +480,18 @@ class DeclarativeContract(BaseContract):
                 violation_reasons.append(f"does not match pattern '{self.regex_pattern}'")
 
             if violation_reasons:
+                loc = None
+                direct_deps = list(graph.direct_dependencies(mod))
+                if direct_deps:
+                    first_edge = graph.get_edge(mod, direct_deps[0])
+                    if first_edge and first_edge.sites:
+                        loc = first_edge.sites[0].location
+
                 fp = compute_finding_fingerprint(
                     rule_name=self.name,
                     contract_type=self.contract_type,
                     source_module=mod,
+                    relative_file_path=loc.file_path.as_posix() if loc else None,
                 )
                 findings.append(
                     Finding(
@@ -458,6 +501,7 @@ class DeclarativeContract(BaseContract):
                         severity=self.severity,
                         message=f"Declarative contract violation: module '{mod}' naming violation: {', '.join(violation_reasons)}.",
                         import_chain=(mod,),
+                        location=loc,
                         guidance=self.guidance or f"Rename '{mod}' to conform to naming standard.",
                         rationale=self.rationale,
                         team_owner=self.team_owner,
@@ -492,15 +536,19 @@ class DeclarativeContract(BaseContract):
                 if not tgt_owner or src_owner == tgt_owner:
                     continue
 
-                # Check if cross-boundary dependency between these owners is permitted
                 is_allowed = False
                 for pair in self.allowed_cross_boundary:
                     if isinstance(pair, str):
-                        if pair == f"{src_owner} -> {tgt_owner}" or pair == f"{src_owner}->{tgt_owner}":
-                            is_allowed = True
-                            break
+                        clean_pair = pair.strip()
+                        if "->" in clean_pair:
+                            p_from, p_to = [p.strip() for p in clean_pair.split("->", 1)]
+                            if (p_from == src_owner or fnmatch.fnmatch(src_owner, p_from)) and (p_to == tgt_owner or fnmatch.fnmatch(tgt_owner, p_to)):
+                                is_allowed = True
+                                break
                     elif isinstance(pair, dict):
-                        if pair.get("from") == src_owner and pair.get("to") == tgt_owner:
+                        p_from = str(pair.get("from", "")).strip()
+                        p_to = str(pair.get("to", "")).strip()
+                        if (p_from == src_owner or fnmatch.fnmatch(src_owner, p_from)) and (p_to == tgt_owner or fnmatch.fnmatch(tgt_owner, p_to)):
                             is_allowed = True
                             break
 
@@ -546,11 +594,15 @@ class DeclarativeContract(BaseContract):
         restricted = expand_module_patterns(self.restricted_targets, all_nodes, as_packages=self.as_packages)
 
         for src in sorted(all_nodes):
-            if src in importers:
+            is_importer_exempt = src in importers or any(
+                _matches_pattern(src, pat, self.as_packages)
+                for pat in self.allowed_importers
+            )
+            if is_importer_exempt:
                 continue
             for tgt in sorted(graph.direct_dependencies(src)):
                 is_restricted = tgt in restricted or any(
-                    tgt == pat or fnmatch.fnmatch(tgt, pat) or (self.as_packages and tgt.startswith(f"{pat}."))
+                    _matches_pattern(tgt, pat, self.as_packages)
                     for pat in self.restricted_targets
                 )
                 if is_restricted:
@@ -589,5 +641,17 @@ class DeclarativeContract(BaseContract):
         return findings
 
     def _is_exception(self, src: str, tgt: str) -> bool:
-        pair_str = f"{src} -> {tgt}"
-        return pair_str in self.exceptions or src in self.exceptions
+        normalized_pairs = {
+            f"{src} -> {tgt}",
+            f"{src}->{tgt}",
+            f"{src} -> {tgt}".replace(" ", ""),
+        }
+        for exc in self.exceptions:
+            clean_exc = exc.strip()
+            if clean_exc in normalized_pairs or clean_exc == src:
+                return True
+            if "->" in clean_exc:
+                e_src, e_tgt = [p.strip() for p in clean_exc.split("->", 1)]
+                if (e_src == src or fnmatch.fnmatch(src, e_src)) and (e_tgt == tgt or fnmatch.fnmatch(tgt, e_tgt)):
+                    return True
+        return False
