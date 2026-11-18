@@ -97,7 +97,12 @@ def contracts_list(
     table.add_column("Description", style="dim")
 
     for meta in metadata_list:
-        origin_label = "[green]Built-in[/green]" if meta.is_builtin else "[magenta]Custom Plugin[/magenta]"
+        if getattr(meta, "source", "") == "custom_builder":
+            origin_label = "[bold purple]Custom Builder[/bold purple]"
+        elif meta.is_builtin:
+            origin_label = "[green]Built-in[/green]"
+        else:
+            origin_label = "[magenta]Custom Plugin[/magenta]"
         req_str = ", ".join(meta.required_fields) if meta.required_fields else "(none)"
         table.add_row(
             meta.contract_type,

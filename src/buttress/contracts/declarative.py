@@ -1,0 +1,593 @@
+"""Generic Declarative Custom Contract Evaluator.
+
+Allows architects and developers to author, configure, and enforce architectural
+contracts declaratively via buttress.toml or the Web UI without writing Python plugins.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+import time
+from enum import Enum
+from typing import Any, Optional, Sequence
+
+from buttress.contracts.base import (
+    IgnoreRule,
+    create_unmatched_ignore_findings,
+    expand_module_patterns,
+)
+from buttress.domain.contract import BaseContract, ContractResult
+from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
+from buttress.domain.graph import DependencyGraph
+
+
+class DeclarativeCapability(str, Enum):
+    """Supported declarative rule capabilities."""
+
+    FORBIDDEN_DEPENDENCIES = "forbidden_dependencies"
+    ALLOWED_DEPENDENCIES = "allowed_dependencies"
+    MAX_DEPENDENCY_LIMIT = "max_dependency_limit"
+    NAMING_CONVENTION = "naming_convention"
+    MODULE_OWNERSHIP = "module_ownership"
+    RESTRICTED_IMPORTS = "restricted_imports"
+
+
+class DeclarativeContract(BaseContract):
+    """Generic declarative architectural contract supporting diverse safe rule capabilities."""
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        contract_type: str = "custom",
+        capability: str = DeclarativeCapability.FORBIDDEN_DEPENDENCIES.value,
+        severity: Severity = Severity.ERROR,
+        guidance: Optional[str] = None,
+        rationale: Optional[str] = None,
+        team_owner: Optional[str] = None,
+        ignore_imports: Optional[Sequence[str]] = None,
+        unmatched_ignore_severity: Severity = Severity.WARNING,
+        # Capability: forbidden_dependencies
+        source_pattern: Optional[str | Sequence[str]] = None,
+        forbidden_pattern: Optional[str | Sequence[str]] = None,
+        source_modules: Optional[Sequence[str]] = None,
+        forbidden_modules: Optional[Sequence[str]] = None,
+        allow_indirect: bool = False,
+        as_packages: bool = True,
+        exceptions: Optional[Sequence[str]] = None,
+        # Capability: allowed_dependencies
+        allowed_targets: Optional[Sequence[str]] = None,
+        # Capability: max_dependency_limit
+        module_pattern: Optional[str | Sequence[str]] = None,
+        metric: Optional[str] = "efferent",  # "efferent", "afferent", "total"
+        max_count: Optional[int] = None,
+        # Capability: naming_convention
+        required_prefix: Optional[str] = None,
+        required_suffix: Optional[str] = None,
+        regex_pattern: Optional[str] = None,
+        # Capability: module_ownership
+        ownership_map: Optional[dict[str, str]] = None,
+        disallow_cross_boundary: bool = True,
+        allowed_cross_boundary: Optional[Sequence[str | dict[str, str]]] = None,
+        # Capability: restricted_imports
+        restricted_targets: Optional[Sequence[str]] = None,
+        allowed_importers: Optional[Sequence[str]] = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(
+            name,
+            contract_type=contract_type or "custom",
+            severity=severity,
+            guidance=guidance,
+            rationale=rationale,
+            team_owner=team_owner,
+        )
+        self.capability = (capability or DeclarativeCapability.FORBIDDEN_DEPENDENCIES.value).strip().lower()
+        self.ignore_rules = [IgnoreRule(r) for r in (ignore_imports or [])]
+        self.unmatched_ignore_severity = unmatched_ignore_severity
+
+        # Normalize sources
+        raw_sources = source_modules if source_modules is not None else source_pattern
+        if isinstance(raw_sources, str):
+            self.source_modules = tuple(s.strip() for s in re.split(r"[\n,]", raw_sources) if s.strip())
+        elif raw_sources:
+            self.source_modules = tuple(raw_sources)
+        else:
+            self.source_modules = ("*",)
+
+        # Normalize forbidden targets
+        raw_forbidden = forbidden_modules if forbidden_modules is not None else forbidden_pattern
+        if isinstance(raw_forbidden, str):
+            self.forbidden_modules = tuple(s.strip() for s in re.split(r"[\n,]", raw_forbidden) if s.strip())
+        elif raw_forbidden:
+            self.forbidden_modules = tuple(raw_forbidden)
+        else:
+            self.forbidden_modules = ()
+
+        self.allow_indirect = allow_indirect
+        self.as_packages = as_packages
+        self.exceptions = tuple(exceptions or ())
+
+        # Capability: allowed_dependencies
+        if isinstance(allowed_targets, str):
+            self.allowed_targets = tuple(s.strip() for s in re.split(r"[\n,]", allowed_targets) if s.strip())
+        else:
+            self.allowed_targets = tuple(allowed_targets or ())
+
+        # Capability: max_dependency_limit
+        if isinstance(module_pattern, str):
+            self.module_patterns = tuple(s.strip() for s in re.split(r"[\n,]", module_pattern) if s.strip())
+        elif module_pattern:
+            self.module_patterns = tuple(module_pattern)
+        else:
+            self.module_patterns = ("*",)
+
+        self.metric = (metric or "efferent").strip().lower()
+        self.max_count = int(max_count) if max_count is not None else None
+
+        # Capability: naming_convention
+        self.required_prefix = required_prefix.strip() if required_prefix else None
+        self.required_suffix = required_suffix.strip() if required_suffix else None
+        self.regex_pattern = regex_pattern.strip() if regex_pattern else None
+
+        # Capability: module_ownership
+        self.ownership_map = dict(ownership_map or {})
+        self.disallow_cross_boundary = disallow_cross_boundary
+        self.allowed_cross_boundary = tuple(allowed_cross_boundary or ())
+
+        # Capability: restricted_imports
+        if isinstance(restricted_targets, str):
+            self.restricted_targets = tuple(s.strip() for s in re.split(r"[\n,]", restricted_targets) if s.strip())
+        else:
+            self.restricted_targets = tuple(restricted_targets or ())
+
+        if isinstance(allowed_importers, str):
+            self.allowed_importers = tuple(s.strip() for s in re.split(r"[\n,]", allowed_importers) if s.strip())
+        else:
+            self.allowed_importers = tuple(allowed_importers or ())
+
+        self.extra_kwargs = kwargs
+        self.validate_definition()
+
+    def validate_definition(self) -> None:
+        """Validate declarative parameters to reject invalid definitions upfront."""
+        valid_caps = {c.value for c in DeclarativeCapability}
+        if self.capability not in valid_caps:
+            raise ValueError(
+                f"Declarative contract '{self.name}' specifies unsupported capability '{self.capability}'. "
+                f"Must be one of: {', '.join(sorted(valid_caps))}."
+            )
+
+        if self.capability == DeclarativeCapability.FORBIDDEN_DEPENDENCIES.value:
+            if not self.forbidden_modules:
+                raise ValueError(
+                    f"Declarative contract '{self.name}' (forbidden_dependencies) requires 'forbidden_pattern' or 'forbidden_modules'."
+                )
+        elif self.capability == DeclarativeCapability.ALLOWED_DEPENDENCIES.value:
+            if not self.allowed_targets:
+                raise ValueError(
+                    f"Declarative contract '{self.name}' (allowed_dependencies) requires non-empty 'allowed_targets'."
+                )
+        elif self.capability == DeclarativeCapability.MAX_DEPENDENCY_LIMIT.value:
+            if self.max_count is None or self.max_count < 0:
+                raise ValueError(
+                    f"Declarative contract '{self.name}' (max_dependency_limit) requires a non-negative integer 'max_count'."
+                )
+            if self.metric not in ("efferent", "afferent", "total"):
+                raise ValueError(
+                    f"Declarative contract '{self.name}' (max_dependency_limit) invalid metric '{self.metric}'. Must be 'efferent', 'afferent', or 'total'."
+                )
+        elif self.capability == DeclarativeCapability.NAMING_CONVENTION.value:
+            if not self.required_prefix and not self.required_suffix and not self.regex_pattern:
+                raise ValueError(
+                    f"Declarative contract '{self.name}' (naming_convention) requires at least one of 'required_prefix', 'required_suffix', or 'regex_pattern'."
+                )
+            if self.regex_pattern:
+                try:
+                    re.compile(self.regex_pattern)
+                except re.error as exc:
+                    raise ValueError(f"Declarative contract '{self.name}' invalid regex '{self.regex_pattern}': {exc}") from exc
+        elif self.capability == DeclarativeCapability.MODULE_OWNERSHIP.value:
+            if not self.ownership_map:
+                raise ValueError(
+                    f"Declarative contract '{self.name}' (module_ownership) requires non-empty 'ownership_map' mapping module patterns to owner teams."
+                )
+        elif self.capability == DeclarativeCapability.RESTRICTED_IMPORTS.value:
+            if not self.restricted_targets:
+                raise ValueError(
+                    f"Declarative contract '{self.name}' (restricted_imports) requires non-empty 'restricted_targets'."
+                )
+
+    def evaluate(self, graph: DependencyGraph, context: Any = None) -> ContractResult:
+        """Execute declarative contract rule against the project dependency graph."""
+        start_time = time.time()
+        findings: list[Finding] = []
+
+        if self.capability == DeclarativeCapability.FORBIDDEN_DEPENDENCIES.value:
+            findings.extend(self._eval_forbidden(graph))
+        elif self.capability == DeclarativeCapability.ALLOWED_DEPENDENCIES.value:
+            findings.extend(self._eval_allowed(graph))
+        elif self.capability == DeclarativeCapability.MAX_DEPENDENCY_LIMIT.value:
+            findings.extend(self._eval_max_dependencies(graph))
+        elif self.capability == DeclarativeCapability.NAMING_CONVENTION.value:
+            findings.extend(self._eval_naming(graph))
+        elif self.capability == DeclarativeCapability.MODULE_OWNERSHIP.value:
+            findings.extend(self._eval_ownership(graph))
+        elif self.capability == DeclarativeCapability.RESTRICTED_IMPORTS.value:
+            findings.extend(self._eval_restricted_imports(graph))
+
+        # Check unmatched ignore expressions
+        findings.extend(
+            create_unmatched_ignore_findings(
+                self.ignore_rules,
+                self.name,
+                self.contract_type,
+                severity=self.unmatched_ignore_severity,
+            )
+        )
+
+        return ContractResult(
+            contract_name=self.name,
+            contract_type=self.contract_type,
+            passed=len([f for f in findings if f.severity == Severity.ERROR]) == 0,
+            findings=tuple(findings),
+            execution_time_seconds=time.time() - start_time,
+        )
+
+    # -------------------------------------------------------------------------
+    # Evaluation Engines for Each Capability
+    # -------------------------------------------------------------------------
+
+    def _eval_forbidden(self, graph: DependencyGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        all_nodes = set(graph.nodes)
+        sources = expand_module_patterns(self.source_modules, all_nodes, as_packages=self.as_packages)
+        targets = expand_module_patterns(self.forbidden_modules, all_nodes, as_packages=self.as_packages)
+
+        for src in sorted(sources):
+            if self.allow_indirect:
+                # Direct dependencies only
+                for tgt in sorted(targets):
+                    if src == tgt:
+                        continue
+                    if graph.has_edge(src, tgt):
+                        if any(rule.matches_edge(src, tgt) for rule in self.ignore_rules):
+                            continue
+                        if self._is_exception(src, tgt):
+                            continue
+
+                        edge = graph.get_edge(src, tgt)
+                        loc = edge.sites[0].location if edge and edge.sites else None
+                        fp = compute_finding_fingerprint(
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            source_module=src,
+                            target_module=tgt,
+                            relative_file_path=loc.file_path.as_posix() if loc else None,
+                        )
+                        findings.append(
+                            Finding(
+                                id=f"forbidden_{src}_{tgt}",
+                                rule_name=self.name,
+                                contract_type=self.contract_type,
+                                severity=self.severity,
+                                message=f"Declarative contract violation: prohibited direct import from '{src}' to '{tgt}'.",
+                                import_chain=(src, tgt),
+                                location=loc,
+                                guidance=self.guidance or f"Remove or invert import from '{src}' to '{tgt}'.",
+                                rationale=self.rationale,
+                                team_owner=self.team_owner,
+                                fingerprint=fp,
+                                details={
+                                    "capability": self.capability,
+                                    "violation_type": "forbidden_dependency",
+                                    "source": src,
+                                    "target": tgt,
+                                },
+                            )
+                        )
+            else:
+                # Direct and indirect dependencies prohibited
+                targets_set = set(targets) - {src}
+                chains_map = graph.find_shortest_chains_to_targets(src, targets_set)
+                for tgt in sorted(chains_map.keys()):
+                    chain = chains_map[tgt]
+                    if self._is_exception(src, tgt):
+                        continue
+                    is_ignored = False
+                    for i in range(len(chain) - 1):
+                        if any(rule.matches_edge(chain[i], chain[i + 1]) for rule in self.ignore_rules):
+                            is_ignored = True
+                            break
+                    if is_ignored:
+                        continue
+
+                    first_edge = graph.get_edge(chain[0], chain[1])
+                    loc = first_edge.sites[0].location if first_edge and first_edge.sites else None
+                    fp = compute_finding_fingerprint(
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        source_module=src,
+                        target_module=tgt,
+                        relative_file_path=loc.file_path.as_posix() if loc else None,
+                    )
+                    findings.append(
+                        Finding(
+                            id=f"forbidden_{src}_{tgt}",
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            severity=self.severity,
+                            message=f"Declarative contract violation: prohibited dependency chain '{' -> '.join(chain)}'.",
+                            import_chain=tuple(chain),
+                            location=loc,
+                            guidance=self.guidance or f"Break the dependency chain from '{src}' to '{tgt}'.",
+                            rationale=self.rationale,
+                            team_owner=self.team_owner,
+                            fingerprint=fp,
+                            details={
+                                "capability": self.capability,
+                                "violation_type": "forbidden_dependency",
+                                "source": src,
+                                "target": tgt,
+                                "chain": chain,
+                            },
+                        )
+                    )
+        return findings
+
+    def _eval_allowed(self, graph: DependencyGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        all_nodes = set(graph.nodes)
+        sources = expand_module_patterns(self.source_modules, all_nodes, as_packages=self.as_packages)
+        allowed = expand_module_patterns(self.allowed_targets, all_nodes, as_packages=self.as_packages)
+
+        for src in sorted(sources):
+            for tgt in sorted(graph.direct_dependencies(src)):
+                if src == tgt:
+                    continue
+                if tgt in allowed:
+                    continue
+                if any(rule.matches_edge(src, tgt) for rule in self.ignore_rules):
+                    continue
+
+                edge = graph.get_edge(src, tgt)
+                loc = edge.sites[0].location if edge and edge.sites else None
+                fp = compute_finding_fingerprint(
+                    rule_name=self.name,
+                    contract_type=self.contract_type,
+                    source_module=src,
+                    target_module=tgt,
+                    relative_file_path=loc.file_path.as_posix() if loc else None,
+                )
+                findings.append(
+                    Finding(
+                        id=f"disallowed_{src}_{tgt}",
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        severity=self.severity,
+                        message=f"Declarative contract violation: module '{src}' imports '{tgt}' which is not in allowed target set.",
+                        import_chain=(src, tgt),
+                        location=loc,
+                        guidance=self.guidance or f"Module '{src}' is only permitted to depend on: {', '.join(sorted(self.allowed_targets))}.",
+                        rationale=self.rationale,
+                        team_owner=self.team_owner,
+                        fingerprint=fp,
+                        details={
+                            "capability": self.capability,
+                            "violation_type": "disallowed_dependency",
+                            "source": src,
+                            "target": tgt,
+                            "allowed_targets": list(self.allowed_targets),
+                        },
+                    )
+                )
+        return findings
+
+    def _eval_max_dependencies(self, graph: DependencyGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        all_nodes = set(graph.nodes)
+        targets = expand_module_patterns(self.module_patterns, all_nodes, as_packages=True)
+        assert self.max_count is not None
+
+        for mod in sorted(targets):
+            efferent = len(graph.direct_dependencies(mod))
+            afferent = len(graph.direct_dependents(mod))
+            total = efferent + afferent
+
+            count = efferent if self.metric == "efferent" else (afferent if self.metric == "afferent" else total)
+            if count > self.max_count:
+                fp = compute_finding_fingerprint(
+                    rule_name=self.name,
+                    contract_type=self.contract_type,
+                    source_module=mod,
+                )
+                findings.append(
+                    Finding(
+                        id=f"max_deps_{mod}",
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        severity=self.severity,
+                        message=f"Declarative contract violation: module '{mod}' has {count} {self.metric} dependencies, exceeding maximum limit of {self.max_count}.",
+                        import_chain=(mod,),
+                        guidance=self.guidance or f"Refactor '{mod}' to reduce its {self.metric} coupling below {self.max_count}.",
+                        rationale=self.rationale,
+                        team_owner=self.team_owner,
+                        fingerprint=fp,
+                        details={
+                            "capability": self.capability,
+                            "violation_type": "max_dependencies_exceeded",
+                            "module": mod,
+                            "metric": self.metric,
+                            "count": count,
+                            "max_count": self.max_count,
+                        },
+                    )
+                )
+        return findings
+
+    def _eval_naming(self, graph: DependencyGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        all_nodes = set(graph.nodes)
+        targets = expand_module_patterns(self.module_patterns, all_nodes, as_packages=True)
+
+        for mod in sorted(targets):
+            leaf = mod.split(".")[-1]
+            if leaf == "__init__":
+                continue
+            violation_reasons: list[str] = []
+
+            if self.required_prefix and not leaf.startswith(self.required_prefix):
+                violation_reasons.append(f"missing prefix '{self.required_prefix}'")
+            if self.required_suffix and not leaf.endswith(self.required_suffix):
+                violation_reasons.append(f"missing suffix '{self.required_suffix}'")
+            if self.regex_pattern and not re.match(self.regex_pattern, leaf):
+                violation_reasons.append(f"does not match pattern '{self.regex_pattern}'")
+
+            if violation_reasons:
+                fp = compute_finding_fingerprint(
+                    rule_name=self.name,
+                    contract_type=self.contract_type,
+                    source_module=mod,
+                )
+                findings.append(
+                    Finding(
+                        id=f"naming_{mod}",
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        severity=self.severity,
+                        message=f"Declarative contract violation: module '{mod}' naming violation: {', '.join(violation_reasons)}.",
+                        import_chain=(mod,),
+                        guidance=self.guidance or f"Rename '{mod}' to conform to naming standard.",
+                        rationale=self.rationale,
+                        team_owner=self.team_owner,
+                        fingerprint=fp,
+                        details={
+                            "capability": self.capability,
+                            "violation_type": "naming_violation",
+                            "module": mod,
+                            "leaf_name": leaf,
+                            "reasons": violation_reasons,
+                        },
+                    )
+                )
+        return findings
+
+    def _eval_ownership(self, graph: DependencyGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        all_nodes = set(graph.nodes)
+
+        def get_owner(mod_name: str) -> Optional[str]:
+            for pat, owner in self.ownership_map.items():
+                if pat == mod_name or fnmatch.fnmatch(mod_name, pat) or mod_name.startswith(f"{pat}."):
+                    return owner
+            return None
+
+        for src in sorted(all_nodes):
+            src_owner = get_owner(src)
+            if not src_owner:
+                continue
+            for tgt in sorted(graph.direct_dependencies(src)):
+                tgt_owner = get_owner(tgt)
+                if not tgt_owner or src_owner == tgt_owner:
+                    continue
+
+                # Check if cross-boundary dependency between these owners is permitted
+                is_allowed = False
+                for pair in self.allowed_cross_boundary:
+                    if isinstance(pair, str):
+                        if pair == f"{src_owner} -> {tgt_owner}" or pair == f"{src_owner}->{tgt_owner}":
+                            is_allowed = True
+                            break
+                    elif isinstance(pair, dict):
+                        if pair.get("from") == src_owner and pair.get("to") == tgt_owner:
+                            is_allowed = True
+                            break
+
+                if not is_allowed and self.disallow_cross_boundary:
+                    edge = graph.get_edge(src, tgt)
+                    loc = edge.sites[0].location if edge and edge.sites else None
+                    fp = compute_finding_fingerprint(
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        source_module=src,
+                        target_module=tgt,
+                        relative_file_path=loc.file_path.as_posix() if loc else None,
+                    )
+                    findings.append(
+                        Finding(
+                            id=f"ownership_{src}_{tgt}",
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            severity=self.severity,
+                            message=f"Declarative contract violation: unauthorized cross-boundary call from '{src}' (owner: {src_owner}) to '{tgt}' (owner: {tgt_owner}).",
+                            import_chain=(src, tgt),
+                            location=loc,
+                            guidance=self.guidance or f"Cross-boundary dependency between '{src_owner}' and '{tgt_owner}' requires explicit authorization.",
+                            rationale=self.rationale,
+                            team_owner=self.team_owner or src_owner,
+                            fingerprint=fp,
+                            details={
+                                "capability": self.capability,
+                                "violation_type": "unauthorized_cross_boundary",
+                                "source": src,
+                                "target": tgt,
+                                "source_owner": src_owner,
+                                "target_owner": tgt_owner,
+                            },
+                        )
+                    )
+        return findings
+
+    def _eval_restricted_imports(self, graph: DependencyGraph) -> list[Finding]:
+        findings: list[Finding] = []
+        all_nodes = set(graph.nodes)
+        importers = expand_module_patterns(self.allowed_importers, all_nodes, as_packages=self.as_packages)
+        restricted = expand_module_patterns(self.restricted_targets, all_nodes, as_packages=self.as_packages)
+
+        for src in sorted(all_nodes):
+            if src in importers:
+                continue
+            for tgt in sorted(graph.direct_dependencies(src)):
+                is_restricted = tgt in restricted or any(
+                    tgt == pat or fnmatch.fnmatch(tgt, pat) or (self.as_packages and tgt.startswith(f"{pat}."))
+                    for pat in self.restricted_targets
+                )
+                if is_restricted:
+                    edge = graph.get_edge(src, tgt)
+                    loc = edge.sites[0].location if edge and edge.sites else None
+                    fp = compute_finding_fingerprint(
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        source_module=src,
+                        target_module=tgt,
+                        relative_file_path=loc.file_path.as_posix() if loc else None,
+                    )
+                    findings.append(
+                        Finding(
+                            id=f"restricted_{src}_{tgt}",
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            severity=self.severity,
+                            message=f"Declarative contract violation: module '{src}' imports restricted target '{tgt}'.",
+                            import_chain=(src, tgt),
+                            location=loc,
+                            guidance=self.guidance or f"Target '{tgt}' is restricted. Only allowed importers: {', '.join(sorted(self.allowed_importers))}.",
+                            rationale=self.rationale,
+                            team_owner=self.team_owner,
+                            fingerprint=fp,
+                            details={
+                                "capability": self.capability,
+                                "violation_type": "restricted_import",
+                                "source": src,
+                                "target": tgt,
+                                "restricted_targets": list(self.restricted_targets),
+                                "allowed_importers": list(self.allowed_importers),
+                            },
+                        )
+                    )
+        return findings
+
+    def _is_exception(self, src: str, tgt: str) -> bool:
+        pair_str = f"{src} -> {tgt}"
+        return pair_str in self.exceptions or src in self.exceptions

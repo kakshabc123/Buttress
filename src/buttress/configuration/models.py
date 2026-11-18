@@ -23,7 +23,9 @@ class ContractType(str, Enum):
     INDEPENDENCE = "independence"
     ACYCLIC_SIBLINGS = "acyclic_siblings"
     MODULE_POLICY = "module_policy"
+    PUBLIC_INTERFACE = "public_interface"
     CUSTOM = "custom"
+    DECLARATIVE = "declarative"
 
 
 class BaseContractConfig(BaseModel):
@@ -163,6 +165,35 @@ class AcyclicSiblingsContractConfig(BaseContractConfig):
         default=None,
         description="Maximum package nesting depth to evaluate (None for unlimited).",
     )
+
+
+class DeclarativeContractConfig(BaseContractConfig):
+    """Generic declarative custom contract configuration."""
+
+    type: str = Field(default=ContractType.CUSTOM.value)
+    capability: str = Field(
+        default="forbidden_dependencies",
+        description="Declarative capability: forbidden_dependencies, allowed_dependencies, max_dependency_limit, naming_convention, module_ownership, or restricted_imports.",
+    )
+    source_pattern: Optional[str] = None
+    forbidden_pattern: Optional[str] = None
+    source_modules: list[str] = Field(default_factory=list)
+    forbidden_modules: list[str] = Field(default_factory=list)
+    allow_indirect: bool = False
+    as_packages: bool = True
+    exceptions: list[str] = Field(default_factory=list)
+    allowed_targets: list[str] = Field(default_factory=list)
+    module_pattern: Optional[str] = None
+    metric: str = "efferent"
+    max_count: Optional[int] = None
+    required_prefix: Optional[str] = None
+    required_suffix: Optional[str] = None
+    regex_pattern: Optional[str] = None
+    ownership_map: dict[str, str] = Field(default_factory=dict)
+    disallow_cross_boundary: bool = True
+    allowed_cross_boundary: list[Union[str, dict[str, str]]] = Field(default_factory=list)
+    restricted_targets: list[str] = Field(default_factory=list)
+    allowed_importers: list[str] = Field(default_factory=list)
 
 
 class ModuleConfig(BaseModel):

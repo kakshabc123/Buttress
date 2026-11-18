@@ -12,6 +12,7 @@ from buttress.contracts.base import (
     create_unmatched_ignore_findings,
     expand_module_patterns,
 )
+from buttress.contracts.declarative import DeclarativeCapability, DeclarativeContract
 from buttress.contracts.forbidden import ForbiddenContract
 from buttress.contracts.independence import IndependenceContract
 from buttress.contracts.layers import LayersContract
@@ -33,6 +34,8 @@ __all__ = [
     "AcyclicSiblingsContract",
     "ModulePolicyContract",
     "PublicInterfaceContract",
+    "DeclarativeContract",
+    "DeclarativeCapability",
     "ContractMetadata",
     "ContractRegistry",
 ]

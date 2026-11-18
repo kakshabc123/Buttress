@@ -70,6 +70,7 @@ class Finding:
     rationale: Optional[str] = None
     team_owner: Optional[str] = None
     fingerprint: str = ""
+    details: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.fingerprint:
@@ -115,5 +116,6 @@ class Finding:
             "rationale": self.rationale,
             "team_owner": self.team_owner,
             "fingerprint": self.fingerprint,
+            "details": dict(self.details),
         }
 

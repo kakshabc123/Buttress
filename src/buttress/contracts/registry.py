@@ -10,6 +10,7 @@ from typing import Any, Optional, Sequence, Type, cast
 
 from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
 from buttress.contracts.base import BaseContract
+from buttress.contracts.declarative import DeclarativeContract
 from buttress.contracts.forbidden import ForbiddenContract
 from buttress.contracts.independence import IndependenceContract
 from buttress.contracts.layers import LayersContract
@@ -127,6 +128,51 @@ class ContractRegistry:
                 source="builtin",
                 allow_override=True,
             )
+
+        # Register generic declarative custom contract builder
+        declarative_opts = (
+            "capability",
+            "source_pattern",
+            "forbidden_pattern",
+            "source_modules",
+            "forbidden_modules",
+            "allowed_targets",
+            "module_pattern",
+            "metric",
+            "max_count",
+            "required_prefix",
+            "required_suffix",
+            "regex_pattern",
+            "ownership_map",
+            "disallow_cross_boundary",
+            "allowed_cross_boundary",
+            "restricted_targets",
+            "allowed_importers",
+            "allow_indirect",
+            "as_packages",
+            "exceptions",
+            "ignore_imports",
+        )
+        self.register(
+            contract_type="custom",
+            contract_cls=DeclarativeContract,
+            is_builtin=False,
+            description="Declarative Custom Contract Builder. Author custom rules (dependency limits, naming, boundaries, allowed/restricted imports) declaratively.",
+            required_fields=(),
+            optional_fields=declarative_opts,
+            source="custom_builder",
+            allow_override=True,
+        )
+        self.register(
+            contract_type="declarative",
+            contract_cls=DeclarativeContract,
+            is_builtin=False,
+            description="Declarative Custom Contract Builder. Author custom rules declaratively.",
+            required_fields=(),
+            optional_fields=declarative_opts,
+            source="custom_builder",
+            allow_override=True,
+        )
 
     def _discover_entry_points(self) -> None:
         """Discover external custom contract plugins registered via buttress.contracts entry points."""
@@ -352,6 +398,21 @@ class ContractRegistry:
                 guidance=guidance,
                 rationale=rationale,
                 team_owner=team_owner,
+            )
+        elif c_type in ("custom", "declarative"):
+            extra_kwargs = {
+                k: v for k, v in config_dict.items()
+                if k not in ("name", "type", "severity", "guidance", "rationale", "team_owner", "ignore_imports")
+            }
+            return DeclarativeContract(
+                name=name,
+                contract_type=c_type,
+                severity=severity,
+                guidance=guidance,
+                rationale=rationale,
+                team_owner=team_owner,
+                ignore_imports=ignore_imports,
+                **extra_kwargs,
             )
 
         # Custom / Plugin contract initialization
