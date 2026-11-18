@@ -792,6 +792,7 @@ The Custom Remediation Plugin Architecture allows organizations to implement aut
 Developers inherit from `buttress.remediation.rules.custom.CustomRemediationRule` and implement:
 - `can_remediate(finding: Finding, context: Any = None) -> bool`: Predicate asserting whether this rule applies to the violation.
 - `evaluate(finding: Finding, context: Any = None) -> RemediationProposal`: Resolves the file, calculates source modifications, generates unified diffs, and constructs a proposal.
+- `self.rewrite_import_at_finding(finding, old_module, new_module, symbol=None, new_symbol=None, context=None)`: Built-in production helper executing AST-driven semantic import transformation and downstream reference rewriting.
 
 ### Connecting Contract Violations to Remediation Rules
 Violations pass metadata through `finding.details`. Remediation rules inspect `finding.contract_type`, `finding.rule_name`, `finding.target_module`, and `finding.details` to verify compatibility.
@@ -800,66 +801,58 @@ Violations pass metadata through `finding.details`. Remediation rules inspect `f
 Every proposal declares:
 - `fixability`:
   - `FixabilityStatus.AUTOMATIC`: Can be safely applied without human code entry.
+  - `FixabilityStatus.REQUIRES_INPUT`: Requires configuration parameter or option selection.
   - `FixabilityStatus.MANUAL`: Requires architectural redesign; provides guidance.
-  - `FixabilityStatus.BLOCKED`: Conflicting edits, unreadable files, or syntax errors.
+  - `FixabilityStatus.BLOCKED`: Target missing/invalid, conflicting edits, unreadable files, or syntax errors.
 - `safety`:
-  - `SafetyClassification.SAFE`: Pure syntactic redirection; zero runtime semantics change.
-  - `SafetyClassification.POTENTIAL_BEHAVIORAL_CHANGE`: Reorders imports or alters module load order.
-  - `SafetyClassification.REQUIRES_ATTENTION`: Structural inversion.
+  - `SafetyClassification.SAFE`: 100% semantic equivalence preserved. Existing local bound names, aliases, and downstream references are unaffected.
+  - `SafetyClassification.POTENTIAL_BEHAVIORAL_CHANGE`: Unaliased import redirection where local module binding changes (e.g. from `app` to `vault`) requiring downstream AST reference rewrites, or imports with 0 references having potential module load side-effects.
+  - `SafetyClassification.REQUIRES_ATTENTION`: Files containing dynamic reflection (`getattr`, `eval`, `globals()`, `locals()`) or wildcard imports (`from ... import *`) where static reference resolution cannot be guaranteed complete.
 
-### Handling Both `import` and `from ... import` Statements
-A robust remediation rule must handle both forms of Python import statements:
-1. `import module.path as alias`
-2. `from module.path import symbol`
+### Python Runtime Name-Binding & Semantic Transformation Semantics
+Python import statements bind names into the local module namespace with distinct semantics:
+1. **Aliased Module Imports (`import app.legacy.crypto as crypto`):**
+   - *Bound Name:* `crypto`
+   - *Downstream Calls:* `crypto.encrypt()`
+   - *Redirection to `import app.security.vault as crypto`:* Bound name `crypto` is preserved identically. Downstream references remain untouched $\rightarrow$ Classified **`SAFE`**.
+2. **Symbol Imports (`from app.legacy.crypto import encrypt [as sec_enc]`):**
+   - *Bound Name:* `encrypt` (or `sec_enc`)
+   - *Downstream Calls:* `encrypt(...)` (or `sec_enc(...)`)
+   - *Redirection to `from app.security.vault import encrypt [as sec_enc]`:* Bound name is preserved identically. Downstream references remain untouched $\rightarrow$ Classified **`SAFE`**.
+3. **Unaliased Module Imports (`import app.legacy.crypto`):**
+   - *Bound Name:* `app` (the top-level package)
+   - *Downstream Calls:* `app.legacy.crypto.encrypt()`
+   - *The Danger of Naive Rewriting:* Transforming to `import app.security.vault as crypto` binds `crypto`, breaking all existing `app.legacy.crypto.encrypt()` references with `NameError` or `AttributeError`.
+   - *Semantic Resolution:* Buttress's `SemanticImportTransformer` parses the AST, identifies all attribute chains referencing `app.legacy.crypto`, and surgically rewrites them (e.g. to `app.security.vault.encrypt()` or `crypto.encrypt()`).
+   - *Safety:* Because local bindings and runtime module structures change, it is classified as **`POTENTIAL_BEHAVIORAL_CHANGE`** (or **`REQUIRES_ATTENTION`** if dynamic constructs exist).
+4. **Multi-Symbol Statement Splitting (`from app.legacy import crypto, other_util`):**
+   - If only `crypto` is restricted, naive whole-statement rewriting breaks `other_util`.
+   - Buttress surgically splits the statement into:
+     ```python
+     from app.legacy import other_util
+     from app.security.vault import crypto
+     ```
+     Unaffected symbols remain untouched on the original import.
+5. **Exact Location Targeting:**
+   - Buttress targets `finding.location.line` coordinates directly. Unrelated imports in the same file are completely untouched.
+   - Proposals produce surgical `FileEdit` line ranges (e.g. lines 5-5) rather than whole-file replacements, enabling multiple findings in one file to be remediated simultaneously without artificial conflicts.
 
-Here is a complete, production-ready LibCST transformer handling both:
-
-```python
-import libcst as cst
-
-class CompleteImportRedirectTransformer(cst.CSTTransformer):
-    """Safely redirects both direct and from-imports using LibCST."""
-
-    def __init__(self, old_module: str, new_module: str):
-        self.old_module = old_module
-        self.new_module = new_module
-
-    def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.Import:
-        # Handles: import app.legacy.crypto -> import app.security.vault as crypto
-        new_names = []
-        for alias in updated_node.names:
-            name_str = cst.helpers.get_full_name_for_node(alias.name)
-            if name_str == self.old_module:
-                asname = alias.asname or cst.AsName(name=cst.Name(self.old_module.split(".")[-1]))
-                new_names.append(
-                    alias.with_changes(
-                        name=cst.parse_expression(self.new_module),
-                        asname=asname,
-                    )
-                )
-            else:
-                new_names.append(alias)
-        return updated_node.with_changes(names=new_names)
-
-    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.ImportFrom:
-        # Handles: from app.legacy.crypto import LegacyToken -> from app.security.vault import LegacyToken
-        if original_node.module:
-            name_str = cst.helpers.get_full_name_for_node(original_node.module)
-            if name_str == self.old_module:
-                return updated_node.with_changes(module=cst.parse_expression(self.new_module))
-        return updated_node
-```
+### Fix All Safety Gate (`buttress fix --all`)
+To prevent silent behavioral changes during bulk remediation:
+- In non-interactive mode (`buttress fix --all --yes`), Fix All automatically applies **only strictly `SAFE` proposals**. Any proposals classified as `POTENTIAL_BEHAVIORAL_CHANGE` or `REQUIRES_ATTENTION` are safely skipped and reported with a notice.
+- In interactive mode, Fix All explicitly flags review-required repairs and requests user confirmation before touching files.
 
 ### Approval, Atomic Writes, Backups, and Undo Rollback
 When applying a plan:
-1. `TransactionManager` validates file hashes against `source_hash_before`. If a file was modified externally, `StaleFileError` aborts the operation.
-2. Original files are mirrored in `.buttress/backups/<tx_id>/`.
-3. Modified files are written atomically.
+1. `TransactionManager` validates file hashes against `source_hash_before`. If a file was modified externally, `RemediationTransactionError` aborts the operation.
+2. Original files are mirrored in `.buttress/remediation_backups/<tx_id>/`.
+3. Modified files are written atomically via temp files and atomic rename.
 4. Transaction is recorded in `.buttress/remediation_history.json`.
 5. Rollback restores backups verbatim and rescans the project.
 
 ### Conflict Detection & Post-Fix Rescan Verification
-- `ConflictDetector` examines all proposals in a plan. If two proposals target overlapping line ranges in the same file, both are automatically downgraded to `FixabilityStatus.BLOCKED`.
+- `ConflictDetector` examines all proposals in a plan. If two proposals target overlapping line ranges with conflicting edits in the same file, both are automatically downgraded to `FixabilityStatus.BLOCKED`.
+- Identical duplicate proposals targeting the same finding are cleanly deduplicated.
 - `PostFixVerifier` triggers an immediate post-mutation scan, comparing active findings against prior findings to guarantee the fix resolved the target issue without regressions.
 
 ### Complete Paired Contract & Remediation Plugin Tutorial
@@ -928,31 +921,14 @@ class RewriteLegacyCryptoRule(CustomRemediationRule):
         return finding.contract_type == "banned_crypto"
 
     def evaluate(self, finding: Finding, context=None) -> RemediationProposal:
-        full_path, source = self._get_file_and_source(finding, context)
-        if not source or not full_path:
-            return RemediationProposal(
-                proposal_id=f"prop_{finding.id}",
-                finding_id=finding.id,
-                rule_id=self.rule_id,
-                rule_name=self.name,
-                fixability=FixabilityStatus.BLOCKED,
-                explanation="Source file not readable",
-            )
-
-        tree = cst.parse_module(source)
-        transformer = CompleteImportRedirectTransformer(
+        # Surgically rewrites the exact import statement at finding.location.line,
+        # preserves aliases, handles multi-symbol splits, rewrites downstream references,
+        # and computes accurate unified diffs and safety classification.
+        return self.rewrite_import_at_finding(
+            finding=finding,
             old_module="app.legacy.crypto",
             new_module="app.security.vault",
-        )
-        modified_tree = tree.visit(transformer)
-        modified_code = modified_tree.code
-
-        return self.build_proposal(
-            finding=finding,
-            original_source=source,
-            modified_source=modified_code,
-            file_path=full_path,
-            explanation="Rewrote deprecated 'app.legacy.crypto' imports to 'app.security.vault'.",
+            context=context,
         )
 
 # 3. Registration Hooks
@@ -1422,6 +1398,9 @@ Run `buttress doctor` whenever an unexpected error occurs. It performs live self
 
 ### Architectural Boundaries & Unsupported Capabilities
 - **Dynamically Generated Module Names:** Imports constructed via runtime string concatenation (e.g. `importlib.import_module("app." + user_input)`) cannot be statically determined without executing the code.
+- **Wildcard Imports (`from ... import *`):** Wildcard imports inject dynamic namespaces where symbol origins cannot be unambiguously determined. Remediation proposals targeting files with wildcard imports are automatically classified as `REQUIRES_ATTENTION` to prevent unintentional shadowing.
+- **Dynamic Reflection (`getattr`, `globals()`, `locals()`):** Downstream accesses to imported modules through dynamic reflection or runtime namespace inspection cannot be comprehensively traced via static AST analysis. Proposals in such modules require manual human review.
+- **Side-Effect Only Imports:** Unaliased imports with zero downstream references in the importing module may exist solely for import-time side effects (e.g. registry initialization or monkeypatching). Redirection carries potential behavioral implications and is classified as `POTENTIAL_BEHAVIORAL_CHANGE`.
 - **Compiled C-Extensions:** `.so` / `.pyd` binary libraries are treated as external leaf nodes; internal C-level symbols are not disassembled.
 - **Non-Python Source Files:** Buttress specializes strictly in Python. Polyglot boundaries (e.g. Python calling JavaScript microservices over HTTP) are modeled at network/API service boundaries.
 

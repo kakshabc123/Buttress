@@ -17,6 +17,7 @@ from buttress.remediation.models import (
     SafetyClassification,
 )
 from buttress.remediation.rules.custom import CustomRemediationRule
+from buttress.remediation.transformer import SourceCodeTransformer
 
 
 class RewriteRestrictedImportRule(CustomRemediationRule):
@@ -40,63 +41,43 @@ class RewriteRestrictedImportRule(CustomRemediationRule):
         except SyntaxError:
             return False
 
-        # Look for import statement matching the line number
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                if getattr(node, "lineno", None) == finding.location.line:
-                    return True
+        node = SourceCodeTransformer.find_import_node_at_line(tree, finding.location.line)
+        if not node:
+            return False
+
+        target_mod = finding.target_module or (finding.import_chain[-1] if finding.import_chain else None)
+        if not target_mod:
+            return True
+
+        if isinstance(node, ast.Import):
+            return any(
+                a.name == target_mod
+                or a.name.startswith(target_mod + ".")
+                or target_mod in a.name.split(".")
+                for a in node.names
+            )
+        elif isinstance(node, ast.ImportFrom):
+            node_mod = ("." * (node.level or 0)) + (node.module or "")
+            if node_mod == target_mod or node_mod.startswith(target_mod + "."):
+                return True
+            leaf = target_mod.split(".")[-1]
+            return any(a.name == leaf or a.asname == leaf for a in node.names)
         return False
 
     def evaluate(self, finding: Finding, context: Any = None) -> RemediationProposal:
         """Generate surgical code transformation replacing direct import with facade."""
-        full_path, source = self._get_file_and_source(finding, context)
-        if not full_path or not source or not finding.location or not finding.location.line:
-            return RemediationProposal(
-                proposal_id=f"prop_{finding.id}_{self.rule_id}",
-                finding_id=finding.id,
-                rule_id=self.rule_id,
-                rule_name=self.name,
-                fixability=FixabilityStatus.BLOCKED,
-                explanation="Source location for finding is missing or inaccessible.",
-                blocked_reason="Source file not found on disk.",
-            )
+        target_mod = finding.target_module or (finding.import_chain[-1] if finding.import_chain else "restricted_module")
+        facade_module = "app.core.facades"
+        facade_symbol = "safe_proxy"
 
-        lines = source.splitlines(keepends=True)
-        target_line_idx = finding.location.line - 1
-
-        if target_line_idx < 0 or target_line_idx >= len(lines):
-            return RemediationProposal(
-                proposal_id=f"prop_{finding.id}_{self.rule_id}",
-                finding_id=finding.id,
-                rule_id=self.rule_id,
-                rule_name=self.name,
-                fixability=FixabilityStatus.BLOCKED,
-                explanation="Target line index outside file range.",
-                blocked_reason="Line number out of bounds.",
-            )
-
-        original_line = lines[target_line_idx]
-        target_mod = finding.target_module or "restricted_module"
-
-        # Safe surgical replacement: wrap in comment and import approved facade
-        indent = original_line[: len(original_line) - len(original_line.lstrip())]
-        replacement = (
-            f"{indent}# BUTTRESS REMEDIATION: Redirected restricted import '{target_mod}'\n"
-            f"{indent}from app.core.facades import safe_proxy as {target_mod.split('.')[-1]}\n"
-        )
-
-        modified_lines = list(lines)
-        modified_lines[target_line_idx] = replacement
-        modified_source = "".join(modified_lines)
-
-        return self.build_proposal(
+        return self.rewrite_import_at_finding(
             finding=finding,
-            original_source=source,
-            modified_source=modified_source,
-            file_path=full_path,
-            explanation=f"Replaced direct prohibited import of '{target_mod}' with approved architectural facade proxy.",
-            fixability=FixabilityStatus.AUTOMATIC,
-            safety=self.safety,
+            old_module=target_mod,
+            new_module=facade_module,
+            symbol=facade_symbol,
+            context=context,
+            strict_verify=False,
+            comment=f"# BUTTRESS REMEDIATION: Redirected restricted import '{target_mod}'",
         )
 
 

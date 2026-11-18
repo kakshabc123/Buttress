@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import abc
+import difflib
 import hashlib
 from pathlib import Path
 from typing import Any, Optional, Sequence
@@ -90,21 +91,31 @@ class CustomRemediationRule(BaseRemediationRule):
         checksum = hashlib.sha256(original_source.encode("utf-8")).hexdigest()
 
         if edits is None:
-            # Default edit replacing full file content if not specified
+            # Surgically compute line-level edits via SequenceMatcher instead of whole-file 1..N
             orig_lines = original_source.splitlines(keepends=True)
-            num_lines = max(1, len(orig_lines))
-            last_line_len = len(orig_lines[-1]) if orig_lines else 0
-            computed_edits = (
-                FileEdit(
-                    file_path=Path(file_path),
-                    start_line=1,
-                    start_col=0,
-                    end_line=num_lines,
-                    end_col=last_line_len,
-                    replacement=modified_source,
-                    original_text=original_source,
-                ),
-            )
+            mod_lines = modified_source.splitlines(keepends=True)
+            matcher = difflib.SequenceMatcher(None, orig_lines, mod_lines)
+            computed_edits_list: list[FileEdit] = []
+            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                if tag != "equal":
+                    s_line = i1 + 1
+                    e_line = max(s_line, i2)
+                    s_col = 0
+                    e_col = len(orig_lines[e_line - 1]) if 0 <= e_line - 1 < len(orig_lines) else 0
+                    rep_text = "".join(mod_lines[j1:j2])
+                    orig_text = "".join(orig_lines[i1:i2])
+                    computed_edits_list.append(
+                        FileEdit(
+                            file_path=Path(file_path),
+                            start_line=s_line,
+                            start_col=s_col,
+                            end_line=e_line,
+                            end_col=e_col,
+                            replacement=rep_text,
+                            original_text=orig_text,
+                        )
+                    )
+            computed_edits = tuple(computed_edits_list)
         else:
             computed_edits = tuple(edits)
 
@@ -121,6 +132,72 @@ class CustomRemediationRule(BaseRemediationRule):
             edits=computed_edits,
             diff=rem_diff,
             blocked_reason=blocked_reason,
+        )
+
+    def rewrite_import_at_finding(
+        self,
+        finding: Finding,
+        old_module: str,
+        new_module: str,
+        symbol: Optional[str] = None,
+        new_symbol: Optional[str] = None,
+        context: Any = None,
+        rewrite_references: bool = True,
+        strict_verify: bool = False,
+        comment: Optional[str] = None,
+    ) -> RemediationProposal:
+        """Surgically and semantically rewrite an import at finding's exact location."""
+        full_path, source = self._get_file_and_source(finding, context)
+        if not full_path or not source or not finding.location or not finding.location.line:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}_{self.rule_id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.BLOCKED,
+                explanation="Source location for finding is missing or inaccessible.",
+                blocked_reason="Source file not found on disk or invalid line.",
+            )
+
+        project_root = getattr(context, "root", getattr(context, "project_root", None)) if context else None
+
+        from buttress.remediation.transformer import SemanticImportTransformer
+
+        result = SemanticImportTransformer.transform(
+            file_path=full_path,
+            source=source,
+            target_line=finding.location.line,
+            old_module=old_module,
+            new_module=new_module,
+            symbol=symbol,
+            new_symbol=new_symbol,
+            project_root=project_root,
+            rewrite_references=rewrite_references,
+            strict_match=True,
+            strict_verify=strict_verify,
+            comment=comment,
+        )
+
+        if result.fixability == FixabilityStatus.BLOCKED:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}_{self.rule_id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.BLOCKED,
+                explanation=result.explanation,
+                blocked_reason=result.blocked_reason or result.explanation,
+            )
+
+        return self.build_proposal(
+            finding=finding,
+            original_source=source,
+            modified_source=result.modified_source,
+            file_path=full_path,
+            explanation=result.explanation,
+            fixability=result.fixability,
+            safety=result.safety,
+            edits=result.edits,
         )
 
     @abc.abstractmethod

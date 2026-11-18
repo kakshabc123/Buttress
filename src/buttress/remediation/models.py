@@ -26,6 +26,7 @@ class SafetyClassification(str, Enum):
 
     SAFE = "safe"
     POTENTIAL_SIDE_EFFECTS = "potential_side_effects"
+    POTENTIAL_BEHAVIORAL_CHANGE = "potential_behavioral_change"
     REQUIRES_ATTENTION = "requires_attention"
 
 
@@ -192,6 +193,22 @@ class RemediationPlan:
         return tuple(
             p for p in self.proposals
             if p.fixability == FixabilityStatus.AUTOMATIC and p.edits and not p.blocked_reason
+        )
+
+    @property
+    def safe_eligible_proposals(self) -> tuple[RemediationProposal, ...]:
+        """Proposals eligible for automatic application without behavioral risk."""
+        return tuple(
+            p for p in self.eligible_proposals
+            if p.safety == SafetyClassification.SAFE
+        )
+
+    @property
+    def review_required_proposals(self) -> tuple[RemediationProposal, ...]:
+        """Proposals requiring user attention or explicit review."""
+        return tuple(
+            p for p in self.eligible_proposals
+            if p.safety != SafetyClassification.SAFE
         )
 
     @property

@@ -135,12 +135,22 @@ class RemediationService:
                 continue
             proposals.append(prop)
 
+        # Deduplicate proposals targeting the same finding
+        deduped_proposals: list[RemediationProposal] = []
+        seen_finding_ids: set[str] = set()
+
+        for prop in proposals:
+            if prop.finding_id in seen_finding_ids:
+                continue
+            seen_finding_ids.add(prop.finding_id)
+            deduped_proposals.append(prop)
+
         # Detect conflicts among all proposals
-        conflicts = ConflictDetector.detect_conflicts(proposals)
-        conflicts_by_id = ConflictDetector.find_conflicting_proposals(proposals)
+        conflicts = ConflictDetector.detect_conflicts(deduped_proposals)
+        conflicts_by_id = ConflictDetector.find_conflicting_proposals(deduped_proposals)
 
         resolved_proposals = []
-        for prop in proposals:
+        for prop in deduped_proposals:
             if prop.proposal_id in conflicts_by_id:
                 reason = "; ".join(conflicts_by_id[prop.proposal_id])
                 resolved_proposals.append(

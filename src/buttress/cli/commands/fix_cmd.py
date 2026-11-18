@@ -16,7 +16,7 @@ from rich.table import Table
 
 from buttress.api.project import Project
 from buttress.application.context import ApplicationContext
-from buttress.remediation.models import FixabilityStatus, VerificationStatus
+from buttress.remediation.models import FixabilityStatus, SafetyClassification, VerificationStatus
 
 console = Console()
 err_console = Console(stderr=True)
@@ -209,7 +209,8 @@ def fix_cmd(
 
         for p in eligible:
             panel_title = f"{p.rule_name} -> {p.file_path}"
-            console.print(Panel(f"[bold]{p.explanation}[/bold]\nSafety: [green]{p.safety.value}[/green]", title=panel_title))
+            safety_color = "green" if p.safety == SafetyClassification.SAFE else ("yellow" if p.safety == SafetyClassification.POTENTIAL_BEHAVIORAL_CHANGE else "red")
+            console.print(Panel(f"[bold]{p.explanation}[/bold]\nSafety: [{safety_color}]{p.safety.value}[/{safety_color}]", title=panel_title))
             if p.diff and p.diff.unified_diff:
                 syntax = Syntax(p.diff.unified_diff, "diff", theme="monokai", line_numbers=False)
                 console.print(syntax)
@@ -232,18 +233,59 @@ def fix_cmd(
             console.print("[yellow]No eligible modifications to apply.[/yellow]")
             sys.exit(0)
 
-        if not yes:
+        selected_proposals = list(eligible)
+        review_required = plan.review_required_proposals
+        safe_eligible = plan.safe_eligible_proposals
+
+        if review_required and all_mode:
+            console.print(
+                f"\n[bold yellow]Safety Gate:[/bold yellow] Found {len(review_required)} proposal(s) with potential "
+                f"behavioral changes or requiring attention."
+            )
+            for p in review_required:
+                console.print(f"  [yellow]?[/yellow] {p.file_path}: {p.explanation} [dim]({p.safety.value})[/dim]")
+
+            if yes:
+                console.print(
+                    "[bold yellow]Non-interactive Fix All: Applying only SAFE proposals to protect runtime behavior.[/bold yellow]"
+                )
+                selected_proposals = list(safe_eligible)
+                if not selected_proposals:
+                    console.print("[yellow]No strictly SAFE proposals available for automated application without approval.[/yellow]")
+                    sys.exit(0)
+            else:
+                apply_unsafe = click.confirm(
+                    f"Apply all {len(eligible)} modifications including {len(review_required)} potentially behavior-changing repairs?",
+                    default=False,
+                )
+                if not apply_unsafe:
+                    if safe_eligible:
+                        apply_safe_only = click.confirm(
+                            f"Apply only the {len(safe_eligible)} SAFE repairs?",
+                            default=True,
+                        )
+                        if apply_safe_only:
+                            selected_proposals = list(safe_eligible)
+                        else:
+                            console.print("[yellow]Remediation cancelled by user. No files were modified.[/yellow]")
+                            sys.exit(0)
+                    else:
+                        console.print("[yellow]Remediation cancelled by user. No files were modified.[/yellow]")
+                        sys.exit(0)
+
+        elif not yes:
             confirmed = click.confirm(
-                f"Apply {len(eligible)} architectural repair(s) across {plan.total_files} file(s)?",
+                f"Apply {len(selected_proposals)} architectural repair(s) across {plan.total_files} file(s)?",
                 default=False,
             )
             if not confirmed:
                 console.print("[yellow]Remediation cancelled by user. No files were modified.[/yellow]")
                 sys.exit(0)
 
-        console.print(f"[bold green]Applying {len(eligible)} modification(s) atomically...[/bold green]")
+        selected_ids = [p.proposal_id for p in selected_proposals]
+        console.print(f"[bold green]Applying {len(selected_ids)} modification(s) atomically...[/bold green]")
         try:
-            record, verif = project.apply_remediations(plan=plan)
+            record, verif = project.apply_remediations(plan=plan, proposal_ids=selected_ids)
             console.print(f"\n[bold green]Transaction applied:[/bold green] {record.tx_id}")
             console.print(f"Modified files ({len(record.modified_files)}):")
             for f in record.modified_files:
