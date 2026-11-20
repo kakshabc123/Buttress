@@ -608,7 +608,11 @@ def register_api_routes(router: Router, project: Project) -> None:
     def post_remediation_apply(req: Request) -> Response:
         """Apply approved remediation proposal(s) under atomic transaction with post-fix verification."""
         try:
-            body = req.json() or {}
+            body = req.json()
+            if body is None:
+                body = {}
+            if not isinstance(body, dict):
+                return error_response("Request body must be a JSON object", status_code=400)
             finding_id = body.get("finding_id")
             selected_ids = body.get("selected_proposal_ids")
             scope = body.get("scope", "project")
@@ -649,7 +653,11 @@ def register_api_routes(router: Router, project: Project) -> None:
     def post_remediation_undo(req: Request) -> Response:
         """Safely rollback an applied remediation transaction by ID."""
         try:
-            body = req.json() or {}
+            body = req.json()
+            if body is None:
+                body = {}
+            if not isinstance(body, dict):
+                return error_response("Request body must be a JSON object", status_code=400)
             tx_id = body.get("tx_id")
             if not tx_id:
                 return error_response("Missing 'tx_id' parameter in request body", status_code=400)

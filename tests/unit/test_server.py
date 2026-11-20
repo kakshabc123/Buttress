@@ -371,6 +371,22 @@ class TestServerEndpoints:
             data = json.loads(exc.read().decode("utf-8"))
             assert data["error"]["code"] == "BAD_REQUEST"
 
+        # 5. Undo with non-object JSON body should return 400
+        req_undo_invalid = urllib.request.Request(
+            f"{base_url}api/v1/remediations/undo",
+            data=b"[\"invalid_array\"]",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req_undo_invalid):
+                raise AssertionError("Expected 400 for undo with non-object body")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+            data = json.loads(exc.read().decode("utf-8"))
+            assert data["error"]["code"] == "BAD_REQUEST"
+            assert "JSON object" in data["error"]["message"]
+
     def test_api_baseline_and_sync_and_impact(self, running_server: tuple[ButtressServer, str]) -> None:
         _, base_url = running_server
         # Baseline
