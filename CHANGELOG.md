@@ -8,41 +8,150 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Complete Feature Implementation, Competitor Parity & Defect Elimination**:
-  - **Manifest Parser & External Dependency Checking (`buttress check-external`)**:
-    - Discovers and parses `pyproject.toml` (PEP 621 `[project.dependencies]`, Poetry `[tool.poetry.dependencies]`, Flit), setup.cfg, and recursive `requirements*.txt` files.
-    - Implemented `ManifestParser` (`src/buttress/analysis/manifest_parser.py`) with PEP 503 package normalization and distribution-to-import mapping.
-    - Eliminates false-positive undeclared dependency findings.
-  - **Multi-Generational Recursive Acyclic Siblings (`AcyclicSiblingsContract`)**:
-    - Implemented recursive quotient graph cycle detection across arbitrary hierarchy depths with `recursive: bool = True` and configurable `max_depth`.
-  - **Multi-Dimensional & Closed Layers (`LayersContract`)**:
-    - Added orthogonal multi-dimensional layer validation (`dimensions`) enforcing downward rules across multiple independent architectural planes.
-    - Implemented strict adjacent downward enforcement with `closed: bool = True` to prevent skipping intermediate architectural layers.
-  - **Monorepo Workspace Scoping (`--workspace`)**:
-    - Plumbed `--workspace` option from CLI (`buttress check`, `buttress scan`, `buttress check-external`) down through `AnalysisService.scan_project()`, scoping scan roots and package boundaries.
-  - **CLI `configure` Sub-Section Rich Renderers**:
-    - Implemented structured Rich table renderers in `buttress configure` for `--section modules`, `--section contracts`, `--section layers`, `--section interfaces`, `--section forbidden`, `--section policies`, and `--section dimensions`.
-  - **Atomic Contract Persistence & Dynamic UI Modal**:
-    - Dynamic rule configuration inputs for all 5 contract types in web UI (`contracts.js`).
-    - Added `project.save_contracts()` with atomic TOML serialization using `tomli_w` and backup safety.
-    - Real-time contract editing and deletion via `POST` and `DELETE /api/v1/contracts`.
-  - **Interactive Baseline Records Table in Web UI**:
-    - Built searchable, filterable baseline records table in `baselines.js` with rule, module, and fingerprint inspection.
-  - **Import Linter Parity**:
-    - Added `as_packages: bool = True` parameter to `ForbiddenContract` and `ForbiddenContractConfig` with full wildcard expansion.
-    - Added custom contract plugin discovery via `buttress.contracts` Python entry points in `ContractRegistry`.
-  - **Tach Parity**:
-    - Implemented `buttress mod` CLI command group (`declare`, `list`, `delete`) for declarative module boundaries.
-    - Implemented `buttress sync --interactive` with interactive terminal prompts (`[y/n/a/q]`).
-    - Implemented public interface symbol enforcement and private symbol (`_`) boundary violation checks in `ModulePolicyContract`.
-  - **Synthetic 16-Package Monorepo Fixture & Test Suite**:
-    - Synthetic 16-package monorepo fixture in `tests/unit/test_synthetic_monorepo.py`.
-    - Total test suite expanded to 344 passing tests (336 unit + 8 E2E browser tests) with 100% pass rate.
+- **One-Click Architecture Auto-Remediation Engine (`buttress fix`)**:
+  - Implemented an end-to-end 15-stage auto-remediation transaction lifecycle in `buttress.remediation` (`service.py`, `transaction.py`, `models.py`, `diff.py`):
+    - Finding discovery, rule applicability matching, and proposal synthesis.
+    - LibCST-based concrete syntax tree (CST) transformations preserving file formatting, indentation, and inline comments.
+    - Multi-proposal conflict detection matrix (`ConflictDetector` in `conflicts.py`) detecting overlapping file edits across proposals.
+    - Reverse-order byte-offset edit applicator (`apply_edits`) eliminating position drift when replacing source code regions.
+    - Atomic disk persistence with pre-transaction backups stored in `.buttress/remediations/transactions/<tx_id>.json` and snapshot directory.
+    - Post-fix contract re-evaluation verifier (`PostFixVerifier` in `verifier.py`) guaranteeing fixes eliminate target violations without introducing regressions.
+    - Deterministic transaction rollback engine (`rollback()`) restoring exact file states with SHA-256 pre/post state hash verification and stale-file conflict protection (`StaleFileError`).
+  - Implemented 6 core built-in remediation rules in `buttress.remediation.rules.builtin`:
+    - `LazyImportWrapperRule`: Transforms top-level forbidden imports into function-local or property-level lazy imports.
+    - `ModulePolicyDeprecationRule`: Automatically replaces deprecated imports with approved replacements per migration directives.
+    - `RemoveStaleIgnoreCommentRule`: Removes unnecessary `# buttress: ignore` comments that no longer suppress active violations.
+    - `RemoveUnusedForbiddenImportRule`: Detects and removes unreferenced forbidden import statements from source files.
+    - `ReplaceWithPublicFacadeRule`: Rewrites direct internal module imports to reference package public facades (`__init__.py` / `__all__`).
+    - `TypeCheckingGuardRule`: Automatically wraps type-only dependencies inside `if TYPE_CHECKING:` blocks with runtime `from typing import TYPE_CHECKING` injection.
+  - Added `buttress fix` CLI command with interactive terminal review and subcommands:
+    - `--plan`: Evaluate findings and generate remediation proposals with conflict matrix.
+    - `--preview <finding_id>`: Display unified diff previews with colored additions and deletions.
+    - `--apply`: Interactively or non-interactively execute approved remediation transactions.
+    - `--undo <tx_id>`: Safely roll back applied transactions to their exact prior state.
+    - `--history`: Inspect persistent audit history of applied remediation transactions.
+    - `--fix-all`: Batch apply all proposals classified as `SAFE`.
+  - Added REST API endpoints in `buttress.server.api.handlers`:
+    - `GET /api/v1/remediations/rules`: Enumerates available remediation rules with safety metadata.
+    - `GET /api/v1/remediations/plan`: Generates remediation proposals, conflict matrices, and safety classifications.
+    - `GET /api/v1/remediations/preview/{finding_id}`: Returns unified diffs and metadata for a specific finding fix.
+    - `POST /api/v1/remediations/apply`: Atomically executes single or batched remediation proposals with post-fix verification.
+    - `GET /api/v1/remediations/history`: Lists persistent remediation transaction history.
+    - `POST /api/v1/remediations/undo`: Rolls back committed transactions with hash validation.
+  - Added interactive Remediation View in Web UI (`server/static/js/views/remediation.js`) featuring proposals list, unified diff viewer, conflict indicators, single-click apply, undo history table, and Fix All trigger.
+- **Custom Remediation Plugin Architecture**:
+  - Implemented an extensible interface for custom auto-remediation rules in `buttress.remediation.rules.base` (`BaseRemediationRule`) allowing developers to create custom transformation plugins.
+  - Implemented central `RemediationRuleRegistry` (`remediation/rules/registry.py`) providing dynamic rule registration, deduplication, and lookup by supported contract type.
+  - Supported rule discovery via `buttress.remediation_rules` packaging entry points and local file paths declared under `plugins = [...]` in `buttress.toml`.
+  - Implemented `CustomRemediationRuleAdapter` (`remediation/rules/custom.py`) bridging custom plugin implementations to the engine's CST diffing and verification pipeline.
+  - Enforced rule metadata declarations: `rule_id`, `name`, `description`, `supported_contract_types`, and `safety` rating (`SafetyClassification.SAFE`, `NEEDS_REVIEW`, `UNSAFE`).
+  - Added reference custom remediation plugin in `examples/plugins/custom_import_remediation.py`.
+- **Generic Declarative Custom Contract Builder**:
+  - Implemented `DeclarativeContract` evaluator and `DeclarativeCapability` enumeration in `buttress.contracts.declarative` supporting 6 configurable architectural capabilities without requiring Python code:
+    - `forbidden_dependencies`: Blocks directional imports between source patterns and forbidden target patterns.
+    - `allowed_dependencies`: Restricts source modules to import only specified allowed targets (whitelisting).
+    - `module_ownership`: Maps module patterns to designated team owners and flags cross-boundary coupling.
+    - `restricted_imports`: Restricts sensitive modules or subpackages so only approved importers may access them.
+    - `naming_convention`: Enforces architectural module naming rules, matching regex patterns or allowed prefixes.
+    - `max_dependency_limit`: Restricts the efferent coupling (fan-out) of matched modules to a maximum threshold.
+  - Integrated declarative contracts into `ButtressConfig` (`configuration/models.py`), supporting unified TOML schemas (`[[contracts]]` and `[[contracts.<type>]]`) with source pattern aliases (`source_pattern` / `source_modules`) and forbidden pattern aliases (`forbidden_pattern` / `forbidden_modules`).
+  - Built interactive Custom Contract Builder modal in the Web UI (`contracts.js`) with dynamic capability-driven form inputs, parameter help, live validation, and immediate persistence.
+  - Connected declarative contracts to the CLI, public Python SDK, and REST API.
+- **Custom Contract Plugin System (Milestones M1–M11)**:
+  - Defined public abstract base class `ContractBase` in `buttress.contracts.base` for third-party Python contract plugins.
+  - Implemented `ContractRegistry` with metadata introspection (`ContractMetadata`), duplicate protection, and contract factory dispatching.
+  - Implemented `PluginLoader` (`buttress.plugins.loader`) with safe module loading from local file paths, package modules, or packaging entry points (`buttress.contracts`).
+  - Added `buttress contracts` CLI command group (`buttress contracts list`, `buttress contracts audit`).
+  - Added REST API endpoints `GET /api/v1/contracts/types` and `GET /api/v1/contracts/audit`.
+  - Added custom contract type catalog table in Web UI visual platform (`contracts.js`).
+  - Provided developer documentation and example plugins in `examples/plugins/`.
+- **Contract Audit & External Dependency Inspection Integration**:
+  - Added `Project.audit_contracts()` to the public Python SDK (`buttress.api.Project`), evaluating all configured contracts and module policies for contradictions and dead/ineffective rules.
+  - Added `Project.check_external_dependencies()` to the public Python SDK for programmatic validation of imported third-party modules against project manifests.
+  - Added `GET /api/v1/contracts/audit` REST API endpoint returning contract conflicts, dead contract warnings, and project health status.
+  - Added `GET /api/v1/dependencies/external` REST API endpoint exposing third-party package usage and undeclared import detection.
+  - Added `buttress contracts audit` CLI subcommand with Rich terminal output and structured JSON formatting (`--json`).
+  - Added `API.auditContracts()` and `API.checkExternalDependencies()` client methods in `server/static/js/api.js`.
+- **Concurrency, File Locking & Durability**:
+  - Implemented inter-process file locking in `buttress.utils.atomic_write` (`update_toml_transaction`) using `portalocker` with Windows/POSIX fallbacks, ensuring safe concurrent configuration file modifications across simultaneous CLI and Web UI transactions.
+- **Comprehensive Technical Reference Documentation**:
+  - Authored comprehensive reference document `preui2.md` documenting architecture, contract schemas, remediation workflows, REST APIs, CLI commands, and extension mechanisms prior to the UI 2.0 redesign.
+- **Expanded Test Suite (518 Passing Tests)**:
+  - Added exhaustive integration, concurrent capabilities, semantic transformation, mutation matrix, and security test suites, growing coverage from 344 to **518 passing tests** with a 100% pass rate.
+- **Manifest Parser & External Dependency Checking (`buttress check-external`)**:
+  - Discovers and parses `pyproject.toml` (PEP 621 `[project.dependencies]`, Poetry `[tool.poetry.dependencies]`, Flit), setup.cfg, and recursive `requirements*.txt` files.
+  - Implemented `ManifestParser` (`src/buttress/analysis/manifest_parser.py`) with PEP 503 package normalization and distribution-to-import mapping.
+  - Eliminates false-positive undeclared dependency findings.
+- **Multi-Generational Recursive Acyclic Siblings (`AcyclicSiblingsContract`)**:
+  - Implemented recursive quotient graph cycle detection across arbitrary hierarchy depths with `recursive: bool = True` and configurable `max_depth`.
+- **Multi-Dimensional & Closed Layers (`LayersContract`)**:
+  - Added orthogonal multi-dimensional layer validation (`dimensions`) enforcing downward rules across multiple independent architectural planes.
+  - Implemented strict adjacent downward enforcement with `closed: bool = True` to prevent skipping intermediate architectural layers.
+- **Monorepo Workspace Scoping (`--workspace`)**:
+  - Plumbed `--workspace` option from CLI (`buttress check`, `buttress scan`, `buttress check-external`) down through `AnalysisService.scan_project()`, scoping scan roots and package boundaries.
+- **CLI `configure` Sub-Section Rich Renderers**:
+  - Implemented structured Rich table renderers in `buttress configure` for `--section modules`, `--section contracts`, `--section layers`, `--section interfaces`, `--section forbidden`, `--section policies`, and `--section dimensions`.
+- **Atomic Contract Persistence & Dynamic UI Modal**:
+  - Dynamic rule configuration inputs for all contract types in web UI (`contracts.js`).
+  - Added `project.save_contracts()` with atomic TOML serialization using `tomli_w` and backup safety.
+  - Real-time contract editing and deletion via `POST` and `DELETE /api/v1/contracts`.
+- **Interactive Baseline Records Table in Web UI**:
+  - Built searchable, filterable baseline records table in `baselines.js` with rule, module, and fingerprint inspection.
+- **Import Linter Parity**:
+  - Added `as_packages: bool = True` parameter to `ForbiddenContract` and `ForbiddenContractConfig` with full wildcard expansion.
+  - Added custom contract plugin discovery via `buttress.contracts` Python entry points in `ContractRegistry`.
+- **Tach Parity**:
+  - Implemented `buttress mod` CLI command group (`declare`, `list`, `delete`) for declarative module boundaries.
+  - Implemented `buttress sync --interactive` with interactive terminal prompts (`[y/n/a/q]`).
+  - Implemented public interface symbol enforcement and private symbol (`_`) boundary violation checks in `ModulePolicyContract`.
+- **Synthetic 16-Package Monorepo Fixture**:
+  - Synthetic 16-package monorepo fixture in `tests/unit/test_synthetic_monorepo.py`.
+
+### Changed
+- **Semantic AST Import Transformation Semantics**:
+  - Rewrote LibCST import transformation pipeline (`remediation/transformer.py`) to accurately handle `import module`, `import module as alias`, `from module import symbol`, and `from module import symbol as alias`.
+  - Implemented `find_attribute_chains()` to trace and rewrite downstream attribute accesses in code while preserving existing explicit aliases and local variable bindings.
+  - Implemented `detect_dynamic_constructs()` to detect dynamic Python constructs (`getattr`, `setattr`, `globals()`, `locals()`, `__import__`, `eval`, `exec`) that reference targeted modules or symbols, automatically reclassifying affected proposals to `UNSAFE` or `NEEDS_REVIEW`.
+- **Strict Fix All Safety Gatekeeper**:
+  - Enforced safety classification filtering in both CLI (`buttress fix --fix-all`) and Web UI: only proposals classified as `SafetyClassification.SAFE` are eligible for automatic one-click application. Proposals marked `NEEDS_REVIEW` or `UNSAFE` require explicit individual review.
+- **Cross-Platform Path Collation**:
+  - Normalized path comparisons across the remediation conflict detector and scan caching layer, resolving differences between Windows backslashes and POSIX forward slashes.
+- **Configuration Schema Resilience**:
+  - Updated Pydantic validators on `ButtressConfig` to normalize contract declarations from either list or table-array TOML representations.
 
 ### Fixed
-- Fixed `DependencyGraph` method call in `buttress deadcode` CLI command.
-- Fixed baseline entry dictionary value serialization in `POST /api/v1/baseline`.
-- Resolved zero-badge policy and form reset references in web UI contract modal.
+- **HTTP Server JSON Payload Type Validation**:
+  - Fixed an unhandled 500 error (`AttributeError: 'list' object has no attribute 'get'`) on `POST /api/v1/remediations/apply` and `POST /api/v1/remediations/undo` when clients submitted non-dictionary JSON payloads (such as arrays or scalar numbers); the server now strictly returns `400 Bad Request`.
+- **TOML Table-Array Contract Parsing**:
+  - Fixed configuration parsing crashes when contracts were defined as TOML table-arrays (`[[contracts.forbidden]]`), ensuring `Project.add_or_update_contract()` and `Project.delete_contract()` handle both table-arrays and standard array lists reliably.
+- **Remediation Conflict Detector Path Collision on Windows**:
+  - Fixed false-negative collision detection in `ConflictDetector` on Windows caused by mixed forward slash and backslash path strings.
+- **Incremental Scan Cache Hash Calculation**:
+  - Resolved cache invalidation edge case in `CacheManager` where multi-root projects produced disparate hash keys for relative paths.
+- **Contract Conflict & Ineffectiveness Detection Scope**:
+  - Expanded `ContractAnalyzer` contradiction and dead-contract checks to evaluate all 6 declarative contract capabilities alongside built-in contracts and module policies.
+- **CLI Root Option Reordering**:
+  - Fixed CLI argument parser defect ensuring global flags (`--root`, `--config`, `-v`, `-q`) function identically whether placed before or after subcommands.
+- **DependencyGraph Method Call in Deadcode Command**:
+  - Resolved incorrect method reference in `buttress deadcode` CLI command.
+- **Baseline Serialization**:
+  - Fixed baseline entry dictionary value serialization in `POST /api/v1/baseline`.
+- **Web UI Modal Zero-Badge Styling**:
+  - Resolved zero-badge policy and form reset references in web UI contract modal.
+
+### Security
+- **Strict Loopback Network Binding**:
+  - Enforced that `ButtressServer` binds exclusively to loopback addresses (`127.0.0.1`, `localhost`, `::1`), rejecting attempts to bind to public or external network adapters.
+- **CSRF & Origin Verification**:
+  - Enforced strict origin and referer validation in `validate_origin()` against configured host and port, blocking cross-origin requests from external malicious web pages.
+- **Directory Traversal Boundary Enforcement**:
+  - Hardened `resolve_safe_path()` to ensure all file reads, static asset delivery, and source code previews are confined strictly within the project sandbox, preventing directory traversal escapes (`../`).
+- **HTTP Request Body Size Limits**:
+  - Enforced strict 10MB payload size limits on incoming HTTP requests, immediately returning `413 Payload Too Large` to prevent denial-of-service memory exhaustion.
+- **Diagnostic Traceback Isolation & Error Sanitization**:
+  - Sanitized finding messages and API error responses during contract execution crashes, preventing internal file paths or stack trace leaks to clients.
+- **Rollback File Modification Guard**:
+  - Added SHA-256 state comparison to `rollback()`, aborting rollbacks with `409 Stale File Conflict` if a file was modified externally after the transaction was applied.
 
 ## [0.2.0a1] - 2026-11-16
 
