@@ -279,5 +279,29 @@ class TestCliCommands:
         json_data = json.loads(output_json.read_text(encoding="utf-8"))
         assert "passed" in json_data
 
+    def test_contracts_list_and_audit(self, cli_runner: CliRunner, project_with_config: Path) -> None:
+        # contracts list
+        res_list = cli_runner.invoke(cli, ["--root", str(project_with_config), "contracts", "list"])
+        assert res_list.exit_code == 0
+        assert "Contract Evaluators" in res_list.output
+
+        res_list_json = cli_runner.invoke(cli, ["--root", str(project_with_config), "contracts", "list", "--json"])
+        assert res_list_json.exit_code == 0
+        types_data = json.loads(res_list_json.output)
+        assert isinstance(types_data, list)
+        assert any(t["contract_type"] == "forbidden" for t in types_data)
+
+        # contracts audit
+        res_audit = cli_runner.invoke(cli, ["--root", str(project_with_config), "contracts", "audit"])
+        assert res_audit.exit_code == 0
+        assert "Auditing" in res_audit.output
+
+        res_audit_json = cli_runner.invoke(cli, ["--root", str(project_with_config), "contracts", "audit", "--json"])
+        assert res_audit_json.exit_code == 0
+        audit_data = json.loads(res_audit_json.output)
+        assert "conflicts" in audit_data
+        assert "healthy" in audit_data
+
+
 
 

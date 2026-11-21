@@ -33,6 +33,18 @@ class ExternalCheckResult:
     manifest_sources: list[str] = field(default_factory=list)
     occurrences: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
+    def to_dict(self) -> dict[str, Any]:
+        """Convert external check summary to JSON-serializable dictionary."""
+        return {
+            "declared_dependencies": self.declared_dependencies,
+            "used_external_modules": self.used_external_modules,
+            "undeclared_modules": self.undeclared_modules,
+            "uninstalled_modules": self.uninstalled_modules,
+            "manifest_sources": self.manifest_sources,
+            "occurrences": self.occurrences,
+            "status": "pass" if not self.undeclared_modules and not self.uninstalled_modules else "fail",
+        }
+
 
 class AnalysisService:
     """Application service for code analysis, scanning, and external dependency checking."""

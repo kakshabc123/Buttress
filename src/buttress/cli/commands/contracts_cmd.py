@@ -6,6 +6,7 @@ Adheres strictly to CLI.md and ARCHITECTURE.md Layer 1.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -115,3 +116,64 @@ def contracts_list(
     console.print()
     console.print(table)
     console.print()
+
+
+@contracts_group.command(name="audit")
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    help="Output contract audit results as structured JSON.",
+)
+@click.pass_obj
+def contracts_audit(
+    app_ctx: Optional[ApplicationContext],
+    as_json: bool,
+) -> None:
+    """Audit project contracts for contradictions, conflicts, and ineffectiveness."""
+    from buttress.api.project import Project
+
+    project_root = app_ctx.project_root if app_ctx else Path.cwd()
+    config_path = app_ctx.config_path if app_ctx else None
+
+    try:
+        project = Project.open(root=project_root, config=config_path)
+        audit_res = project.audit_contracts()
+    except Exception as exc:
+        if as_json:
+            click.echo(json.dumps({"error": str(exc)}, indent=2))
+        else:
+            err_console.print(f"[bold red]Contract Audit Error:[/bold red] {exc}")
+        sys.exit(1)
+
+    if as_json:
+        click.echo(json.dumps(audit_res, indent=2))
+        return
+
+    conflicts = audit_res.get("conflicts", [])
+    ineffective = audit_res.get("ineffective", [])
+    total = audit_res.get("total_contracts", 0)
+
+    console.print()
+    console.print(f"[bold cyan]Auditing {total} architectural contract(s)...[/bold cyan]")
+    console.print()
+
+    if not conflicts and not ineffective:
+        console.print("[bold green]✓ All contracts are healthy and consistent. No conflicts or ineffectiveness detected.[/bold green]")
+        console.print()
+        return
+
+    if conflicts:
+        console.print(f"[bold red]Conflicts & Contradictions ({len(conflicts)}):[/bold red]")
+        for c in conflicts:
+            console.print(f"  [red]•[/red] {c}")
+        console.print()
+
+    if ineffective:
+        console.print(f"[bold yellow]Ineffective or Dead Contracts ({len(ineffective)}):[/bold yellow]")
+        for ineff in ineffective:
+            console.print(f"  [yellow]•[/yellow] {ineff}")
+        console.print()
+
+    sys.exit(1 if conflicts else 0)
+

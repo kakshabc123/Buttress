@@ -220,6 +220,15 @@ def register_api_routes(router: Router, project: Project) -> None:
         except Exception as exc:
             return error_response(f"Failed to fetch contract types: {exc}", status_code=500)
 
+    @router.get("/api/v1/contracts/audit")
+    def get_contract_audit(req: Request) -> Response:
+        """Audit project contracts for contradictions, conflicts, and ineffectiveness."""
+        try:
+            audit_result = project.audit_contracts()
+            return json_response(audit_result)
+        except Exception as exc:
+            return error_response(f"Contract audit failed: {exc}", status_code=500)
+
     @router.get("/api/v1/contracts")
     def get_contracts(req: Request) -> Response:
         """Return all declared architectural contracts and module policies."""
@@ -248,6 +257,8 @@ def register_api_routes(router: Router, project: Project) -> None:
             contract_name = req.path_params.get("contract_name", "")
             if contract_name == "types":
                 return get_contract_types(req)
+            if contract_name == "audit":
+                return get_contract_audit(req)
             contracts = project.config.contracts or []
             matched = next((c for c in contracts if c.get("name") == contract_name), None)
             if not matched:
@@ -559,6 +570,25 @@ def register_api_routes(router: Router, project: Project) -> None:
             })
         except Exception as exc:
             return error_response(f"Failed to compute health: {exc}", status_code=500)
+
+    @router.get("/api/v1/dependencies/external")
+    def get_external_dependencies(req: Request) -> Response:
+        """Analyze third-party external dependencies against declared manifests."""
+        try:
+            include_opt = (req.query_param("include_optional", "true") or "true").lower() == "true"
+            include_dev = (req.query_param("include_dev", "false") or "false").lower() == "true"
+            strict_cond = (req.query_param("strict_conditional", "false") or "false").lower() == "true"
+            manifest = req.query_param("manifest")
+
+            res = project.check_external_dependencies(
+                manifest_path=manifest,
+                include_optional=include_opt,
+                include_dev=include_dev,
+                strict_conditional=strict_cond,
+            )
+            return json_response(res.to_dict())
+        except Exception as exc:
+            return error_response(f"External dependency check failed: {exc}", status_code=500)
 
     # ==========================================
     # Auto-Remediation Endpoints

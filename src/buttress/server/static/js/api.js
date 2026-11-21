@@ -45,6 +45,19 @@ export const API = {
     return await res.json();
   },
 
+  async auditContracts() {
+    const res = await fetch("/api/v1/contracts/audit");
+    if (!res.ok) throw new Error(`Failed to audit contracts: ${res.statusText}`);
+    return await res.json();
+  },
+
+  async checkExternalDependencies(params = {}) {
+    const query = new URLSearchParams(params).toString();
+    const res = await fetch(`/api/v1/dependencies/external?${query}`);
+    if (!res.ok) throw new Error(`Failed to check external dependencies: ${res.statusText}`);
+    return await res.json();
+  },
+
   async createContract(contractData) {
     const res = await fetch("/api/v1/contracts", {
       method: "POST",

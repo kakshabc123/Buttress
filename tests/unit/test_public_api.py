@@ -166,3 +166,23 @@ forbidden_modules = ["b"]
         assert len(project.contracts) == 1
         assert project.contracts[0]["name"] == "NewRule"
 
+    def test_project_audit_contracts(self, project_dir: Path) -> None:
+        project = Project.open(project_dir)
+        audit_res = project.audit_contracts()
+        assert "conflicts" in audit_res
+        assert "ineffective" in audit_res
+        assert "healthy" in audit_res
+        assert audit_res["healthy"] is True
+        assert len(audit_res["conflicts"]) == 0
+
+    def test_project_check_external_dependencies(self, project_dir: Path) -> None:
+        project = Project.open(project_dir)
+        ext_res = project.check_external_dependencies(include_optional=True)
+        assert ext_res is not None
+        assert hasattr(ext_res, "declared_dependencies")
+        assert hasattr(ext_res, "to_dict")
+        data = ext_res.to_dict()
+        assert "declared_dependencies" in data
+        assert "status" in data
+
+

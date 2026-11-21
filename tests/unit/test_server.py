@@ -430,5 +430,26 @@ class TestServerEndpoints:
             data = json.loads(exc.read().decode("utf-8"))
             assert data["error"]["code"] == "PAYLOAD_TOO_LARGE"
 
+    def test_api_contracts_audit_and_external_dependencies(self, running_server: tuple[ButtressServer, str]) -> None:
+        _, base_url = running_server
+
+        # 1. Audit contracts endpoint
+        req_audit = urllib.request.Request(f"{base_url}api/v1/contracts/audit")
+        with urllib.request.urlopen(req_audit) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "conflicts" in data
+            assert "ineffective" in data
+            assert "healthy" in data
+
+        # 2. External dependencies endpoint
+        req_ext = urllib.request.Request(f"{base_url}api/v1/dependencies/external")
+        with urllib.request.urlopen(req_ext) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "declared_dependencies" in data
+            assert "used_external_modules" in data
+            assert "status" in data
+
 
 

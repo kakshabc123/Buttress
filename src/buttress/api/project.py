@@ -8,8 +8,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from buttress.analysis.manifest_parser import ManifestParser
 from buttress.analysis.scanner import ScanResult
-from buttress.application.analysis_service import AnalysisService
+from buttress.application.analysis_service import AnalysisService, ExternalCheckResult
 from buttress.application.baseline_service import BaselineService
 from buttress.application.context import ApplicationContext
 from buttress.application.contract_service import ContractService
@@ -392,6 +393,80 @@ class Project:
             }
             for r in rules
         ]
+
+    def audit_contracts(self) -> dict[str, Any]:
+        """Audit configured contracts for contradictions, conflicts, and ineffectiveness."""
+        if self._cached_scan is None:
+            self.scan()
+        assert self._cached_scan is not None
+        known_modules = set(self._cached_scan.graph.nodes) if self._cached_scan.graph else set()
+
+        contracts = self._contract_service.build_contracts(
+            contract_dicts=self.config.contracts or [],
+            module_policies=self.config.modules,
+            deprecated_dependencies=self.config.deprecated_dependencies,
+        )
+
+        policies = []
+        if self.config.modules:
+            from buttress.domain.policy import ModulePolicy
+
+            for m in self.config.modules:
+                policies.append(
+                    ModulePolicy(
+                        path=m.path,
+                        depends_on=tuple(m.depends_on),
+                        cannot_depend_on=tuple(m.cannot_depend_on),
+                        visibility=tuple(m.visibility),
+                        is_utility=m.is_utility,
+                        is_unchecked=m.is_unchecked,
+                        public_interface=tuple(m.public_interface) if m.public_interface else None,
+                        exclusive_interface=m.exclusive_interface,
+                        domain=m.domain,
+                    )
+                )
+
+        conflicts = self._contract_service.check_conflicts(contracts, module_policies=policies)
+        ineffective = self._contract_service.check_ineffective_contracts(contracts, known_modules=known_modules)
+
+        return {
+            "conflicts": conflicts,
+            "ineffective": ineffective,
+            "total_contracts": len(contracts),
+            "healthy": len(conflicts) == 0 and len(ineffective) == 0,
+        }
+
+    def check_external_dependencies(
+        self,
+        manifest_path: Optional[Path | str] = None,
+        include_optional: bool = True,
+        include_dev: bool = False,
+        strict_conditional: bool = False,
+    ) -> ExternalCheckResult:
+        """Analyze third-party module imports against declared project requirements."""
+        if self._cached_scan is None:
+            self.scan()
+        assert self._cached_scan is not None
+
+        declared_deps = None
+        if manifest_path:
+            m_path = Path(manifest_path).resolve()
+            parser = ManifestParser(m_path.parent)
+            if m_path.name == "pyproject.toml":
+                declared_deps = sorted(list(parser.parse_pyproject(m_path).all_declared))
+            elif m_path.name.endswith(".cfg"):
+                declared_deps = sorted(list(parser.parse_setup_cfg(m_path).all_declared))
+            elif m_path.is_file():
+                declared_deps = sorted(list(parser.parse_requirements_file(m_path).all_declared))
+
+        return self._analysis_service.check_external_dependencies(
+            scan_result=self._cached_scan,
+            declared_dependencies=declared_deps,
+            workspace_root=self.root,
+            include_optional=include_optional,
+            include_dev=include_dev,
+            strict_conditional=strict_conditional,
+        )
 
 
 
