@@ -86,7 +86,8 @@ class LazyImportWrapperRule(BaseRemediationRule):
     rule_id = "lazy_import_wrapper"
     name = "Convert to Lazy Function Import"
     description = "Moves top-level import inside calling functions to break import-time circular dependency cycles."
-    supported_contract_types = ("acyclic_siblings", "forbidden")
+    supported_contract_types = ("acyclic_siblings", "forbidden", "custom")
+    supported_capabilities = ("forbidden_dependencies", "allowed_dependencies", "restricted_imports", "module_ownership")
     safety = SafetyClassification.POTENTIAL_SIDE_EFFECTS
 
     def _get_file_and_source(self, finding: Finding, context: Any) -> tuple[Optional[Path], Optional[str]]:

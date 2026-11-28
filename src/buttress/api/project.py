@@ -117,6 +117,7 @@ class Project:
         contracts = self._contract_service.build_contracts(
             contract_dicts=self.config.contracts,
             module_policies=self.config.modules,
+            deprecated_dependencies=self.config.deprecated_dependencies,
             contract_filter=contract_filter,
         )
         return self._contract_service.evaluate_all(
@@ -429,11 +430,35 @@ class Project:
         conflicts = self._contract_service.check_conflicts(contracts, module_policies=policies)
         ineffective = self._contract_service.check_ineffective_contracts(contracts, known_modules=known_modules)
 
+        # Audit inline suppressions against evaluated findings
+        stale_suppressions: list[dict[str, Any]] = []
+        if self._cached_scan.suppressions:
+            from buttress.domain.suppression import SuppressionManager
+
+            supp_mgr = SuppressionManager(list(self._cached_scan.suppressions))
+            raw_findings: list[Finding] = []
+            for c in contracts:
+                try:
+                    raw_findings.extend(c.evaluate(self._cached_scan.graph).findings)
+                except Exception:
+                    pass
+            supp_mgr.filter_findings(raw_findings)
+            for s in supp_mgr.get_unmatched_suppressions():
+                stale_suppressions.append({
+                    "source_module": s.source_module,
+                    "rule_name": s.rule_name,
+                    "file": s.location.file_path.as_posix() if s.location else None,
+                    "line": s.location.line if s.location else None,
+                    "reason": s.reason,
+                    "expired": s.is_expired(),
+                })
+
         return {
             "conflicts": conflicts,
             "ineffective": ineffective,
+            "stale_suppressions": stale_suppressions,
             "total_contracts": len(contracts),
-            "healthy": len(conflicts) == 0 and len(ineffective) == 0,
+            "healthy": len(conflicts) == 0 and len(ineffective) == 0 and len(stale_suppressions) == 0,
         }
 
     def check_external_dependencies(

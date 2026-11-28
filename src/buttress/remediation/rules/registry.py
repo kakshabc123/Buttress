@@ -65,8 +65,9 @@ class RemediationRuleRegistry:
 
             # Check capability match if rule restricts to specific capabilities
             rule_caps = getattr(rule, "supported_capabilities", ())
-            if rule_caps and finding_cap and finding_cap not in rule_caps:
-                continue
+            if rule_caps and (finding.contract_type == "custom" or finding_cap):
+                if finding_cap not in rule_caps:
+                    continue
 
             try:
                 if rule.can_remediate(finding, context):

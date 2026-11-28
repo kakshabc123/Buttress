@@ -5,6 +5,7 @@ Coordinates source discovery, AST extraction, import resolution, and graph const
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -82,74 +83,76 @@ class ProjectScanner:
         scanned_files = 0
 
         # 3. Extract and resolve imports for each discovered source file
-        for mod_name, module in project.modules.items():
-            for s_file in module.source_files:
-                scanned_files += 1
+        cache_ctx = self.cache_manager.session() if self.cache_manager else nullcontext()
+        with cache_ctx:
+            for mod_name, module in project.modules.items():
+                for s_file in module.source_files:
+                    scanned_files += 1
 
-                # Query cache first
-                cached = self.cache_manager.get_cached_file(s_file.path, s_file.content_hash) if self.cache_manager else None
+                    # Query cache first
+                    cached = self.cache_manager.get_cached_file(s_file.path, s_file.content_hash) if self.cache_manager else None
 
-                if cached is not None:
-                    raw_stmts = cached.to_import_statements()
-                    suppressions = cached.to_suppressions()
-                else:
-                    try:
-                        code_text = s_file.path.read_text(encoding="utf-8")
-                    except UnicodeDecodeError as exc:
-                        raise FileEncodingAnalysisError(
-                            file_path=str(s_file.path),
-                            encoding="utf-8",
-                            reason=str(exc),
-                        ) from exc
-                    except OSError as exc:
-                        raise UnreadableFileAnalysisError(
-                            file_path=str(s_file.path),
-                            reason=str(exc),
-                        ) from exc
+                    if cached is not None:
+                        raw_stmts = cached.to_import_statements()
+                        suppressions = cached.to_suppressions()
+                    else:
+                        try:
+                            code_text = s_file.path.read_text(encoding="utf-8")
+                        except UnicodeDecodeError as exc:
+                            raise FileEncodingAnalysisError(
+                                file_path=str(s_file.path),
+                                encoding="utf-8",
+                                reason=str(exc),
+                            ) from exc
+                        except OSError as exc:
+                            raise UnreadableFileAnalysisError(
+                                file_path=str(s_file.path),
+                                reason=str(exc),
+                            ) from exc
 
-                    raw_stmts, suppressions = extract_source_imports(
-                        code_text=code_text,
-                        file_path=s_file.relative_path,
-                        source_module=mod_name,
-                    )
-
-                    if self.cache_manager:
-                        self.cache_manager.put_cached_file(
-                            file_path=s_file.path,
-                            content_hash=s_file.content_hash,
-                            mtime=s_file.mtime,
-                            size_bytes=s_file.size_bytes,
-                            raw_imports=raw_stmts,
-                            suppressions=suppressions,
+                        raw_stmts, suppressions = extract_source_imports(
+                            code_text=code_text,
+                            file_path=s_file.relative_path,
+                            source_module=mod_name,
                         )
 
-                all_suppressions.extend(suppressions)
+                        if self.cache_manager:
+                            self.cache_manager.put_cached_file(
+                                file_path=s_file.path,
+                                content_hash=s_file.content_hash,
+                                mtime=s_file.mtime,
+                                size_bytes=s_file.size_bytes,
+                                raw_imports=raw_stmts,
+                                suppressions=suppressions,
+                            )
 
-                for raw_stmt in raw_stmts:
-                    # Filter type-checking imports if disabled by configuration
-                    if not config.include_type_checking and raw_stmt.is_type_checking:
-                        continue
+                    all_suppressions.extend(suppressions)
 
-                    resolved_stmt = resolver.resolve(raw_stmt)
+                    for raw_stmt in raw_stmts:
+                        # Filter type-checking imports if disabled by configuration
+                        if not config.include_type_checking and raw_stmt.is_type_checking:
+                            continue
 
-                    if resolved_stmt.is_dynamic:
-                        dynamic.append(resolved_stmt)
+                        resolved_stmt = resolver.resolve(raw_stmt)
 
-                    # Check resolution status
-                    target = resolved_stmt.target_module
-                    is_local = resolver.is_project_module(target)
-                    is_std = resolver.is_stdlib(target)
-                    is_ext = resolver.is_external(target)
+                        if resolved_stmt.is_dynamic:
+                            dynamic.append(resolved_stmt)
 
-                    if is_ext:
-                        external_imports.append(resolved_stmt)
+                        # Check resolution status
+                        target = resolved_stmt.target_module
+                        is_local = resolver.is_project_module(target)
+                        is_std = resolver.is_stdlib(target)
+                        is_ext = resolver.is_external(target)
 
-                    if not is_local and not is_std and not is_ext and not resolved_stmt.is_dynamic:
-                        unresolved.append(resolved_stmt)
+                        if is_ext:
+                            external_imports.append(resolved_stmt)
 
-                    # Only include in graph if local or if include_external is enabled
-                    if is_local or (config.include_external and (is_ext or is_std)):
-                        all_imports.append(resolved_stmt)
+                        if not is_local and not is_std and not is_ext and not resolved_stmt.is_dynamic:
+                            unresolved.append(resolved_stmt)
+
+                        # Only include in graph if local or if include_external is enabled
+                        if is_local or (config.include_external and (is_ext or is_std)):
+                            all_imports.append(resolved_stmt)
 
         # 4. Construct unified immutable DependencyGraph
         graph = DependencyGraph.from_import_statements(

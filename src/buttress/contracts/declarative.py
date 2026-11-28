@@ -10,7 +10,6 @@ import fnmatch
 import re
 import time
 from enum import Enum
-from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from buttress.contracts.base import (
@@ -19,7 +18,7 @@ from buttress.contracts.base import (
     expand_module_patterns,
 )
 from buttress.domain.contract import BaseContract, ContractResult
-from buttress.domain.finding import Finding, Severity, SourceLocation, compute_finding_fingerprint
+from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
 from buttress.domain.graph import DependencyGraph
 
 

@@ -13,7 +13,7 @@ from buttress.contracts.analyzer import ContractAnalyzer
 from buttress.contracts.module_policy import ModulePolicyContract
 from buttress.contracts.registry import ContractRegistry
 from buttress.domain.contract import BaseContract, ContractResult, EvaluationSummary
-from buttress.domain.finding import Finding
+from buttress.domain.finding import Finding, Severity
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.policy import DeprecatedDependency, ModulePolicy
 from buttress.domain.suppression import Suppression, SuppressionManager
@@ -158,11 +158,7 @@ class ContractService:
                 import logging
                 from pathlib import Path
 
-                from buttress.domain.finding import (
-                    Finding,
-                    Severity,
-                    compute_finding_fingerprint,
-                )
+                from buttress.domain.finding import compute_finding_fingerprint
                 from buttress.domain.module import SourceLocation
 
                 logger = logging.getLogger("buttress.contracts")
@@ -209,8 +205,28 @@ class ContractService:
         supp_mgr = SuppressionManager(list(suppressions or []))
         active_findings, suppressed_findings = supp_mgr.filter_findings(raw_findings)
 
+        suppressed_set = set(id(f) for f in suppressed_findings)
+        filtered_results: list[ContractResult] = []
+        for res in results:
+            kept_findings = tuple(f for f in res.findings if id(f) not in suppressed_set)
+            if len(kept_findings) == len(res.findings):
+                filtered_results.append(res)
+            else:
+                has_err = any(f.severity == Severity.ERROR for f in kept_findings)
+                filtered_results.append(
+                    ContractResult(
+                        contract_name=res.contract_name,
+                        contract_type=res.contract_type,
+                        passed=not has_err,
+                        findings=kept_findings,
+                        execution_time_seconds=res.execution_time_seconds,
+                        warnings=res.warnings,
+                        metadata=res.metadata,
+                    )
+                )
+
         summary = EvaluationSummary(
-            results=results,
+            results=filtered_results,
             total_execution_time_seconds=total_time,
         )
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Optional, Union, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -313,7 +313,7 @@ class ButtressConfig(BaseModel):
     def normalize_contracts_list(cls, v: Any) -> list[dict[str, Any]]:
         """Normalize contracts whether declared as a list of dicts or a dictionary of table-arrays."""
         if isinstance(v, list):
-            return v
+            return cast(list[dict[str, Any]], v)
         if isinstance(v, dict):
             normalized: list[dict[str, Any]] = []
             for c_type, entries in v.items():
@@ -328,7 +328,7 @@ class ButtressConfig(BaseModel):
                     item.setdefault("type", c_type)
                     normalized.append(item)
             return normalized
-        return v
+        return cast(list[dict[str, Any]], v)
     modules: list[ModuleConfig] = Field(
         default_factory=list,
         description="List of Tach-compatible explicit module boundary declarations.",

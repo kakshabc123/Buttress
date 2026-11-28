@@ -5,19 +5,69 @@ Adheres strictly to CLI.md Section 19 and FEATURES.md Section 25.3 (EXT-09).
 
 from __future__ import annotations
 
+import io
 import json
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+from typing import Optional
 
 import click
 from rich.console import Console
 from rich.table import Table
 
+from buttress.analysis.scanner import ProjectScanner
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
 from buttress.cli.formatters.console import print_layer_tree
+from buttress.configuration.models import ButtressConfig
 from buttress.configuration.precedence import resolve_project_configuration
+from buttress.domain.graph import DependencyGraph
 from buttress.infrastructure.vcs.git_adapter import GitAdapter
 
 console = Console()
+
+
+def _scan_git_revision(repo_dir: Path, rev: str, config: ButtressConfig, git: GitAdapter) -> Optional[DependencyGraph]:
+    """Scan Python modules at a Git revision without modifying the working tree."""
+    try:
+        git._run_git(repo_dir, ["rev-parse", "--verify", f"{rev}^{{commit}}"])
+    except Exception:
+        return None
+
+    try:
+        proc = subprocess.run(
+            [git.git_binary, "archive", "--format=tar", rev],
+            cwd=repo_dir,
+            capture_output=True,
+            check=True,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return None
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_root = Path(tmpdir)
+        with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:*") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    continue
+                if not (member.name.endswith(".py") or member.name.endswith(".pyi")):
+                    continue
+                if ".." in Path(member.name).parts:
+                    continue
+                dest = (tmp_root / member.name).resolve()
+                try:
+                    dest.relative_to(tmp_root.resolve())
+                except ValueError:
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                extracted = tf.extractfile(member)
+                if extracted is not None:
+                    dest.write_bytes(extracted.read())
+
+        scanner = ProjectScanner()
+        return scanner.scan(tmp_root, config).graph
 
 
 @click.group(name="architecture")
@@ -64,17 +114,49 @@ def diff_cmd(
     scan_result = analysis_service.scan_project(ctx, config)
     graph = scan_result.graph
 
-    changed_files = git.get_changed_files(ctx.project_root, base_ref, head_ref) if git.is_git_repository(ctx.project_root) else []
+    is_git = git.is_git_repository(ctx.project_root)
+    changed_files = git.get_changed_files(ctx.project_root, base_ref, head_ref) if is_git else []
     changed_modules = sorted(git.map_files_to_modules(changed_files, scan_result.project))
+
+    base_graph = _scan_git_revision(ctx.project_root, base_ref, config, git) if is_git else None
+    current_edges = {
+        (src, tgt) for src in graph.nodes for tgt in graph.direct_dependencies(src)
+    }
+
+    added_modules: list[str] = []
+    removed_modules: list[str] = []
+    added_edges: list[str] = []
+    removed_edges: list[str] = []
+
+    if base_graph is not None:
+        base_nodes = set(base_graph.nodes)
+        curr_nodes = set(graph.nodes)
+        added_modules = sorted(curr_nodes - base_nodes)
+        removed_modules = sorted(base_nodes - curr_nodes)
+
+        base_edges = {
+            (src, tgt) for src in base_graph.nodes for tgt in base_graph.direct_dependencies(src)
+        }
+        added_edges = [f"{s} -> {t}" for s, t in sorted(current_edges - base_edges)]
+        removed_edges = [f"{s} -> {t}" for s, t in sorted(base_edges - current_edges)]
+
+    drift_detected = bool(
+        changed_modules or added_modules or removed_modules or added_edges or removed_edges
+    )
 
     diff_summary = {
         "base_ref": base_ref,
         "head_ref": head_ref,
+        "base_graph_available": base_graph is not None,
         "current_modules": graph.node_count,
         "current_edges": graph.edge_count,
         "changed_files_count": len(changed_files),
         "changed_modules": changed_modules,
-        "drift_detected": bool(changed_modules),
+        "added_modules": added_modules,
+        "removed_modules": removed_modules,
+        "added_edges": added_edges,
+        "removed_edges": removed_edges,
+        "drift_detected": drift_detected,
     }
 
     if output_format == "json":
@@ -92,11 +174,14 @@ def diff_cmd(
     table.add_row("Edges in Active Graph", str(graph.edge_count))
     table.add_row("Modified Source Files", str(len(changed_files)))
     table.add_row("Affected Modules", ", ".join(changed_modules) if changed_modules else "[green]None[/green]")
-    table.add_row("Architectural Drift", "[yellow]Drift detected[/yellow]" if changed_modules else "[green]None detected[/green]")
+    if base_graph is not None:
+        table.add_row("Added / Removed Modules", f"+{len(added_modules)} / -{len(removed_modules)}")
+        table.add_row("Added / Removed Edges", f"+{len(added_edges)} / -{len(removed_edges)}")
+    table.add_row("Architectural Drift", "[yellow]Drift detected[/yellow]" if drift_detected else "[green]None detected[/green]")
 
     console.print(table)
-    if changed_modules:
-        console.print(f"\n[yellow]Architectural changes detected across {len(changed_modules)} module(s).[/yellow]\n")
+    if drift_detected:
+        console.print(f"\n[yellow]Architectural changes detected ({len(added_edges)} edge(s) added, {len(removed_edges)} removed).[/yellow]\n")
     else:
         console.print("\n[bold green]✓ Architectural structure matches expected baseline state.[/bold green]\n")
 

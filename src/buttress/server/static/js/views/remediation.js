@@ -2,6 +2,7 @@
  * One-Click Architecture Auto-Remediation & Dependency Synchronization Workbench
  */
 import { API } from "../api.js";
+import { escapeHtml } from "../state.js";
 
 export async function renderRemediation(container) {
   container.innerHTML = `
@@ -243,9 +244,14 @@ export async function renderRemediation(container) {
 
       // Attach button events
       panel.querySelectorAll(".btn-inspect-diff").forEach(btn => {
-        btn.addEventListener("click", () => {
+        btn.addEventListener("click", async () => {
           const fid = btn.getAttribute("data-finding-id");
-          const prop = currentPlan.proposals.find(p => p.finding_id === fid);
+          let prop = null;
+          try {
+            prop = await API.getRemediationPreview(fid);
+          } catch (_err) {
+            prop = currentPlan.proposals.find(p => p.finding_id === fid);
+          }
           if (prop) openDiffModal(prop);
         });
       });
@@ -386,8 +392,12 @@ export async function renderRemediation(container) {
     activeProposalForModal = null;
   }
 
-  function escapeHtml(text) {
-    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  async function loadRulesCount() {
+    try {
+      await API.getRemediationRules();
+    } catch (_err) {
+      // Optional metadata preload
+    }
   }
 
   async function loadSyncProposals() {
@@ -433,6 +443,7 @@ export async function renderRemediation(container) {
   }
 
   // Initial loads
+  loadRulesCount();
   loadPlan();
   loadHistory();
   loadSyncProposals();

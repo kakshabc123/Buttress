@@ -20,7 +20,7 @@ class GitAdapter:
     def __init__(self, git_binary: Optional[str] = None) -> None:
         self.git_binary = git_binary or shutil.which("git") or "git"
 
-    def _run_git(self, repo_dir: Path, args: list[str]) -> str:
+    def _run_git(self, repo_dir: Path, args: list[str], *, strip_output: bool = True) -> str:
         """Run git command and return standard output or raise VcsError."""
         try:
             result = subprocess.run(
@@ -30,7 +30,7 @@ class GitAdapter:
                 text=True,
                 check=True,
             )
-            return result.stdout.strip()
+            return result.stdout.strip() if strip_output else result.stdout
         except (subprocess.CalledProcessError, FileNotFoundError, OSError) as exc:
             msg = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
             raise VcsError(
@@ -73,11 +73,15 @@ class GitAdapter:
     def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:
         """Return list of modified files in working directory or index."""
         try:
-            out = self._run_git(repo_dir, ["status", "--porcelain"])
+            out = self._run_git(repo_dir, ["status", "--porcelain"], strip_output=False)
             changed: list[Path] = []
             for line in out.splitlines():
                 if len(line) > 3:
                     path_str = line[3:].strip()
+                    if " -> " in path_str:
+                        path_str = path_str.split(" -> ", 1)[1].strip()
+                    if len(path_str) >= 2 and path_str[0] == '"' and path_str[-1] == '"':
+                        path_str = path_str[1:-1]
                     changed.append(repo_dir / path_str)
             return changed
         except VcsError:

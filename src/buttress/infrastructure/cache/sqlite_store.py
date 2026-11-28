@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Generator, Optional
 
 from buttress.domain.exceptions import CacheCorruptionError
 from buttress.infrastructure.cache.models import CachedFileAnalysis
@@ -23,6 +24,26 @@ class SqliteCacheStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._initialized = False
+        self._session_conn: Optional[sqlite3.Connection] = None
+
+    @contextmanager
+    def session(self) -> Generator[None, None, None]:
+        """Hold a single SQLite connection and transaction open across batch operations."""
+        if self._session_conn is not None:
+            yield
+            return
+        self.initialize()
+        conn = self._get_connection()
+        self._session_conn = conn
+        try:
+            yield
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            self._session_conn = None
+            conn.close()
 
     def _get_connection(self) -> sqlite3.Connection:
         """Create a connection with WAL mode and robust timeout settings."""
@@ -102,7 +123,8 @@ class SqliteCacheStore:
     def get_file(self, file_path: str, content_hash: str) -> Optional[CachedFileAnalysis]:
         """Retrieve cached analysis if the file path and content hash match."""
         self.initialize()
-        conn = self._get_connection()
+        conn = self._session_conn or self._get_connection()
+        owns_conn = self._session_conn is None
         try:
             cur = conn.execute(
                 "SELECT content_hash, mtime, size_bytes, data_json FROM file_cache WHERE file_path = ? AND content_hash = ?;",
@@ -125,19 +147,37 @@ class SqliteCacheStore:
         except (sqlite3.DatabaseError, json.JSONDecodeError):
             return None
         finally:
-            conn.close()
+            if owns_conn:
+                conn.close()
 
     def put_file(self, analysis: CachedFileAnalysis) -> None:
         """Store or update file analysis metadata."""
         self.initialize()
-        conn = self._get_connection()
+        conn = self._session_conn or self._get_connection()
+        owns_conn = self._session_conn is None
         try:
             payload = {
                 "raw_imports": analysis.raw_imports,
                 "suppressions": analysis.suppressions,
                 "public_symbols": analysis.public_symbols,
             }
-            with conn:
+            if owns_conn:
+                with conn:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO file_cache (file_path, content_hash, mtime, size_bytes, data_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?);
+                        """,
+                        (
+                            analysis.file_path,
+                            analysis.content_hash,
+                            analysis.mtime,
+                            analysis.size_bytes,
+                            json.dumps(payload),
+                            time.time(),
+                        ),
+                    )
+            else:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO file_cache (file_path, content_hash, mtime, size_bytes, data_json, updated_at)
@@ -153,7 +193,8 @@ class SqliteCacheStore:
                     ),
                 )
         finally:
-            conn.close()
+            if owns_conn:
+                conn.close()
 
     def get_graph(self, key: str) -> Optional[str]:
         """Retrieve cached dependency graph JSON snapshot."""

@@ -66,6 +66,8 @@ def report_cmd(
 ) -> None:
     """Generate detailed dependency and usage reports for a module or package."""
     config, _ = resolve_project_configuration(ctx)
+    if external:
+        config.include_external = True
     analysis_service = AnalysisService()
 
     scan_result = analysis_service.scan_project(ctx, config)
@@ -79,7 +81,7 @@ def report_cmd(
     transitive_deps = sorted(graph.transitive_dependencies(module_name)) if show_deps else []
     dependents = sorted(graph.direct_dependents(module_name)) if show_usages else []
 
-    report_data = {
+    report_data: dict[str, object] = {
         "module": module_name,
         "direct_dependencies": deps,
         "transitive_dependencies": transitive_deps,
@@ -88,6 +90,13 @@ def report_cmd(
         "total_transitive_dependencies": len(transitive_deps),
         "total_dependents": len(dependents),
     }
+    if external:
+        ext_mods = sorted({
+            imp.target_module
+            for imp in scan_result.external_imports
+            if imp.source_module == module_name or imp.source_module.startswith(f"{module_name}.")
+        })
+        report_data["external_dependencies"] = ext_mods
 
     if output_format == "json":
         json_str = json.dumps(report_data, indent=2)

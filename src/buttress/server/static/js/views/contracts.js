@@ -4,6 +4,7 @@
  * Enforces real configuration persistence to buttress.toml with custom declarative builder and plugin support.
  */
 import { API } from "../api.js";
+import { escapeHtml } from "../state.js";
 
 export async function renderContracts(container) {
   let loadedContracts = [];
@@ -16,10 +17,13 @@ export async function renderContracts(container) {
         <p class="page-description">Enforced layer hierarchies, prohibited dependencies, declarative custom rules, and plugin contracts persisted in buttress.toml.</p>
       </div>
       <div style="display: flex; gap: var(--space-2);">
+        <button id="btn-audit-contracts" class="btn btn-secondary">Audit Contracts</button>
         <button id="btn-toggle-new-contract" class="btn btn-secondary">New Contract</button>
         <button id="btn-run-check" class="btn btn-primary">Run Architecture Check</button>
       </div>
     </div>
+
+    <div id="contracts-audit-panel" style="display: none; margin-top: var(--space-4);"></div>
 
     <!-- Contract Editor Panel (Modal/Drawer) -->
     <div id="new-contract-panel" class="panel" style="display: none; padding: var(--space-4); margin-top: var(--space-4); border: 1px solid var(--color-border-subtle); background: var(--color-surface);">
@@ -643,12 +647,40 @@ export async function renderContracts(container) {
     }
 
     try {
-      await API.createContract(payload);
+      if (isEditingInput.value === "true") {
+        await API.updateContract(name, payload);
+      } else {
+        await API.createContract(payload);
+      }
       panel.style.display = "none";
       document.getElementById("create-contract-form").reset();
       await loadContracts();
     } catch (err) {
       alert(`Failed to save contract: ${err.message}`);
+    }
+  });
+
+  document.getElementById("btn-audit-contracts").addEventListener("click", async () => {
+    const auditPanel = document.getElementById("contracts-audit-panel");
+    auditPanel.style.display = "block";
+    auditPanel.innerHTML = `<div class="panel" style="padding: var(--space-3); font-size: 12px; color: var(--color-text-muted);">Auditing contracts...</div>`;
+    try {
+      const audit = await API.auditContracts();
+      const staleCount = (audit.stale_suppressions || []).length;
+      auditPanel.innerHTML = `
+        <div class="panel" style="padding: var(--space-4);">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-2);">
+            <span style="font-weight: 600; font-size: 13px;">Contract Audit (${audit.total_contracts} active)</span>
+            <span class="status-indicator ${audit.healthy ? "pass" : "warn"}"><span class="status-dot"></span> ${audit.healthy ? "Healthy" : "Warnings Found"}</span>
+          </div>
+          ${audit.conflicts.length > 0 ? `<div style="font-size: 12px; color: var(--color-err); margin-top: 6px;">Conflicts: ${audit.conflicts.map(c => escapeHtml(c)).join(" | ")}</div>` : ""}
+          ${audit.ineffective.length > 0 ? `<div style="font-size: 12px; color: #D97706; margin-top: 6px;">Ineffective rules: ${audit.ineffective.map(w => escapeHtml(w)).join(" | ")}</div>` : ""}
+          ${staleCount > 0 ? `<div style="font-size: 12px; color: #D97706; margin-top: 6px;">Stale inline ignores: ${staleCount}</div>` : ""}
+          ${audit.healthy ? `<div style="font-size: 12px; color: var(--color-text-secondary);">No conflicting, ineffective, or stale rules detected.</div>` : ""}
+        </div>
+      `;
+    } catch (e) {
+      auditPanel.innerHTML = `<div class="panel" style="padding: var(--space-3); color: var(--color-err); font-size: 12px;">Audit failed: ${escapeHtml(e.message)}</div>`;
     }
   });
 
@@ -792,26 +824,36 @@ export async function renderContracts(container) {
           <div class="panel" style="padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); border: 1px solid var(--color-border); background: var(--color-surface);">
             <div style="display: flex; align-items: center; justify-content: space-between;">
               <div style="display: flex; align-items: center; gap: var(--space-2);">
-                <span class="mono font-semibold text-sm text-[#09090B]">${c.name}</span>
+                <span class="mono font-semibold text-sm text-[#09090B]">${escapeHtml(c.name)}</span>
                 <span class="status-indicator pass" style="font-size: 11px;">
                   <span class="status-dot"></span> Active
                 </span>
                 ${typeBadge}
-                <span style="font-size: 10px; font-weight: 500; text-transform: uppercase; background: ${c.severity === 'warning' ? '#FEF3C7; color: #D97706' : '#FEE2E2; color: #DC2626'}; padding: 2px 6px; border-radius: 4px;">${c.severity || 'error'}</span>
+                <span style="font-size: 10px; font-weight: 500; text-transform: uppercase; background: ${c.severity === 'warning' ? '#FEF3C7; color: #D97706' : '#FEE2E2; color: #DC2626'}; padding: 2px 6px; border-radius: 4px;">${escapeHtml(c.severity || 'error')}</span>
               </div>
               <div style="display: flex; gap: var(--space-2);">
-                <button class="btn btn-secondary btn-sm" onclick="window.editContractItem('${c.name}')">Edit</button>
-                <button class="btn btn-secondary btn-sm" onclick="window.duplicateContractItem('${c.name}')">Duplicate</button>
-                <button class="btn btn-secondary btn-sm" onclick="window.deleteContractItem('${c.name}')" style="color: var(--color-err);">Delete</button>
+                <button class="btn btn-secondary btn-sm btn-edit-contract" data-contract-name="${escapeHtml(c.name)}">Edit</button>
+                <button class="btn btn-secondary btn-sm btn-dup-contract" data-contract-name="${escapeHtml(c.name)}">Duplicate</button>
+                <button class="btn btn-secondary btn-sm btn-del-contract" data-contract-name="${escapeHtml(c.name)}" style="color: var(--color-err);">Delete</button>
               </div>
             </div>
             ${detailsHtml}
-            <div style="font-size: 12px; color: var(--color-text-secondary);">${c.description || "Enforcing architectural isolation rules."}</div>
+            <div style="font-size: 12px; color: var(--color-text-secondary);">${escapeHtml(c.description || "Enforcing architectural isolation rules.")}</div>
           </div>
         `;
       }).join("");
+
+      listContainer.querySelectorAll(".btn-edit-contract").forEach(btn => {
+        btn.addEventListener("click", () => window.editContractItem(btn.getAttribute("data-contract-name")));
+      });
+      listContainer.querySelectorAll(".btn-dup-contract").forEach(btn => {
+        btn.addEventListener("click", () => window.duplicateContractItem(btn.getAttribute("data-contract-name")));
+      });
+      listContainer.querySelectorAll(".btn-del-contract").forEach(btn => {
+        btn.addEventListener("click", () => window.deleteContractItem(btn.getAttribute("data-contract-name")));
+      });
     } catch (err) {
-      listContainer.innerHTML = `<div style="color: var(--color-err); font-size: 12px;">Failed to load contracts: ${err.message}</div>`;
+      listContainer.innerHTML = `<div style="color: var(--color-err); font-size: 12px;">Failed to load contracts: ${escapeHtml(err.message)}</div>`;
     }
   }
 

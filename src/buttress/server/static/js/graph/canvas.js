@@ -58,6 +58,23 @@ export class GraphCanvas {
   }
 
   fitView() {
+    try {
+      const bbox = this.root.getBBox();
+      const rect = this.svg.getBoundingClientRect();
+      if (bbox && bbox.width > 0 && bbox.height > 0 && rect.width > 0 && rect.height > 0) {
+        const padding = 48;
+        const availW = Math.max(rect.width - padding * 2, 100);
+        const availH = Math.max(rect.height - padding * 2, 100);
+        const fitScale = Math.min(availW / bbox.width, availH / bbox.height, 1.5);
+        this.scale = Math.max(fitScale, 0.2);
+        this.tx = (rect.width - bbox.width * this.scale) / 2 - bbox.x * this.scale;
+        this.ty = (rect.height - bbox.height * this.scale) / 2 - bbox.y * this.scale;
+        this.updateTransform();
+        return;
+      }
+    } catch (_err) {
+      // Fallback when SVG is hidden or empty
+    }
     this.scale = 1.0;
     this.tx = 40;
     this.ty = 40;

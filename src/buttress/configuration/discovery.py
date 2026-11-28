@@ -5,8 +5,14 @@ Locates buttress.toml, pyproject.toml, and discovers Python source roots.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Optional
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 from buttress.domain.exceptions import MissingConfigurationError
 
@@ -48,9 +54,11 @@ def find_config_file(
         if pyproject.is_file():
             try:
                 content = pyproject.read_text(encoding="utf-8")
-                if "[tool.buttress]" in content:
+                data = tomllib.loads(content)
+                tool_table = data.get("tool")
+                if isinstance(tool_table, dict) and "buttress" in tool_table:
                     return pyproject
-            except OSError:
+            except (OSError, Exception):
                 pass
 
         parent = current.parent

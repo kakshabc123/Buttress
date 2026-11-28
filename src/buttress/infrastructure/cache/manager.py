@@ -7,8 +7,9 @@ Adheres strictly to ARCHITECTURE.md Section 9 and FEATURES.md Section 13.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Generator, Optional
 
 from buttress.domain.exceptions import CacheCorruptionError, CacheError
 from buttress.domain.import_statement import ImportStatement
@@ -97,6 +98,18 @@ class CacheManager:
             return
         try:
             self.store.put_graph(key, graph_json, node_count, edge_count)
+        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+            self._recover_corrupt_cache()
+
+    @contextmanager
+    def session(self) -> Generator[None, None, None]:
+        """Batch cache lookups and writes into a single SQLite session when enabled."""
+        if not self.enabled:
+            yield
+            return
+        try:
+            with self.store.session():
+                yield
         except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
             self._recover_corrupt_cache()
 

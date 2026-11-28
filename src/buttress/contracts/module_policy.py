@@ -81,7 +81,10 @@ class ModulePolicyContract(BaseContract):
 
                 for tgt_node in sorted(direct_deps):
                     # Internal dependencies within the policy module itself are always allowed
-                    if policy.matches_source(tgt_node):
+                    # (skip self-imports, but do not skip all targets for wildcard '*' / '**' global policies)
+                    if tgt_node == src_node:
+                        continue
+                    if policy.path not in ("*", "**") and policy.matches_source(tgt_node):
                         continue
 
                     edge = graph.get_edge(src_node, tgt_node)

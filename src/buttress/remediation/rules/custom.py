@@ -13,7 +13,6 @@ from buttress.remediation.diff import DiffGenerator
 from buttress.remediation.models import (
     FileEdit,
     FixabilityStatus,
-    RemediationDiff,
     RemediationProposal,
     SafetyClassification,
 )

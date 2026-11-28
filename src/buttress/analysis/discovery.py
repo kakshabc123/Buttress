@@ -7,6 +7,7 @@ and produces an immutable Project snapshot.
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -44,6 +45,7 @@ class SourceInventoryScanner:
         self.project_root = project_root.resolve()
         self.source_roots = [r.resolve() for r in source_roots]
         patterns = list(exclude_patterns or [])
+        self._has_negation = any(p.strip().startswith("!") for p in patterns)
         self.spec = pathspec.PathSpec.from_lines("gitignore", patterns)
 
     def scan_project(self) -> Project:
@@ -92,57 +94,76 @@ class SourceInventoryScanner:
         source_root: Path,
         modules_by_name: dict[str, list[SourceFile]],
     ) -> None:
-        """Walk a single source root directory collecting .py and .pyi files."""
-        for path in source_root.rglob("*"):
-            if not path.is_file():
-                continue
-            if path.suffix not in (".py", ".pyi"):
-                continue
+        """Walk a single source root directory collecting .py and .pyi files with directory pruning."""
+        for dirpath, dirnames, filenames in os.walk(source_root, topdown=True, followlinks=False):
+            current_dir = Path(dirpath)
+            if not self._has_negation:
+                kept_dirs: list[str] = []
+                for d in dirnames:
+                    if d == "__pycache__":
+                        continue
+                    d_path = current_dir / d
+                    rel_proj_dir = d_path.relative_to(self.project_root).as_posix()
+                    rel_src_dir = d_path.relative_to(source_root).as_posix()
+                    if (
+                        self.spec.match_file(f"{rel_proj_dir}/")
+                        or self.spec.match_file(f"{rel_proj_dir}/__dir__")
+                        or self.spec.match_file(f"{rel_src_dir}/")
+                        or self.spec.match_file(f"{rel_src_dir}/__dir__")
+                    ):
+                        continue
+                    kept_dirs.append(d)
+                dirnames[:] = kept_dirs
 
-            # Check relative path against exclusion spec
-            rel_project = path.relative_to(self.project_root).as_posix()
-            rel_source_posix = path.relative_to(source_root).as_posix()
-            if self.spec.match_file(rel_project) or self.spec.match_file(rel_source_posix):
-                continue
+            for fname in filenames:
+                path = current_dir / fname
+                if path.suffix not in (".py", ".pyi"):
+                    continue
 
-            rel_source_path = path.relative_to(source_root)
-            is_stub = path.suffix == ".pyi"
-            is_init = path.stem == "__init__"
+                # Check relative path against exclusion spec
+                rel_project = path.relative_to(self.project_root).as_posix()
+                rel_source_posix = path.relative_to(source_root).as_posix()
+                if self.spec.match_file(rel_project) or self.spec.match_file(rel_source_posix):
+                    continue
 
-            # Derive module name from relative path parts
-            # e.g., ('myapp', 'domain', 'model.py') -> ('myapp', 'domain', 'model')
-            parts = list(rel_source_path.parts)
-            if is_init:
-                parts = parts[:-1]
-            else:
-                parts[-1] = path.stem
+                rel_source_path = path.relative_to(source_root)
+                is_stub = path.suffix == ".pyi"
+                is_init = path.stem == "__init__"
 
-            if not parts:
-                continue
+                # Derive module name from relative path parts
+                # e.g., ('myapp', 'domain', 'model.py') -> ('myapp', 'domain', 'model')
+                parts = list(rel_source_path.parts)
+                if is_init:
+                    parts = parts[:-1]
+                else:
+                    parts[-1] = path.stem
 
-            mod_name = ".".join(parts)
-            mod_id = ModuleId(mod_name)
+                if not parts:
+                    continue
 
-            try:
-                stat = path.stat()
-                size = stat.st_size
-                mtime = stat.st_mtime
-            except OSError:
-                size = 0
-                mtime = 0.0
+                mod_name = ".".join(parts)
+                mod_id = ModuleId(mod_name)
 
-            content_hash = compute_file_sha256(path)
+                try:
+                    stat = path.stat()
+                    size = stat.st_size
+                    mtime = stat.st_mtime
+                except OSError:
+                    size = 0
+                    mtime = 0.0
 
-            source_file = SourceFile(
-                path=path,
-                relative_path=Path(rel_project),
-                module_id=mod_id,
-                source_root=source_root,
-                is_package_init=is_init,
-                is_stub=is_stub,
-                size_bytes=size,
-                mtime=mtime,
-                content_hash=content_hash,
-            )
+                content_hash = compute_file_sha256(path)
 
-            modules_by_name.setdefault(mod_name, []).append(source_file)
+                source_file = SourceFile(
+                    path=path,
+                    relative_path=Path(rel_project),
+                    module_id=mod_id,
+                    source_root=source_root,
+                    is_package_init=is_init,
+                    is_stub=is_stub,
+                    size_bytes=size,
+                    mtime=mtime,
+                    content_hash=content_hash,
+                )
+
+                modules_by_name.setdefault(mod_name, []).append(source_file)

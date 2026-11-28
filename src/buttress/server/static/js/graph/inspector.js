@@ -1,3 +1,5 @@
+import { escapeHtml } from "../state.js";
+
 /**
  * Module Inspector Panel Component
  */
@@ -15,24 +17,26 @@ export function updateInspector(panelElement, moduleData) {
     return;
   }
 
-  const { module_id, package: pkg, file_path, afferent_ca, efferent_ce, instability, direct_imports, direct_dependents } = moduleData;
+  const { module_id, file_path, in_cycle, afferent_ca, efferent_ce, instability, direct_imports, direct_dependents } = moduleData;
+  const statusCls = in_cycle ? "err" : "pass";
+  const statusLabel = in_cycle ? "In Cycle" : "Acyclic";
 
   panelElement.innerHTML = `
     <div class="inspector-header">
       <span>Module Inspector</span>
-      <span class="status-indicator pass">
-        <span class="status-dot"></span> Clean
+      <span class="status-indicator ${statusCls}">
+        <span class="status-dot"></span> ${statusLabel}
       </span>
     </div>
     <div class="inspector-body">
       <div>
         <div class="text-[11px] text-[#71717A] uppercase font-semibold">Module ID</div>
-        <div class="mono text-xs font-semibold text-[#09090B] mt-0.5 break-all">${module_id}</div>
+        <div class="mono text-xs font-semibold text-[#09090B] mt-0.5 break-all">${escapeHtml(module_id)}</div>
       </div>
 
       <div>
         <div class="text-[11px] text-[#71717A] uppercase font-semibold">Source File</div>
-        <div class="mono text-xs text-[#52525B] mt-0.5 break-all">${file_path || "Dynamic or Package"}</div>
+        <div class="mono text-xs text-[#52525B] mt-0.5 break-all">${escapeHtml(file_path || "Dynamic or Package")}</div>
       </div>
 
       <div class="border-t border-[#E4E4E7] pt-3">
@@ -56,14 +60,14 @@ export function updateInspector(panelElement, moduleData) {
       <div class="border-t border-[#E4E4E7] pt-3">
         <div class="text-[11px] text-[#71717A] uppercase font-semibold mb-1">Direct Imports (${direct_imports.length})</div>
         <div class="max-h-36 overflow-y-auto space-y-1 text-xs mono text-[#52525B]">
-          ${direct_imports.length > 0 ? direct_imports.map(i => `<div>• ${i}</div>`).join("") : "<div class='text-[#71717A]'>None (Leaf module)</div>"}
+          ${direct_imports.length > 0 ? direct_imports.map(i => `<div>&bull; ${escapeHtml(i)}</div>`).join("") : "<div class='text-[#71717A]'>None (Leaf module)</div>"}
         </div>
       </div>
 
       <div class="border-t border-[#E4E4E7] pt-3">
         <div class="text-[11px] text-[#71717A] uppercase font-semibold mb-1">Dependents (${direct_dependents.length})</div>
         <div class="max-h-36 overflow-y-auto space-y-1 text-xs mono text-[#52525B]">
-          ${direct_dependents.length > 0 ? direct_dependents.map(d => `<div>• ${d}</div>`).join("") : "<div class='text-[#71717A]'>None (Top-level entry)</div>"}
+          ${direct_dependents.length > 0 ? direct_dependents.map(d => `<div>&bull; ${escapeHtml(d)}</div>`).join("") : "<div class='text-[#71717A]'>None (Top-level entry)</div>"}
         </div>
       </div>
     </div>

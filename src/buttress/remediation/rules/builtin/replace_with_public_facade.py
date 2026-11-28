@@ -25,7 +25,8 @@ class ReplaceWithPublicFacadeRule(BaseRemediationRule):
     rule_id = "replace_with_public_facade"
     name = "Replace with Public Facade"
     description = "Rewrites private or internal module imports to use the declared public package interface or API facade."
-    supported_contract_types = ("public_interface", "forbidden", "protected")
+    supported_contract_types = ("public_interface", "forbidden", "protected", "custom")
+    supported_capabilities = ("forbidden_dependencies", "restricted_imports")
     safety = SafetyClassification.SAFE
 
     def _get_file_and_source(self, finding: Finding, context: Any) -> tuple[Optional[Path], Optional[str]]:

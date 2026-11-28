@@ -93,12 +93,11 @@ class DomainConfigDiscovery:
             prefix = module_prefix or ""
             canonical_path = f"{prefix}.{local_path}".strip(".") if prefix and not local_path.startswith(f"{prefix}.") else local_path
 
-            # Canonicalize depends_on
+            # Canonicalize depends_on (dot-prefixed paths are resolved relative to domain prefix)
             canonical_depends = []
             for dep in m.get("depends_on", []):
-                if prefix and not dep.startswith(prefix) and dep not in ("*", "**"):
-                    # Check if relative or external
-                    canonical_depends.append(dep)
+                if prefix and dep.startswith(".") and dep.lstrip("."):
+                    canonical_depends.append(f"{prefix}.{dep.lstrip('.')}")
                 else:
                     canonical_depends.append(dep)
 

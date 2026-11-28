@@ -87,19 +87,39 @@ def validate_configuration_semantics(
 
         if c_type == ContractType.LAYERS.value:
             dimensions = contract_dict.get("dimensions")
-            if dimensions and isinstance(dimensions, dict):
-                if len(dimensions) < 1:
-                    raise ConflictingConfigurationError(
-                        f"Multi-dimensional layers contract '{name}' must define at least 1 dimension.",
-                        resource=res_str,
-                    )
-                for dim_name, dim_data in dimensions.items():
-                    d_layers = dim_data.get("layers", [])
-                    if not isinstance(d_layers, list) or len(d_layers) < 2:
+            if dimensions is not None:
+                if isinstance(dimensions, dict):
+                    if len(dimensions) < 1:
                         raise ConflictingConfigurationError(
-                            f"Dimension '{dim_name}' in layers contract '{name}' must define at least 2 layers.",
+                            f"Multi-dimensional layers contract '{name}' must define at least 1 dimension.",
                             resource=res_str,
                         )
+                    for dim_name, dim_data in dimensions.items():
+                        d_layers = dim_data.get("layers", []) if isinstance(dim_data, dict) else dim_data
+                        if not isinstance(d_layers, list) or len(d_layers) < 2:
+                            raise ConflictingConfigurationError(
+                                f"Dimension '{dim_name}' in layers contract '{name}' must define at least 2 layers.",
+                                resource=res_str,
+                            )
+                elif isinstance(dimensions, list):
+                    if len(dimensions) < 1:
+                        raise ConflictingConfigurationError(
+                            f"Multi-dimensional layers contract '{name}' must define at least 1 dimension.",
+                            resource=res_str,
+                        )
+                    for idx, dim_item in enumerate(dimensions):
+                        dim_name = dim_item.get("name", f"#{idx}") if isinstance(dim_item, dict) else getattr(dim_item, "name", f"#{idx}")
+                        d_layers = dim_item.get("layers", []) if isinstance(dim_item, dict) else getattr(dim_item, "layers", [])
+                        if not isinstance(d_layers, list) or len(d_layers) < 2:
+                            raise ConflictingConfigurationError(
+                                f"Dimension '{dim_name}' in layers contract '{name}' must define at least 2 layers.",
+                                resource=res_str,
+                            )
+                else:
+                    raise ConflictingConfigurationError(
+                        f"Layers contract '{name}' has invalid 'dimensions' structure.",
+                        resource=res_str,
+                    )
             else:
                 layers = contract_dict.get("layers", [])
                 if not isinstance(layers, list) or len(layers) < 2:

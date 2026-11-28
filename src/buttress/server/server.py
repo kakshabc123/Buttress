@@ -243,15 +243,19 @@ class ButtressServer:
     def serve_forever(self) -> None:
         """Run server loop (blocking)."""
         if self._server:
+            self._serving = True
             try:
                 self._server.serve_forever()
             except (KeyboardInterrupt, SystemExit):
                 self.stop()
+            finally:
+                self._serving = False
 
     def start_background(self) -> str:
         """Start server in daemon background thread."""
         url = self.start(auto_port=True)
         if self._server:
+            self._serving = True
             self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
             self._thread.start()
         return url
@@ -259,9 +263,11 @@ class ButtressServer:
     def stop(self) -> None:
         """Stop server gracefully."""
         if self._server:
-            self._server.shutdown()
+            if getattr(self, "_serving", False) or (self._thread and self._thread.is_alive()):
+                self._server.shutdown()
             self._server.server_close()
             self._server = None
+            self._serving = False
 
 
 def start_server(

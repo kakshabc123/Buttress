@@ -132,11 +132,28 @@ class ContractAnalyzer:
                         )
 
             elif isinstance(contract, LayersContract):
-                for layer in contract.layers:
-                    if not _has_matching_module(layer):
-                        ineffective_warnings.append(
-                            f"Ineffective contract '{contract.name}': layer '{layer}' matches zero project modules."
-                        )
+                containers = list(getattr(contract, "containers", ())) or [""]
+                optional = set(getattr(contract, "optional_layers", ()))
+                for l_def in getattr(contract, "layer_defs", []):
+                    for mod_stem in l_def.modules:
+                        if mod_stem in optional:
+                            continue
+                        candidates = [f"{c}.{mod_stem}" if c else mod_stem for c in containers]
+                        if not any(_has_matching_module(cand) for cand in candidates):
+                            ineffective_warnings.append(
+                                f"Ineffective contract '{contract.name}': layer '{mod_stem}' matches zero project modules."
+                            )
+                for dim in getattr(contract, "dimension_defs", []):
+                    dim_containers = list(dim.containers) if dim.containers else [""]
+                    for l_def in dim.layer_defs:
+                        for mod_stem in l_def.modules:
+                            if mod_stem in dim.optional_layers:
+                                continue
+                            candidates = [f"{c}.{mod_stem}" if c else mod_stem for c in dim_containers]
+                            if not any(_has_matching_module(cand) for cand in candidates):
+                                ineffective_warnings.append(
+                                    f"Ineffective contract '{contract.name}': layer '{mod_stem}' in dimension '{dim.name}' matches zero project modules."
+                                )
 
             elif isinstance(contract, AcyclicSiblingsContract):
                 if not _has_matching_module(contract.parent_package):

@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from buttress.api.project import Project
+from buttress.domain.exceptions import ConfigurationError
 from buttress.remediation.transaction import (
     RemediationTransactionError,
     RollbackConflictError,
@@ -178,10 +179,14 @@ def register_api_routes(router: Router, project: Project) -> None:
                 if mod and mod.primary_file:
                     source_file_path = str(mod.primary_file.path)
 
+            cycles = graph.find_cycles()
+            in_cycle = any(module_id in c for c in cycles)
+
             return json_response({
                 "module_id": module_id,
                 "package": module_id.split(".")[0],
                 "file_path": source_file_path,
+                "in_cycle": in_cycle,
                 "afferent_ca": ca,
                 "efferent_ce": ce,
                 "instability": round(ce / (ca + ce), 2) if (ca + ce) > 0 else 0.0,
@@ -294,6 +299,8 @@ def register_api_routes(router: Router, project: Project) -> None:
 
             project.add_or_update_contract(new_contract)
             return json_response({"status": "created", "contract": new_contract}, status_code=201)
+        except (ConfigurationError, ValueError) as exc:
+            return error_response(f"Invalid contract configuration: {exc}", status_code=400)
         except Exception as exc:
             return error_response(f"Failed to create contract: {exc}", status_code=500)
 
@@ -323,13 +330,20 @@ def register_api_routes(router: Router, project: Project) -> None:
                 return error_response("Request body must be a JSON object", status_code=400)
 
             name = body.get("name") or contract_name
+            if not name or not isinstance(name, str) or not name.strip():
+                return error_response("Contract 'name' must be a non-empty string", status_code=400)
             ctype = body.get("type", "forbidden")
+            if not isinstance(ctype, str) or not ctype.strip():
+                return error_response("Contract 'type' must be a non-empty string", status_code=400)
+            severity = body.get("severity", "error")
+            if severity not in ("error", "warning", "info", "hint"):
+                return error_response(f"Invalid severity '{severity}'", status_code=400)
 
             updated_contract = {
-                "name": name,
-                "type": ctype,
+                "name": name.strip(),
+                "type": ctype.strip(),
                 "description": body.get("description", ""),
-                "severity": body.get("severity", "error"),
+                "severity": severity,
             }
             for k, v in body.items():
                 if k not in updated_contract:
@@ -337,6 +351,8 @@ def register_api_routes(router: Router, project: Project) -> None:
 
             project.add_or_update_contract(updated_contract)
             return json_response({"status": "updated", "contract": updated_contract}, status_code=200)
+        except (ConfigurationError, ValueError) as exc:
+            return error_response(f"Invalid contract configuration: {exc}", status_code=400)
         except Exception as exc:
             return error_response(f"Failed to update contract: {exc}", status_code=500)
 
@@ -404,8 +420,12 @@ def register_api_routes(router: Router, project: Project) -> None:
                     "remediation_hint": getattr(f, "guidance", getattr(f, "remediation_hint", "")),
                 }
 
+            active_errors = [
+                f for f in active_violations
+                if (f.severity.value if hasattr(f.severity, "value") else str(f.severity)) == "error"
+            ]
             return json_response({
-                "passed": summary.passed,
+                "passed": len(active_errors) == 0,
                 "active_violations": [serialize_finding(f) for f in active_violations],
                 "suppressed_violations": [serialize_finding(f) for f in suppressed_violations],
                 "active_count": len(active_violations),
@@ -589,6 +609,56 @@ def register_api_routes(router: Router, project: Project) -> None:
             return json_response(res.to_dict())
         except Exception as exc:
             return error_response(f"External dependency check failed: {exc}", status_code=500)
+
+    @router.get("/api/v1/dependencies/path")
+    def get_dependency_path(req: Request) -> Response:
+        """Compute shortest directed import path between two modules."""
+        try:
+            source = (req.query_param("source") or "").strip()
+            target = (req.query_param("target") or "").strip()
+            if not source or not target:
+                return error_response("Query parameters 'source' and 'target' are required.", status_code=400)
+
+            if project.graph is None:
+                project.scan()
+            graph = project.graph
+            assert graph is not None
+
+            chain = graph.find_shortest_chain(source, target)
+            if not chain:
+                return json_response({
+                    "source": source,
+                    "target": target,
+                    "connected": False,
+                    "length": 0,
+                    "chain": [],
+                    "edges": [],
+                })
+
+            edges_info: list[dict[str, Any]] = []
+            for i in range(len(chain) - 1):
+                s = chain[i]
+                t = chain[i + 1]
+                edge = graph.get_edge(s, t)
+                first_site = edge.sites[0] if edge and edge.sites else None
+                edges_info.append({
+                    "source": s,
+                    "target": t,
+                    "count": edge.count if edge else 1,
+                    "file": first_site.location.file_path.as_posix() if first_site and first_site.location else "",
+                    "line": first_site.location.line if first_site and first_site.location else None,
+                })
+
+            return json_response({
+                "source": source,
+                "target": target,
+                "connected": True,
+                "length": max(0, len(chain) - 1),
+                "chain": chain,
+                "edges": edges_info,
+            })
+        except Exception as exc:
+            return error_response(f"Failed to compute dependency path: {exc}", status_code=500)
 
     # ==========================================
     # Auto-Remediation Endpoints

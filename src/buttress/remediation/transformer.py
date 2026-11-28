@@ -7,11 +7,10 @@ and encoding declarations. Never uses naive regular expression replacements.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass, field
-import difflib
 import importlib.util
-from pathlib import Path
 import re
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional, Sequence
 
 from buttress.domain.exceptions import SourceAnalysisError
@@ -66,7 +65,7 @@ class SemanticImportTransformer:
 
             # Case A: Multi-part attribute chain (e.g. app.legacy.crypto)
             if len(parts) > 1 and isinstance(node, ast.Attribute):
-                curr = node
+                curr: ast.AST = node
                 node_parts = []
                 while isinstance(curr, ast.Attribute):
                     node_parts.append(curr.attr)
@@ -681,12 +680,16 @@ class SourceCodeTransformer:
         end_line = getattr(node, "end_lineno", node.lineno)
         import_stmt_lines = lines[node.lineno - 1:end_line]
 
-        # Check if TYPE_CHECKING is already imported in tree
+        # Check if TYPE_CHECKING and `from __future__ import annotations` are already imported in tree
         has_type_checking_import = False
+        has_future_annotations = False
         existing_type_checking_if: Optional[ast.If] = None
 
         for n in ast.walk(tree):
-            if isinstance(n, ast.ImportFrom) and n.module == "typing":
+            if isinstance(n, ast.ImportFrom) and n.module == "__future__":
+                if any(alias.name == "annotations" for alias in n.names):
+                    has_future_annotations = True
+            elif isinstance(n, ast.ImportFrom) and n.module == "typing":
                 if any(alias.name == "TYPE_CHECKING" for alias in n.names):
                     has_type_checking_import = True
             elif isinstance(n, ast.If):
@@ -783,17 +786,68 @@ class SourceCodeTransformer:
                     if end_l > last_import_line:
                         last_import_line = end_l
 
-            edits.append(
-                FileEdit(
+            if last_import_line <= end_line and len(edits) == 1 and edits[0].start_line == 1 and edits[0].replacement == "":
+                # Replaced the only/first import at line 1 cleanly without leaving a leading blank line
+                prefix_future = "from __future__ import annotations\n\n" if not has_future_annotations else ""
+                full_block = prefix_future + tc_block
+                edits[0] = FileEdit(
                     file_path=file_path,
-                    start_line=last_import_line,
-                    start_col=len(lines[last_import_line - 1]),
-                    end_line=last_import_line,
-                    end_col=len(lines[last_import_line - 1]),
-                    replacement="\n\n" + tc_block,
-                    original_text="",
+                    start_line=1,
+                    start_col=0,
+                    end_line=end_line + 1 if end_line < len(lines) else end_line,
+                    end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
+                    replacement=full_block if end_line < len(lines) else full_block.rstrip("\n"),
+                    original_text=edits[0].original_text,
                 )
-            )
+                has_future_annotations = True  # Already emitted at top of file
+            else:
+                edits.append(
+                    FileEdit(
+                        file_path=file_path,
+                        start_line=last_import_line,
+                        start_col=len(lines[last_import_line - 1]),
+                        end_line=last_import_line,
+                        end_col=len(lines[last_import_line - 1]),
+                        replacement="\n\n" + tc_block,
+                        original_text="",
+                    )
+                )
+
+        if not has_future_annotations:
+            # Place `from __future__ import annotations` after module docstring / encoding header
+            insert_at = 1
+            body = getattr(tree, "body", [])
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+                doc_end = getattr(body[0], "end_lineno", body[0].lineno)
+                insert_at = doc_end + 1
+            else:
+                while insert_at <= len(lines) and (lines[insert_at - 1].startswith("#") or not lines[insert_at - 1].strip()):
+                    insert_at += 1
+            if insert_at <= len(lines):
+                # Avoid colliding at line 1 if an edit already touches line 1
+                touches_insert = any(e.start_line <= insert_at <= e.end_line for e in edits)
+                if not touches_insert:
+                    edits.append(
+                        FileEdit(
+                            file_path=file_path,
+                            start_line=insert_at,
+                            start_col=0,
+                            end_line=insert_at,
+                            end_col=0,
+                            replacement="from __future__ import annotations\n\n",
+                            original_text="",
+                        )
+                    )
+                elif edits and edits[0].start_line == insert_at and edits[0].start_col == 0 and edits[0].replacement == "":
+                    edits[0] = FileEdit(
+                        file_path=edits[0].file_path,
+                        start_line=edits[0].start_line,
+                        start_col=0,
+                        end_line=edits[0].end_line,
+                        end_col=edits[0].end_col,
+                        replacement="from __future__ import annotations\n",
+                        original_text=edits[0].original_text,
+                    )
 
         modified = SourceCodeTransformer.apply_edits(source, edits)
         return modified, edits

@@ -72,10 +72,10 @@ export async function renderHealth(container) {
         </div>
         <div class="p-4 text-xs text-secondary space-y-2" style="line-height: 1.6;">
           <div>
-            <strong class="text-primary">Package Instability ($I$):</strong> Defined by Robert C. Martin as $I = \\frac{C_e}{C_a + C_e}$, where $C_e$ represents efferent coupling (outgoing dependencies) and $C_a$ represents afferent coupling (incoming dependencies). $I = 0$ indicates a completely stable package that others depend on, while $I = 1$ indicates an unstable package that depends on others but has no dependents.
+            <strong class="text-primary">Package Instability (<i>I</i>):</strong> Defined by Robert C. Martin as <span class="mono">I = Ce / (Ca + Ce)</span>, where <span class="mono">Ce</span> represents efferent coupling (outgoing dependencies) and <span class="mono">Ca</span> represents afferent coupling (incoming dependencies). <span class="mono">I = 0</span> indicates a stable core module that others depend on, while <span class="mono">I = 1</span> indicates a consumer-only module.
           </div>
           <div>
-            <strong class="text-primary">Cycle Density:</strong> The ratio of modules involved in non-trivial strongly connected components ($|V_{SCC}| / |V|$). Zero indicates a strictly acyclic directed architecture.
+            <strong class="text-primary">Cycle Density:</strong> The ratio of modules involved in non-trivial strongly connected components (<span class="mono">|V_SCC| / |V|</span>). Zero indicates a strictly acyclic directed architecture.
           </div>
         </div>
       </div>

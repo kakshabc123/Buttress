@@ -97,6 +97,12 @@ def scan_cmd(
     if full:
         ctx.cache_enabled = False
 
+    if include_external:
+        config.include_external = True
+
+    if include_type_checking:
+        config.include_type_checking = True
+
     if include_tests:
         config.exclude_patterns = [p for p in config.exclude_patterns if "test" not in p]
 
@@ -109,12 +115,43 @@ def scan_cmd(
         return
     duration = time.time() - start_time
 
-    # Calculate statistics
-    total_files = len(scan_result.project.modules)
-    total_imports = len(scan_result.imports)
-    nodes_count = scan_result.graph.node_count
-    edges_count = scan_result.graph.edge_count
-    unresolved_count = len(scan_result.unresolved_imports)
+    selected_modules = set(scan_result.graph.nodes)
+    if scope is not None:
+        scope_resolved = scope.resolve()
+        scoped_mods: set[str] = set()
+        for mod_name, mod_obj in scan_result.project.modules.items():
+            for sf in mod_obj.source_files:
+                sf_resolved = sf.path.resolve()
+                if sf_resolved == scope_resolved or scope_resolved in sf_resolved.parents:
+                    scoped_mods.add(mod_name)
+                    break
+        selected_modules &= scoped_mods
+
+    if target_module:
+        clean_mod = target_module.strip().strip(".")
+        selected_modules = {
+            m for m in selected_modules
+            if m == clean_mod or m.startswith(f"{clean_mod}.")
+        }
+
+    filtered = scope is not None or bool(target_module)
+    active_graph = scan_result.graph.subgraph(selected_modules) if filtered else scan_result.graph
+
+    if filtered:
+        total_files = sum(
+            len(scan_result.project.modules[m].source_files)
+            for m in selected_modules
+            if m in scan_result.project.modules
+        )
+        total_imports = sum(1 for imp in scan_result.imports if imp.source_module in selected_modules)
+        unresolved_count = sum(1 for imp in scan_result.unresolved_imports if imp.source_module in selected_modules)
+    else:
+        total_files = scan_result.scanned_files_count or len(scan_result.project.modules)
+        total_imports = len(scan_result.imports)
+        unresolved_count = len(scan_result.unresolved_imports)
+
+    nodes_count = active_graph.node_count
+    edges_count = active_graph.edge_count
 
     summary_data = {
         "project": ctx.project_root.name,

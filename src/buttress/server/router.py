@@ -29,6 +29,8 @@ class Request:
     def query_param(self, name: str, default: Optional[str] = None) -> Optional[str]:
         """Get single query parameter value."""
         values = self.query_params.get(name)
+        if isinstance(values, str):
+            return values
         if values and len(values) > 0:
             return values[0]
         return default

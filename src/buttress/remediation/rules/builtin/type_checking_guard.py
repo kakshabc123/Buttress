@@ -25,7 +25,8 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
     rule_id = "wrap_type_checking_guard"
     name = "Wrap Import in TYPE_CHECKING Guard"
     description = "Moves imports referenced only in type annotations into an 'if TYPE_CHECKING:' block, eliminating runtime architectural dependencies."
-    supported_contract_types = ("forbidden", "layers", "independence", "protected")
+    supported_contract_types = ("forbidden", "layers", "independence", "protected", "custom")
+    supported_capabilities = ("forbidden_dependencies", "allowed_dependencies", "restricted_imports", "module_ownership")
     safety = SafetyClassification.SAFE
 
     def _get_file_and_source(self, finding: Finding, context: Any) -> tuple[Optional[Path], Optional[str]]:

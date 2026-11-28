@@ -5,8 +5,13 @@ Adheres strictly to CLI.md Section 6 and FEATURES.md Section 25.2 (TACH-20).
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+from typing import Any
+
 import click
 from rich.console import Console
+from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
 from buttress.application.context import ApplicationContext
@@ -14,6 +19,7 @@ from buttress.configuration.discovery import (
     find_config_file,
 )
 from buttress.configuration.loader import load_config
+from buttress.utils.atomic_write import update_toml_transaction
 
 console = Console()
 err_console = Console(stderr=True)
@@ -128,12 +134,18 @@ def configure_cmd(
                 table.add_column("Closed?", style="magenta")
                 table.add_column("Optional?", style="green")
 
-                if "dimensions" in c and isinstance(c["dimensions"], dict):
-                    for dim_name, dim_data in c["dimensions"].items():
-                        dim_layers = dim_data.get("layers", [])
-                        dim_containers = ", ".join(dim_data.get("containers", [])) or "[dim]<root>[/dim]"
-                        dim_closed = "Yes" if dim_data.get("closed") else "No"
-                        dim_optional = set(dim_data.get("optional_layers", []))
+                if "dimensions" in c and c["dimensions"]:
+                    dims = c["dimensions"]
+                    dim_entries = (
+                        list(dims.items())
+                        if isinstance(dims, dict)
+                        else [(d.get("name", f"dim_{i}"), d) for i, d in enumerate(dims)]
+                    )
+                    for dim_name, dim_data in dim_entries:
+                        dim_layers = dim_data.get("layers", []) if isinstance(dim_data, dict) else dim_data
+                        dim_containers = ", ".join(dim_data.get("containers", [])) if isinstance(dim_data, dict) and dim_data.get("containers") else "[dim]<root>[/dim]"
+                        dim_closed = "Yes" if isinstance(dim_data, dict) and dim_data.get("closed") else "No"
+                        dim_optional = set(dim_data.get("optional_layers", [])) if isinstance(dim_data, dict) else set()
                         for idx, layer_item in enumerate(dim_layers):
                             l_name = ", ".join(layer_item) if isinstance(layer_item, list) else str(layer_item)
                             is_opt = "Yes" if l_name in dim_optional else "No"
@@ -216,14 +228,21 @@ def configure_cmd(
             table.add_column("Exhaustive?", style="red")
 
             for c in layer_contracts:
-                for dim_name, dim_data in c["dimensions"].items():
+                dims = c["dimensions"]
+                dim_entries = (
+                    list(dims.items())
+                    if isinstance(dims, dict)
+                    else [(d.get("name", f"dim_{i}"), d) for i, d in enumerate(dims)]
+                )
+                for dim_name, dim_data in dim_entries:
+                    raw_layers = dim_data.get("layers", []) if isinstance(dim_data, dict) else dim_data
                     layers_str = " -> ".join(
                         ", ".join(layer_item) if isinstance(layer_item, list) else str(layer_item)
-                        for layer_item in dim_data.get("layers", [])
+                        for layer_item in raw_layers
                     )
-                    containers_str = ", ".join(dim_data.get("containers", [])) or "[dim]<root>[/dim]"
-                    closed_str = "Yes" if dim_data.get("closed") else "No"
-                    exh_str = "Yes" if dim_data.get("exhaustive") else "No"
+                    containers_str = ", ".join(dim_data.get("containers", [])) if isinstance(dim_data, dict) and dim_data.get("containers") else "[dim]<root>[/dim]"
+                    closed_str = "Yes" if isinstance(dim_data, dict) and dim_data.get("closed") else "No"
+                    exh_str = "Yes" if isinstance(dim_data, dict) and dim_data.get("exhaustive") else "No"
                     table.add_row(
                         c.get("name", "unnamed"),
                         dim_name,
@@ -238,5 +257,44 @@ def configure_cmd(
         console.print("\n[dim]Run without --non-interactive in a terminal for interactive editing.[/dim]\n")
         return
 
-    console.print("\n[green]Use 'buttress sync' to automatically align declared dependencies with code imports.[/green]\n")
+    if not sys.stdin.isatty():
+        console.print("\n[green]Use 'buttress sync' to automatically align declared dependencies with code imports.[/green]\n")
+        return
+
+    _run_interactive_configure(config_file)
+
+
+def _run_interactive_configure(config_file: Path) -> None:
+    """Interactive prompt workflow for adding or updating module policies."""
+    if not Confirm.ask("\nWould you like to add or update a module boundary policy?", default=False):
+        console.print("\n[green]Use 'buttress sync' to automatically align declared dependencies with code imports.[/green]\n")
+        return
+
+    mod_path = Prompt.ask("Module path (e.g. myapp.services)").strip()
+    if not mod_path:
+        console.print("[yellow]Aborted: empty module path.[/yellow]")
+        return
+
+    raw_depends = Prompt.ask("Allowed depends_on (comma-separated, leave blank for none)", default="")
+    depends_on = [s.strip() for s in raw_depends.split(",") if s.strip()]
+    raw_forbidden = Prompt.ask("Forbidden cannot_depend_on (comma-separated, leave blank for none)", default="")
+    cannot_depend = [s.strip() for s in raw_forbidden.split(",") if s.strip()]
+
+    def _apply(raw: dict[str, Any]) -> None:
+        is_pyproject = config_file.name == "pyproject.toml"
+        target = raw.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw
+        mods: list[dict[str, Any]] = [
+            m for m in target.get("modules", []) if not (isinstance(m, dict) and m.get("path") == mod_path)
+        ]
+        mods.append(
+            {
+                "path": mod_path,
+                "depends_on": depends_on,
+                "cannot_depend_on": cannot_depend,
+            }
+        )
+        target["modules"] = mods
+
+    update_toml_transaction(config_file, _apply)
+    console.print(f"[bold green]✓ Saved module policy '{mod_path}' to {config_file.name}.[/bold green]\n")
 

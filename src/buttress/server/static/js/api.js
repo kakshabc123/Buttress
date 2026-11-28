@@ -58,6 +58,13 @@ export const API = {
     return await res.json();
   },
 
+  async getDependencyPath(source, target) {
+    const query = new URLSearchParams({ source, target }).toString();
+    const res = await fetch(`/api/v1/dependencies/path?${query}`);
+    if (!res.ok) throw new Error(`Failed to find dependency path: ${res.statusText}`);
+    return await res.json();
+  },
+
   async createContract(contractData) {
     const res = await fetch("/api/v1/contracts", {
       method: "POST",

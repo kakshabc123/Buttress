@@ -33,16 +33,23 @@ class ImportExtractorVisitor(ast.NodeVisitor):
         is_type_checking = self._is_type_checking_test(node.test)
         is_conditional = self._is_conditional_test(node.test)
 
+        self.visit(node.test)
+
         if is_type_checking:
             self._type_checking_depth += 1
         elif is_conditional:
             self._conditional_depth += 1
 
-        self.generic_visit(node)
+        for stmt in node.body:
+            self.visit(stmt)
 
         if is_type_checking:
             self._type_checking_depth -= 1
-        elif is_conditional:
+
+        for stmt in node.orelse:
+            self.visit(stmt)
+
+        if not is_type_checking and is_conditional:
             self._conditional_depth -= 1
 
     def visit_Try(self, node: ast.Try) -> None:

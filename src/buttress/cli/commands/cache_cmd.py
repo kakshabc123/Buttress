@@ -78,7 +78,7 @@ def cache_clear(ctx: ApplicationContext, clear_all: bool) -> None:
 @cache_group.command(name="verify")
 @click.pass_obj
 def cache_verify(ctx: ApplicationContext) -> None:
-    """Check cache file integrity, directory permissions, and database consistency."""
+    """Check cache file integrity, directory permissions, and SQLite database consistency."""
     cache_dir = ctx.cache_dir
     console.print(f"\n[bold cyan]Verifying Cache Integrity: {cache_dir}[/bold cyan]\n")
 
@@ -87,7 +87,17 @@ def cache_verify(ctx: ApplicationContext) -> None:
         test_file = cache_dir / ".buttress_verify_probe"
         test_file.write_text("ok", encoding="utf-8")
         test_file.unlink()
-        console.print("[bold green]✓ Cache directory filesystem read/write verified successfully.[/bold green]\n")
     except Exception as exc:
         console.print(f"[bold red]✗ Cache verification failed:[/bold red] {exc}\n")
+        raise click.exceptions.Exit(5) from exc
+
+    db_path = cache_dir / "metadata.sqlite3"
+    if db_path.exists():
+        mgr = CacheManager(cache_dir, enabled=True)
+        if not mgr.verify():
+            console.print(f"[bold red]✗ Cache database integrity check failed for {db_path}.[/bold red]\n")
+            raise click.exceptions.Exit(5)
+        console.print(f"[bold green]✓ Cache directory and SQLite database ({db_path.name}) verified successfully.[/bold green]\n")
+    else:
+        console.print("[bold green]✓ Cache directory filesystem read/write verified successfully (no database yet).[/bold green]\n")
 

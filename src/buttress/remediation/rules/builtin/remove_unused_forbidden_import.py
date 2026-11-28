@@ -25,7 +25,8 @@ class RemoveUnusedForbiddenImportRule(BaseRemediationRule):
     rule_id = "remove_unused_forbidden_import"
     name = "Remove Unused Prohibited Import"
     description = "Safely removes an import that violates architectural boundaries when the imported symbols are not referenced."
-    supported_contract_types = ("forbidden", "layers", "independence", "protected", "module_policy")
+    supported_contract_types = ("forbidden", "layers", "independence", "protected", "module_policy", "custom")
+    supported_capabilities = ("forbidden_dependencies", "allowed_dependencies", "restricted_imports", "module_ownership")
     safety = SafetyClassification.SAFE
 
     def _get_file_and_source(self, finding: Finding, context: Any) -> tuple[Optional[Path], Optional[str]]:

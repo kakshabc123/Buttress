@@ -87,7 +87,21 @@ class RemediationService:
                             blocked_reason=str(exc),
                         )
                     )
-            # Prioritize AUTOMATIC
+            # Prioritize AUTOMATIC: custom/plugin rules before built-in fallback rules
+            builtin_ids = {
+                "remove_unused_forbidden_import",
+                "wrap_type_checking_guard",
+                "replace_with_public_facade",
+                "module_policy_deprecation",
+                "remove_stale_ignore_comment",
+                "lazy_import_wrapper",
+            }
+            custom_auto = next(
+                (p for p in proposals if p.fixability == FixabilityStatus.AUTOMATIC and p.rule_id not in builtin_ids),
+                None,
+            )
+            if custom_auto:
+                return custom_auto
             auto = next((p for p in proposals if p.fixability == FixabilityStatus.AUTOMATIC), None)
             if auto:
                 return auto

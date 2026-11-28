@@ -90,13 +90,26 @@ def explain_cmd(
         err_console.print("[bold red]Error:[/bold red] Missing argument TARGET_MODULE. Specify target or use --dependencies / --dependents.")
         raise click.exceptions.Exit(2)
 
-    explanation = report_service.explain_relationship(graph, source_module, target_module)
+    if direct_only:
+        edge = graph.get_edge(source_module, target_module)
+        chain = [source_module, target_module] if edge else None
+        if edge:
+            loc_str = f" at {edge.sites[0].location.format_coordinates()}" if edge.sites else ""
+            explanation = (
+                f"Direct Dependency from '{source_module}' to '{target_module}':\n"
+                f"  1. '{source_module}' imports '{target_module}' ({edge.count} import(s)){loc_str}"
+            )
+        else:
+            explanation = f"No direct import from '{source_module}' to '{target_module}'."
+    else:
+        explanation = report_service.explain_relationship(graph, source_module, target_module)
+        chain = graph.find_shortest_chain(source_module, target_module) if output_format == "json" else None
 
     if output_format == "json":
-        chain = graph.find_shortest_chain(source_module, target_module)
         click.echo(json.dumps({
             "source": source_module,
             "target": target_module,
+            "direct_only": direct_only,
             "connected": bool(chain),
             "chain": chain,
             "length": max(0, len(chain) - 1) if chain else 0,

@@ -56,7 +56,7 @@ class ImportResolver:
         # If source is a package (pkg.sub.__init__), 1 dot means pkg.sub (itself)
         levels_to_pop = dots if not is_source_package else (dots - 1)
 
-        if levels_to_pop > len(source_parts):
+        if levels_to_pop >= len(source_parts):
             raise InvalidRelativeImportError(
                 import_string=statement.raw_statement or statement.target_module,
                 source_file=str(statement.location.file_path),
