@@ -5,6 +5,7 @@ Adheres strictly to API.md Section 5.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -58,6 +59,7 @@ class Project:
         self._baseline_service = BaselineService()
         self._report_service = ReportService()
         self._test_impact_service = TestImpactService()
+        self._lock = threading.RLock()
         self._cached_scan: Optional[ScanResult] = None
 
     @classmethod
@@ -103,10 +105,11 @@ class Project:
 
     def scan(self, force: bool = False) -> ScanResult:
         """Scan project source code and construct the dependency graph."""
-        if self._cached_scan is None or force:
-            ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
-            self._cached_scan = self._analysis_service.scan_project(ctx, self.config)
-        return self._cached_scan
+        with self._lock:
+            if self._cached_scan is None or force:
+                ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
+                self._cached_scan = self._analysis_service.scan_project(ctx, self.config)
+            return self._cached_scan
 
     def check(
         self,

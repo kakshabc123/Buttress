@@ -1,509 +1,145 @@
 /**
- * Contracts & Policies View Controller
- * Supports viewing, creating, editing, duplicating, deleting, and testing architectural contracts.
- * Enforces real configuration persistence to buttress.toml with custom declarative builder and plugin support.
+ * Contracts & Policies View — Monochrome Governance Catalog, Category Tabs, Health Audit & Rule Builder.
  */
-import { API } from "../api.js";
-import { escapeHtml } from "../state.js";
+import { API } from "../core/api.js";
+import { store } from "../core/state.js";
+import { emptyStateHtml, escapeHtml, openConfirmModal, severityDotHtml, showToast } from "../core/dom.js";
 
-export async function renderContracts(container) {
-  let loadedContracts = [];
-  let availableTypes = [];
+const BUILTIN_TYPES = new Set([
+  "forbidden",
+  "layers",
+  "independence",
+  "protected",
+  "acyclic_siblings",
+  "module_policy",
+  "public_interface",
+]);
 
+function summarizeContract(c) {
+  if (c.type === "custom" || c.type === "declarative") {
+    const cap = c.capability || "forbidden_dependencies";
+    if (cap === "forbidden_dependencies") {
+      return `${(c.source_modules || []).join(", ") || c.source_pattern || "*"} x ${(c.forbidden_modules || []).join(", ") || c.forbidden_pattern || "*"}`;
+    }
+    if (cap === "allowed_dependencies") {
+      return `${(c.source_modules || []).join(", ") || "*"} -> [${(c.allowed_targets || []).join(", ")}]`;
+    }
+    if (cap === "max_dependency_limit") {
+      return `${c.module_pattern || "*"} | ${c.metric || "efferent"} <= ${c.max_count ?? 5}`;
+    }
+    if (cap === "naming_convention") {
+      return `${c.module_pattern || "*"} naming rule`;
+    }
+    if (cap === "module_ownership") {
+      return `${Object.keys(c.ownership_map || {}).length} team boundaries`;
+    }
+    return `restricted: ${(c.restricted_targets || []).join(", ") || "custom"}`;
+  }
+  if (c.type === "layers") return `layers: ${(c.layers || []).join(" > ")}`;
+  if (c.type === "forbidden") return `${(c.source_modules || []).join(", ") || "*"} -> ${(c.forbidden_modules || []).join(", ")}`;
+  if (c.type === "independence") return `independent: ${(c.modules || []).join(", ")}`;
+  if (c.type === "protected") return `protected: ${(c.packages || []).join(", ")}`;
+  if (c.type === "acyclic_siblings") return `acyclic: ${c.parent_package || "*"}`;
+  if (c.type === "public_interface") return `${c.module_path || "*"} exports`;
+  return c.description || c.type;
+}
+
+export async function renderContracts(container, { isStale }) {
   container.innerHTML = `
-    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3);">
-      <div class="page-header">
-        <h1 class="page-title">Architectural Contracts & Policies</h1>
-        <p class="page-description">Enforced layer hierarchies, prohibited dependencies, declarative custom rules, and plugin contracts persisted in buttress.toml.</p>
+    <div class="page-header-bar">
+      <div>
+        <h1 class="page-title">Contracts &amp; Policies</h1>
+        <p class="page-subtitle">Enforced architectural boundaries, layer hierarchies, declarative rules, and plugins stored in buttress.toml.</p>
       </div>
-      <div style="display: flex; gap: var(--space-2);">
-        <button id="btn-audit-contracts" class="btn btn-secondary">Audit Contracts</button>
-        <button id="btn-toggle-new-contract" class="btn btn-secondary">New Contract</button>
-        <button id="btn-run-check" class="btn btn-primary">Run Architecture Check</button>
+      <div class="page-actions">
+        <button id="btn-audit-contracts" class="btn btn-secondary btn-sm" type="button">Audit Rules</button>
+        <button id="btn-toggle-new-contract" class="btn btn-secondary btn-sm" type="button">+ New Contract</button>
+        <button id="btn-run-check" class="btn btn-primary btn-sm" type="button">Run Check</button>
       </div>
     </div>
 
-    <div id="contracts-audit-panel" style="display: none; margin-top: var(--space-4);"></div>
+    <div id="contracts-audit-panel" style="display:none;"></div>
 
-    <!-- Contract Editor Panel (Modal/Drawer) -->
-    <div id="new-contract-panel" class="panel" style="display: none; padding: var(--space-4); margin-top: var(--space-4); border: 1px solid var(--color-border-subtle); background: var(--color-surface);">
-      <div class="panel-header" style="margin: -16px -16px 16px -16px; padding: 12px 16px; border-bottom: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between;">
-        <span id="editor-title" style="font-weight: 600; font-size: 13px;">Create Architectural Contract</span>
-        <button id="btn-cancel-new-contract" class="btn btn-secondary btn-sm">Close</button>
+    <!-- Contract Editor Panel -->
+    <div id="new-contract-panel" class="panel" style="display:none;">
+      <div class="panel-header">
+        <span class="panel-title" id="editor-title">Create Architectural Contract</span>
+        <button id="btn-cancel-new-contract" class="btn btn-secondary btn-sm" type="button">Close</button>
       </div>
-      <form id="create-contract-form" style="display: flex; flex-direction: column; gap: var(--space-3);">
+      <form id="create-contract-form" class="panel-body" style="display:flex; flex-direction:column; gap:14px;">
         <input type="hidden" id="is-editing" value="false">
-        
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3);">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">
           <div>
-            <label style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--color-text-muted); display: block; margin-bottom: 4px;">Contract Name</label>
-            <input type="text" id="contract-name" class="input mono" style="width: 100%;" placeholder="e.g. ServicesNamingStandard" required>
+            <label for="contract-name" style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:4px;">Contract Name</label>
+            <input id="contract-name" class="input mono" type="text" style="width:100%;" placeholder="e.g. ServicesLayering" required>
           </div>
           <div>
-            <label style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--color-text-muted); display: block; margin-bottom: 4px;">Contract Type</label>
-            <select id="contract-type" class="select" style="width: 100%;">
-              <optgroup label="Built-in Contracts">
-                <option value="forbidden">forbidden - Prohibit direct or indirect dependencies</option>
-                <option value="layers">layers - Strict top-to-bottom layer hierarchy</option>
-                <option value="independence">independence - Mutual isolation between modules</option>
-                <option value="protected">protected - Restrict internal package access</option>
-                <option value="acyclic_siblings">acyclic_siblings - Prevent sibling cyclic dependencies</option>
-                <option value="module_policy">module_policy - Explicit module boundaries & policies</option>
-                <option value="public_interface">public_interface - Restrict cross-module calls to exported API</option>
-              </optgroup>
-              <optgroup label="Custom Contract Builder">
-                <option value="custom" selected>custom - Declarative Architecture Rule Builder (No Python Required)</option>
-              </optgroup>
+            <label for="contract-type" style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:4px;">Contract Type</label>
+            <select id="contract-type" class="select" style="width:100%;">
+              <option value="forbidden">forbidden</option>
+              <option value="layers">layers</option>
+              <option value="independence">independence</option>
+              <option value="protected">protected</option>
+              <option value="acyclic_siblings">acyclic_siblings</option>
+              <option value="public_interface">public_interface</option>
+              <option value="custom" selected>custom (Declarative)</option>
             </select>
           </div>
           <div>
-            <label style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--color-text-muted); display: block; margin-bottom: 4px;">Severity</label>
-            <select id="contract-severity" class="select" style="width: 100%;">
-              <option value="error">Error (Fails check / CI)</option>
-              <option value="warning">Warning (Reports drift)</option>
+            <label for="contract-severity" style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:4px;">Severity</label>
+            <select id="contract-severity" class="select" style="width:100%;">
+              <option value="error">Error</option>
+              <option value="warning">Warning</option>
             </select>
           </div>
         </div>
 
         <div>
-          <label style="font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--color-text-muted); display: block; margin-bottom: 4px;">Description / Rationale</label>
-          <input type="text" id="contract-desc" class="input" style="width: 100%;" placeholder="Architectural reasoning and policy guidance...">
+          <label for="contract-desc" style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:4px;">Description</label>
+          <input id="contract-desc" class="input" type="text" style="width:100%;" placeholder="Architectural rationale…">
         </div>
 
-        <!-- Dynamic Rule Fields Container -->
-        <div id="dynamic-rule-fields" style="background: var(--color-bg-subtle, #FAFAFA); padding: var(--space-3); border-radius: 6px; border: 1px solid var(--color-border-subtle, #E4E4E7);">
-          <!-- Injected dynamically based on type -->
-        </div>
+        <div id="dynamic-rule-fields" class="panel-surface panel-body"></div>
 
-        <div style="display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2);">
-          <button type="button" id="btn-cancel-contract-bottom" class="btn btn-secondary">Cancel</button>
-          <button type="submit" id="btn-save-contract" class="btn btn-primary">Save to buttress.toml</button>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button id="btn-cancel-contract-bottom" class="btn btn-secondary btn-sm" type="button">Cancel</button>
+          <button id="btn-save-contract" class="btn btn-primary btn-sm" type="submit">Save to buttress.toml</button>
         </div>
       </form>
     </div>
 
-    <!-- Contracts List -->
-    <div id="contracts-list" class="space-y-4" style="margin-top: var(--space-4);">
-      <div style="font-size: 12px; color: var(--color-text-muted);">Loading contracts...</div>
+    <div class="panel">
+      <div class="filter-toolbar">
+        <div class="tab-bar" role="tablist" aria-label="Contract classification">
+          <button class="tab-btn active" data-contract-tab="all" type="button">All</button>
+          <button class="tab-btn" data-contract-tab="builtin" type="button">Built-in</button>
+          <button class="tab-btn" data-contract-tab="custom" type="button">Custom</button>
+          <button class="tab-btn" data-contract-tab="plugins" type="button">Plugins</button>
+        </div>
+        <input id="contract-search-input" class="input input-sm" type="search" placeholder="Filter contracts…" style="width:210px;">
+      </div>
+      <div id="contracts-list">
+        <div class="panel-body text-muted">Loading contracts…</div>
+      </div>
     </div>
   `;
 
+  let loadedContracts = [];
+  let availableTypes = [];
+  let activeCategory = "all";
+
   const panel = document.getElementById("new-contract-panel");
-  const toggleBtn = document.getElementById("btn-toggle-new-contract");
-  const cancelBtn = document.getElementById("btn-cancel-new-contract");
-  const cancelBtnBottom = document.getElementById("btn-cancel-contract-bottom");
   const typeSelect = document.getElementById("contract-type");
   const dynamicFields = document.getElementById("dynamic-rule-fields");
-  const editorTitle = document.getElementById("editor-title");
   const isEditingInput = document.getElementById("is-editing");
+  const editorTitle = document.getElementById("editor-title");
+  const nameInput = document.getElementById("contract-name");
 
-  // Load contract types dynamically from API and populate groups
-  try {
-    const typesRes = await API.getContractTypes();
-    availableTypes = typesRes.types || [];
-    if (availableTypes.length > 0) {
-      const builtins = availableTypes.filter(t => t.is_builtin);
-      const customBuilder = availableTypes.filter(t => t.contract_type === "custom" || t.contract_type === "declarative");
-      const plugins = availableTypes.filter(t => !t.is_builtin && t.contract_type !== "custom" && t.contract_type !== "declarative");
+  function openPanel() { panel.style.display = "block"; }
+  function closePanel() { panel.style.display = "none"; }
 
-      let optHtml = "";
-      if (builtins.length > 0) {
-        optHtml += `<optgroup label="Built-in Contracts">`;
-        builtins.forEach(t => {
-          optHtml += `<option value="${t.contract_type}">${t.contract_type} - ${t.description || t.class_name}</option>`;
-        });
-        optHtml += `</optgroup>`;
-      }
-
-      optHtml += `<optgroup label="Custom Contract Builder">`;
-      optHtml += `<option value="custom" selected>custom - Declarative Architecture Rule Builder (No Python Required)</option>`;
-      optHtml += `</optgroup>`;
-
-      if (plugins.length > 0) {
-        optHtml += `<optgroup label="Custom Plugins">`;
-        plugins.forEach(t => {
-          optHtml += `<option value="${t.contract_type}">${t.contract_type} [Custom Plugin] - ${t.description || t.class_name}</option>`;
-        });
-        optHtml += `</optgroup>`;
-      }
-
-      typeSelect.innerHTML = optHtml;
-    }
-  } catch (err) {
-    console.warn("Could not load dynamic contract types:", err);
-  }
-
-  function renderDynamicFields(type, existing = {}) {
-    const meta = availableTypes.find(t => t.contract_type === type);
-
-    if (type === "custom" || type === "declarative") {
-      // Generic Declarative Custom Contract Builder
-      const selectedCap = existing.capability || "forbidden_dependencies";
-
-      dynamicFields.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: var(--space-3);">
-          <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--color-border-subtle, #E4E4E7); padding-bottom: 8px;">
-            <span style="font-size: 12px; font-weight: 700; color: #7E22CE; text-transform: uppercase; letter-spacing: 0.5px;">
-              Generic Custom Contract Builder
-            </span>
-            <span style="font-size: 11px; color: var(--color-text-muted);">Declarative • No Python Required</span>
-          </div>
-
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 4px;">
-              Rule Capability
-            </label>
-            <select id="rule-custom-capability" class="select" style="width: 100%;">
-              <option value="forbidden_dependencies" ${selectedCap === "forbidden_dependencies" ? "selected" : ""}>Forbidden Dependencies (Prohibit dependencies between module patterns)</option>
-              <option value="allowed_dependencies" ${selectedCap === "allowed_dependencies" ? "selected" : ""}>Allowed Dependencies (Allowlist outbound dependencies; flag all others)</option>
-              <option value="max_dependency_limit" ${selectedCap === "max_dependency_limit" ? "selected" : ""}>Max Dependency Limit (Cap efferent or afferent coupling count)</option>
-              <option value="naming_convention" ${selectedCap === "naming_convention" ? "selected" : ""}>Naming Convention (Enforce prefix, suffix, or regex on module names)</option>
-              <option value="module_ownership" ${selectedCap === "module_ownership" ? "selected" : ""}>Module Ownership (Map modules to teams and restrict cross-boundary calls)</option>
-              <option value="restricted_imports" ${selectedCap === "restricted_imports" ? "selected" : ""}>Restricted Imports (Prohibit sensitive packages or symbols)</option>
-            </select>
-          </div>
-
-          <div id="custom-capability-subform">
-            <!-- Rendered below based on capability -->
-          </div>
-        </div>
-      `;
-
-      function renderCapabilitySubform(cap) {
-        const sub = document.getElementById("custom-capability-subform");
-        if (!sub) return;
-
-        if (cap === "forbidden_dependencies") {
-          const srcVal = (existing.source_modules || []).join(", ") || existing.source_pattern || "";
-          const tgtVal = (existing.forbidden_modules || []).join(", ") || existing.forbidden_pattern || "";
-          const excVal = (existing.exceptions || []).join(", ");
-          sub.innerHTML = `
-            <div style="display: flex; flex-direction: column; gap: var(--space-2); margin-top: 4px;">
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Source Module Pattern(s)</label>
-                <input type="text" id="custom-sources" class="input mono" style="width: 100%;" value="${srcVal}" placeholder="e.g. app.presentation.*, app.api.*" required>
-              </div>
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Forbidden Target Pattern(s)</label>
-                <input type="text" id="custom-forbidden" class="input mono" style="width: 100%;" value="${tgtVal}" placeholder="e.g. app.data.*, app.db.*" required>
-              </div>
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Exceptions (optional, comma-separated e.g. app.presentation.health -> app.db)</label>
-                <input type="text" id="custom-exceptions" class="input mono" style="width: 100%;" value="${excVal}" placeholder="e.g. app.presentation.health -> app.db">
-              </div>
-              <div style="display: flex; gap: var(--space-4); margin-top: 4px;">
-                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="custom-allow-indirect" ${existing.allow_indirect ? "checked" : ""}> Allow Indirect Dependencies
-                </label>
-                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="custom-as-packages" ${existing.as_packages !== false ? "checked" : ""}> Treat as Packages (include subpackages)
-                </label>
-              </div>
-            </div>
-          `;
-        } else if (cap === "allowed_dependencies") {
-          const srcVal = (existing.source_modules || []).join(", ") || existing.source_pattern || "";
-          const allowedVal = (existing.allowed_targets || []).join(", ");
-          sub.innerHTML = `
-            <div style="display: flex; flex-direction: column; gap: var(--space-2); margin-top: 4px;">
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Source Module Pattern(s)</label>
-                <input type="text" id="custom-sources" class="input mono" style="width: 100%;" value="${srcVal}" placeholder="e.g. app.domain.*" required>
-              </div>
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Allowed Outbound Targets (comma or line separated)</label>
-                <input type="text" id="custom-allowed-targets" class="input mono" style="width: 100%;" value="${allowedVal}" placeholder="e.g. app.domain.*, app.common.*, typing.*" required>
-              </div>
-              <div style="margin-top: 4px;">
-                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="custom-as-packages" ${existing.as_packages !== false ? "checked" : ""}> Treat as Packages
-                </label>
-              </div>
-            </div>
-          `;
-        } else if (cap === "max_dependency_limit") {
-          const modVal = (existing.module_patterns || []).join(", ") || existing.module_pattern || "*";
-          const metricVal = existing.metric || "efferent";
-          const maxVal = existing.max_count !== undefined ? existing.max_count : 5;
-          sub.innerHTML = `
-            <div style="display: flex; flex-direction: column; gap: var(--space-2); margin-top: 4px;">
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Target Module Pattern(s)</label>
-                <input type="text" id="custom-module-pattern" class="input mono" style="width: 100%;" value="${modVal}" placeholder="e.g. app.services.* or *" required>
-              </div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2);">
-                <div>
-                  <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Coupling Metric</label>
-                  <select id="custom-metric" class="select" style="width: 100%;">
-                    <option value="efferent" ${metricVal === "efferent" ? "selected" : ""}>Efferent (Fan-out / Outgoing Dependencies)</option>
-                    <option value="afferent" ${metricVal === "afferent" ? "selected" : ""}>Afferent (Fan-in / Incoming Dependents)</option>
-                    <option value="total" ${metricVal === "total" ? "selected" : ""}>Total (Efferent + Afferent)</option>
-                  </select>
-                </div>
-                <div>
-                  <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Maximum Allowed Count</label>
-                  <input type="number" id="custom-max-count" class="input mono" style="width: 100%;" value="${maxVal}" min="0" required>
-                </div>
-              </div>
-            </div>
-          `;
-        } else if (cap === "naming_convention") {
-          const modVal = (existing.module_patterns || []).join(", ") || existing.module_pattern || "app.services.*";
-          const pfxVal = existing.required_prefix || "";
-          const sfxVal = existing.required_suffix || "";
-          const regVal = existing.regex_pattern || "";
-          sub.innerHTML = `
-            <div style="display: flex; flex-direction: column; gap: var(--space-2); margin-top: 4px;">
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Target Module Pattern(s)</label>
-                <input type="text" id="custom-module-pattern" class="input mono" style="width: 100%;" value="${modVal}" placeholder="e.g. app.services.*" required>
-              </div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2);">
-                <div>
-                  <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Required Prefix (optional)</label>
-                  <input type="text" id="custom-prefix" class="input mono" style="width: 100%;" value="${pfxVal}" placeholder="e.g. service_">
-                </div>
-                <div>
-                  <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Required Suffix (optional)</label>
-                  <input type="text" id="custom-suffix" class="input mono" style="width: 100%;" value="${sfxVal}" placeholder="e.g. _service">
-                </div>
-              </div>
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Regex Pattern (optional)</label>
-                <input type="text" id="custom-regex" class="input mono" style="width: 100%;" value="${regVal}" placeholder="e.g. ^[a-z0-9_]+_service$">
-              </div>
-            </div>
-          `;
-        } else if (cap === "module_ownership") {
-          const mapStr = Object.entries(existing.ownership_map || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
-          const crossStr = (existing.allowed_cross_boundary || []).map(p => typeof p === 'string' ? p : `${p.from} -> ${p.to}`).join(", ");
-          sub.innerHTML = `
-            <div style="display: flex; flex-direction: column; gap: var(--space-2); margin-top: 4px;">
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Ownership Mappings (Pattern: Team, one per line)</label>
-                <textarea id="custom-ownership-map" class="input mono" style="width: 100%; height: 70px; resize: vertical;" placeholder="app.billing.*: billing_team&#10;app.auth.*: auth_team">${mapStr}</textarea>
-              </div>
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Allowed Cross-Boundary Dependencies (optional, comma-separated e.g. billing_team -> auth_team)</label>
-                <input type="text" id="custom-allowed-cross" class="input mono" style="width: 100%;" value="${crossStr}" placeholder="e.g. billing_team -> auth_team">
-              </div>
-              <div style="margin-top: 4px;">
-                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="custom-disallow-cross" ${existing.disallow_cross_boundary !== false ? "checked" : ""}> Disallow Cross-Boundary Calls Unless Explicitly Allowed
-                </label>
-              </div>
-            </div>
-          `;
-        } else if (cap === "restricted_imports") {
-          const tgtVal = (existing.restricted_targets || []).join(", ");
-          const impVal = (existing.allowed_importers || []).join(", ");
-          sub.innerHTML = `
-            <div style="display: flex; flex-direction: column; gap: var(--space-2); margin-top: 4px;">
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Restricted Import Targets (comma or line separated)</label>
-                <input type="text" id="custom-restricted-targets" class="input mono" style="width: 100%;" value="${tgtVal}" placeholder="e.g. os.system, subprocess, app.legacy.*" required>
-              </div>
-              <div>
-                <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Allowed Importers (comma or line separated)</label>
-                <input type="text" id="custom-allowed-importers" class="input mono" style="width: 100%;" value="${impVal}" placeholder="e.g. app.compat.*, app.sys_utils">
-              </div>
-              <div style="margin-top: 4px;">
-                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-                  <input type="checkbox" id="custom-as-packages" ${existing.as_packages !== false ? "checked" : ""}> Treat as Packages
-                </label>
-              </div>
-            </div>
-          `;
-        }
-      }
-
-      renderCapabilitySubform(selectedCap);
-
-      const capSelect = document.getElementById("rule-custom-capability");
-      if (capSelect) {
-        capSelect.addEventListener("change", () => {
-          renderCapabilitySubform(capSelect.value);
-        });
-      }
-
-      return;
-    }
-
-    if (type === "forbidden") {
-      const srcVal = (existing.source_modules || []).join(", ");
-      const tgtVal = (existing.forbidden_modules || []).join(", ");
-      dynamicFields.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: var(--space-2);">
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Source Modules (comma or line separated)</label>
-            <input type="text" id="rule-sources" class="input mono" style="width: 100%;" value="${srcVal}" placeholder="e.g. app.presentation, app.api">
-          </div>
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Forbidden Target Modules (comma or line separated)</label>
-            <input type="text" id="rule-forbidden" class="input mono" style="width: 100%;" value="${tgtVal}" placeholder="e.g. app.data, app.db">
-          </div>
-          <div style="display: flex; gap: var(--space-4); margin-top: 4px;">
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-              <input type="checkbox" id="rule-indirect" ${existing.allow_indirect ? "checked" : ""}> Allow Indirect Dependencies
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-              <input type="checkbox" id="rule-as-packages" ${existing.as_packages !== false ? "checked" : ""}> Treat as Packages (include subpackages)
-            </label>
-          </div>
-        </div>
-      `;
-    } else if (type === "layers") {
-      const layersVal = (existing.layers || []).map(l => Array.isArray(l) ? l.join(", ") : l).join("\n");
-      const containersVal = (existing.containers || []).join(", ");
-      dynamicFields.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: var(--space-2);">
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Ordered Layers (Top to Bottom, one per line or comma-separated)</label>
-            <textarea id="rule-layers" class="input mono" style="width: 100%; height: 70px; resize: vertical;" placeholder="presentation&#10;domain&#10;data">${layersVal}</textarea>
-          </div>
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Package Containers (optional, comma-separated)</label>
-            <input type="text" id="rule-containers" class="input mono" style="width: 100%;" value="${containersVal}" placeholder="e.g. app">
-          </div>
-          <div style="display: flex; gap: var(--space-4); margin-top: 4px;">
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-              <input type="checkbox" id="rule-closed" ${existing.closed ? "checked" : ""}> Strict Closed Layers (adjacent downward only)
-            </label>
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-              <input type="checkbox" id="rule-exhaustive" ${existing.exhaustive ? "checked" : ""}> Exhaustive (all submodules must belong to a layer)
-            </label>
-          </div>
-        </div>
-      `;
-    } else if (type === "independence") {
-      const modsVal = (existing.modules || []).join(", ");
-      dynamicFields.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: var(--space-2);">
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Mutually Independent Modules (comma-separated)</label>
-            <input type="text" id="rule-independent-mods" class="input mono" style="width: 100%;" value="${modsVal}" placeholder="e.g. app.billing, app.auth, app.reporting">
-          </div>
-        </div>
-      `;
-    } else if (type === "protected") {
-      const pkgsVal = (existing.packages || []).join(", ");
-      const impVal = (existing.allowed_importers || []).join(", ");
-      dynamicFields.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: var(--space-2);">
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Protected Package Roots (comma-separated)</label>
-            <input type="text" id="rule-protected-pkgs" class="input mono" style="width: 100%;" value="${pkgsVal}" placeholder="e.g. app.core, app.internal">
-          </div>
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Allowed Importers (comma-separated)</label>
-            <input type="text" id="rule-allowed-importers" class="input mono" style="width: 100%;" value="${impVal}" placeholder="e.g. app.services, app.main">
-          </div>
-        </div>
-      `;
-    } else if (type === "acyclic_siblings") {
-      const parentVal = existing.parent_package || "";
-      dynamicFields.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: var(--space-2);">
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Parent Package Root</label>
-            <input type="text" id="rule-parent-pkg" class="input mono" style="width: 100%;" value="${parentVal}" placeholder="e.g. app.domain">
-          </div>
-          <div style="margin-top: 4px;">
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-              <input type="checkbox" id="rule-recursive" ${existing.recursive !== false ? "checked" : ""}> Recursive (detect cycles across nested child packages)
-            </label>
-          </div>
-        </div>
-      `;
-    } else if (type === "public_interface") {
-      const modVal = existing.module_path || "";
-      const ifaceVal = (existing.public_interface || []).join(", ");
-      dynamicFields.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: var(--space-2);">
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Target Module Path</label>
-            <input type="text" id="rule-interface-mod" class="input mono" style="width: 100%;" value="${modVal}" placeholder="e.g. app.domain" required>
-          </div>
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Exposed Interface Symbols (comma-separated)</label>
-            <input type="text" id="rule-interface-symbols" class="input mono" style="width: 100%;" value="${ifaceVal}" placeholder="e.g. UserService, OrderService" required>
-          </div>
-          <div style="margin-top: 4px;">
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer;">
-              <input type="checkbox" id="rule-interface-exclusive" ${existing.exclusive !== false ? "checked" : ""}> Exclusive (prohibit all unlisted symbol imports)
-            </label>
-          </div>
-        </div>
-      `;
-    } else {
-      // Custom Plugin Contract Dynamic Configuration
-      const reqFields = meta ? meta.required_fields : [];
-      const optFields = meta ? meta.optional_fields : [];
-      const allFields = [...reqFields, ...optFields];
-
-      let inputsHtml = "";
-      if (allFields.length > 0) {
-        inputsHtml = allFields.map(f => {
-          const val = existing[f] !== undefined ? existing[f] : "";
-          const isReq = reqFields.includes(f);
-          return `
-            <div>
-              <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">
-                ${f} ${isReq ? '<span style="color: var(--color-err);">*</span>' : '(optional)'}
-              </label>
-              <input type="text" class="input mono custom-field-input" data-field="${f}" style="width: 100%;" value="${val}" ${isReq ? "required" : ""}>
-            </div>
-          `;
-        }).join("");
-      }
-
-      // Fallback JSON / Extra parameters
-      const extraParams = { ...existing };
-      delete extraParams.name;
-      delete extraParams.type;
-      delete extraParams.severity;
-      delete extraParams.description;
-      allFields.forEach(f => delete extraParams[f]);
-      const extraJson = Object.keys(extraParams).length > 0 ? JSON.stringify(extraParams, null, 2) : "";
-
-      dynamicFields.innerHTML = `
-        <div style="display: flex; flex-direction: column; gap: var(--space-2);">
-          <div style="font-size: 12px; font-weight: 600; color: #7E22CE; margin-bottom: 4px;">
-            Custom Plugin: ${meta ? meta.class_name : type}
-          </div>
-          ${inputsHtml}
-          <div>
-            <label style="font-size: 11px; font-weight: 600; color: var(--color-text-muted); display: block; margin-bottom: 2px;">Additional Parameters (JSON format, optional)</label>
-            <textarea id="rule-custom-json" class="input mono" style="width: 100%; height: 60px; resize: vertical;" placeholder='{"key": "value"}'>${extraJson}</textarea>
-          </div>
-        </div>
-      `;
-    }
-  }
-
-  // Initial field rendering
-  renderDynamicFields(typeSelect.value);
-
-  typeSelect.addEventListener("change", () => {
-    renderDynamicFields(typeSelect.value);
-  });
-
-  toggleBtn.addEventListener("click", () => {
-    isEditingInput.value = "false";
-    editorTitle.textContent = "Create Architectural Contract";
-    document.getElementById("contract-name").disabled = false;
-    document.getElementById("create-contract-form").reset();
-    typeSelect.value = "custom";
-    renderDynamicFields("custom");
-    panel.style.display = "block";
-  });
-
-  function closePanel() {
-    panel.style.display = "none";
-  }
-
-  cancelBtn.addEventListener("click", closePanel);
-  cancelBtnBottom.addEventListener("click", closePanel);
+  document.getElementById("btn-cancel-new-contract").addEventListener("click", closePanel);
+  document.getElementById("btn-cancel-contract-bottom").addEventListener("click", closePanel);
 
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && panel.style.display !== "none") {
@@ -511,351 +147,446 @@ export async function renderContracts(container) {
     }
   });
 
+  try {
+    const typesRes = await API.getContractTypes();
+    if (isStale()) return;
+    availableTypes = typesRes.types || [];
+    if (availableTypes.length > 0) {
+      const builtins = availableTypes.filter((t) => t.is_builtin);
+      const plugins = availableTypes.filter((t) => !t.is_builtin && t.contract_type !== "custom" && t.contract_type !== "declarative");
+      let html = `<optgroup label="Built-in Contracts">`;
+      builtins.forEach((t) => {
+        html += `<option value="${escapeHtml(t.contract_type)}">${escapeHtml(t.contract_type)} — ${escapeHtml(t.description || t.class_name)}</option>`;
+      });
+      html += `</optgroup><optgroup label="Custom Rule Builder"><option value="custom" selected>custom — Declarative Rule Builder</option></optgroup>`;
+      if (plugins.length > 0) {
+        html += `<optgroup label="Custom Plugins">`;
+        plugins.forEach((t) => {
+          html += `<option value="${escapeHtml(t.contract_type)}">${escapeHtml(t.contract_type)} — ${escapeHtml(t.description || t.class_name)}</option>`;
+        });
+        html += `</optgroup>`;
+      }
+      typeSelect.innerHTML = html;
+    }
+  } catch (_err) {
+    // Keep default fallback options
+  }
+
+  function renderDynamicFields(type, existing = {}) {
+    const meta = availableTypes.find((t) => t.contract_type === type);
+
+    if (type === "custom" || type === "declarative") {
+      const cap = existing.capability || "forbidden_dependencies";
+      dynamicFields.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div>
+            <label for="rule-custom-capability" style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:4px;">Rule Capability</label>
+            <select id="rule-custom-capability" class="select" style="width:100%;">
+              <option value="forbidden_dependencies" ${cap === "forbidden_dependencies" ? "selected" : ""}>Forbidden Dependencies</option>
+              <option value="allowed_dependencies" ${cap === "allowed_dependencies" ? "selected" : ""}>Allowed Dependencies</option>
+              <option value="max_dependency_limit" ${cap === "max_dependency_limit" ? "selected" : ""}>Max Dependency Limit</option>
+              <option value="naming_convention" ${cap === "naming_convention" ? "selected" : ""}>Naming Convention</option>
+              <option value="module_ownership" ${cap === "module_ownership" ? "selected" : ""}>Module Ownership</option>
+              <option value="restricted_imports" ${cap === "restricted_imports" ? "selected" : ""}>Restricted Imports</option>
+            </select>
+          </div>
+          <div id="custom-capability-subform"></div>
+        </div>
+      `;
+
+      const renderSub = (selectedCap) => {
+        const sub = document.getElementById("custom-capability-subform");
+        if (!sub) return;
+        if (selectedCap === "forbidden_dependencies") {
+          sub.innerHTML = `
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div>
+                <label style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:2px;">Source Patterns</label>
+                <input id="custom-sources" class="input mono" style="width:100%;" value="${escapeHtml((existing.source_modules || []).join(", ") || existing.source_pattern || "")}" placeholder="app.web.*">
+              </div>
+              <div>
+                <label style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:2px;">Forbidden Target Patterns</label>
+                <input id="custom-forbidden" class="input mono" style="width:100%;" value="${escapeHtml((existing.forbidden_modules || []).join(", ") || existing.forbidden_pattern || "")}" placeholder="app.db.*">
+              </div>
+              <div style="display:flex; gap:16px;">
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="custom-allow-indirect" type="checkbox" ${existing.allow_indirect ? "checked" : ""}> Allow Indirect</label>
+                <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="custom-as-packages" type="checkbox" ${existing.as_packages !== false ? "checked" : ""}> As Packages</label>
+              </div>
+            </div>
+          `;
+        } else if (selectedCap === "allowed_dependencies") {
+          sub.innerHTML = `
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <div>
+                <label style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:2px;">Source Patterns</label>
+                <input id="custom-sources" class="input mono" style="width:100%;" value="${escapeHtml((existing.source_modules || []).join(", ") || existing.source_pattern || "")}" placeholder="app.domain.*">
+              </div>
+              <div>
+                <label style="display:block; font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:2px;">Allowed Targets</label>
+                <input id="custom-allowed-targets" class="input mono" style="width:100%;" value="${escapeHtml((existing.allowed_targets || []).join(", "))}" placeholder="app.common.*">
+              </div>
+            </div>
+          `;
+        } else if (selectedCap === "max_dependency_limit") {
+          sub.innerHTML = `
+            <div style="display:grid; grid-template-columns:2fr 1fr 1fr; gap:8px;">
+              <input id="custom-module-pattern" class="input mono" value="${escapeHtml((existing.module_patterns || []).join(", ") || existing.module_pattern || "*")}" placeholder="*">
+              <select id="custom-metric" class="select">
+                <option value="efferent" ${(existing.metric || "efferent") === "efferent" ? "selected" : ""}>Efferent</option>
+                <option value="afferent" ${existing.metric === "afferent" ? "selected" : ""}>Afferent</option>
+                <option value="total" ${existing.metric === "total" ? "selected" : ""}>Total</option>
+              </select>
+              <input id="custom-max-count" class="input mono" type="number" min="0" value="${existing.max_count ?? 5}">
+            </div>
+          `;
+        } else if (selectedCap === "naming_convention") {
+          sub.innerHTML = `
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+              <input id="custom-module-pattern" class="input mono" value="${escapeHtml(existing.module_pattern || "app.*")}" placeholder="Module pattern">
+              <input id="custom-regex" class="input mono" value="${escapeHtml(existing.regex_pattern || "")}" placeholder="Regex pattern">
+              <input id="custom-prefix" class="input mono" value="${escapeHtml(existing.required_prefix || "")}" placeholder="Prefix (optional)">
+              <input id="custom-suffix" class="input mono" value="${escapeHtml(existing.required_suffix || "")}" placeholder="Suffix (optional)">
+            </div>
+          `;
+        } else if (selectedCap === "module_ownership") {
+          const mapStr = Object.entries(existing.ownership_map || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
+          sub.innerHTML = `
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <textarea id="custom-ownership-map" class="textarea mono" placeholder="app.billing.*: billing_team">${escapeHtml(mapStr)}</textarea>
+              <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="custom-disallow-cross" type="checkbox" ${existing.disallow_cross_boundary !== false ? "checked" : ""}> Disallow cross-boundary imports</label>
+            </div>
+          `;
+        } else {
+          sub.innerHTML = `
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <input id="custom-restricted-targets" class="input mono" value="${escapeHtml((existing.restricted_targets || []).join(", "))}" placeholder="Restricted targets (e.g. subprocess, app.legacy.*)">
+              <input id="custom-allowed-importers" class="input mono" value="${escapeHtml((existing.allowed_importers || []).join(", "))}" placeholder="Allowed importers (optional)">
+            </div>
+          `;
+        }
+      };
+
+      renderSub(cap);
+      document.getElementById("rule-custom-capability")?.addEventListener("change", (e) => renderSub(e.target.value));
+      return;
+    }
+
+    if (type === "forbidden") {
+      dynamicFields.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <input id="rule-sources" class="input mono" value="${escapeHtml((existing.source_modules || []).join(", "))}" placeholder="Source modules (comma-separated)">
+          <input id="rule-forbidden" class="input mono" value="${escapeHtml((existing.forbidden_modules || []).join(", "))}" placeholder="Forbidden target modules">
+          <div style="display:flex; gap:16px;">
+            <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="rule-indirect" type="checkbox" ${existing.allow_indirect ? "checked" : ""}> Allow Indirect</label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="rule-as-packages" type="checkbox" ${existing.as_packages !== false ? "checked" : ""}> As Packages</label>
+          </div>
+        </div>
+      `;
+    } else if (type === "layers") {
+      const lVal = (existing.layers || []).map((l) => (Array.isArray(l) ? l.join(", ") : l)).join("\n");
+      dynamicFields.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <textarea id="rule-layers" class="textarea mono" placeholder="web&#10;services&#10;domain">${escapeHtml(lVal)}</textarea>
+          <input id="rule-containers" class="input mono" value="${escapeHtml((existing.containers || []).join(", "))}" placeholder="Container packages (comma-separated)">
+          <div style="display:flex; gap:16px;">
+            <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="rule-closed" type="checkbox" ${existing.closed ? "checked" : ""}> Strict Closed Layers</label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="rule-exhaustive" type="checkbox" ${existing.exhaustive ? "checked" : ""}> Exhaustive</label>
+          </div>
+        </div>
+      `;
+    } else if (type === "independence") {
+      dynamicFields.innerHTML = `<input id="rule-independent-mods" class="input mono" style="width:100%;" value="${escapeHtml((existing.modules || []).join(", "))}" placeholder="Independent modules (comma-separated)">`;
+    } else if (type === "protected") {
+      dynamicFields.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <input id="rule-protected-pkgs" class="input mono" value="${escapeHtml((existing.packages || []).join(", "))}" placeholder="Protected packages">
+          <input id="rule-allowed-importers" class="input mono" value="${escapeHtml((existing.allowed_importers || []).join(", "))}" placeholder="Allowed importers">
+        </div>
+      `;
+    } else if (type === "acyclic_siblings") {
+      dynamicFields.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <input id="rule-parent-pkg" class="input mono" value="${escapeHtml(existing.parent_package || "")}" placeholder="Parent package root">
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="rule-recursive" type="checkbox" ${existing.recursive !== false ? "checked" : ""}> Recursive</label>
+        </div>
+      `;
+    } else if (type === "public_interface") {
+      dynamicFields.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <input id="rule-interface-mod" class="input mono" value="${escapeHtml(existing.module_path || "")}" placeholder="Target module path">
+          <input id="rule-interface-symbols" class="input mono" value="${escapeHtml((existing.public_interface || []).join(", "))}" placeholder="Exported symbols (comma-separated)">
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px;"><input id="rule-interface-exclusive" type="checkbox" ${existing.exclusive !== false ? "checked" : ""}> Exclusive</label>
+        </div>
+      `;
+    } else {
+      const reqFields = meta ? meta.required_fields : [];
+      const optFields = meta ? meta.optional_fields : [];
+      const allFields = [...reqFields, ...optFields];
+      dynamicFields.innerHTML = `
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          ${allFields
+            .map(
+              (f) => `
+            <div>
+              <label style="display:block; font-size:11px; font-weight:600; color:var(--text-muted);">${escapeHtml(f)}</label>
+              <input class="input mono custom-field-input" data-field="${escapeHtml(f)}" style="width:100%;" value="${escapeHtml(existing[f] ?? "")}">
+            </div>
+          `
+            )
+            .join("")}
+          <textarea id="rule-custom-json" class="textarea mono" placeholder='{"extra": "json"}'></textarea>
+        </div>
+      `;
+    }
+  }
+
+  renderDynamicFields(typeSelect.value);
+  typeSelect.addEventListener("change", () => renderDynamicFields(typeSelect.value));
+
+  document.getElementById("btn-toggle-new-contract").addEventListener("click", () => {
+    isEditingInput.value = "false";
+    editorTitle.textContent = "Create Architectural Contract";
+    nameInput.disabled = false;
+    document.getElementById("create-contract-form").reset();
+    typeSelect.value = "custom";
+    renderDynamicFields("custom");
+    openPanel();
+  });
+
   document.getElementById("create-contract-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const name = document.getElementById("contract-name").value.trim();
-    const type = document.getElementById("contract-type").value;
+    const name = nameInput.value.trim();
+    const type = typeSelect.value;
     const severity = document.getElementById("contract-severity").value;
     const description = document.getElementById("contract-desc").value.trim();
-
     const payload = { name, type, severity, description };
 
     if (type === "custom" || type === "declarative") {
       const cap = document.getElementById("rule-custom-capability").value;
       payload.capability = cap;
-
       if (cap === "forbidden_dependencies") {
-        const srcEl = document.getElementById("custom-sources");
-        const tgtEl = document.getElementById("custom-forbidden");
-        const excEl = document.getElementById("custom-exceptions");
-        payload.source_modules = (srcEl ? srcEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-        payload.forbidden_modules = (tgtEl ? tgtEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+        payload.source_modules = (document.getElementById("custom-sources")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+        payload.forbidden_modules = (document.getElementById("custom-forbidden")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
         payload.allow_indirect = document.getElementById("custom-allow-indirect")?.checked ?? false;
         payload.as_packages = document.getElementById("custom-as-packages")?.checked ?? true;
-        if (excEl && excEl.value.trim()) {
-          payload.exceptions = excEl.value.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-        }
       } else if (cap === "allowed_dependencies") {
-        const srcEl = document.getElementById("custom-sources");
-        const tgtEl = document.getElementById("custom-allowed-targets");
-        payload.source_modules = (srcEl ? srcEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-        payload.allowed_targets = (tgtEl ? tgtEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-        payload.as_packages = document.getElementById("custom-as-packages")?.checked ?? true;
+        payload.source_modules = (document.getElementById("custom-sources")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+        payload.allowed_targets = (document.getElementById("custom-allowed-targets")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
       } else if (cap === "max_dependency_limit") {
-        const modEl = document.getElementById("custom-module-pattern");
-        const metricEl = document.getElementById("custom-metric");
-        const maxEl = document.getElementById("custom-max-count");
-        payload.module_pattern = (modEl ? modEl.value : "").trim() || "*";
-        payload.metric = metricEl ? metricEl.value : "efferent";
-        payload.max_count = maxEl ? parseInt(maxEl.value, 10) : 5;
+        payload.module_pattern = document.getElementById("custom-module-pattern")?.value.trim() || "*";
+        payload.metric = document.getElementById("custom-metric")?.value || "efferent";
+        payload.max_count = parseInt(document.getElementById("custom-max-count")?.value || "5", 10);
       } else if (cap === "naming_convention") {
-        const modEl = document.getElementById("custom-module-pattern");
-        const pfxEl = document.getElementById("custom-prefix");
-        const sfxEl = document.getElementById("custom-suffix");
-        const regEl = document.getElementById("custom-regex");
-        payload.module_pattern = (modEl ? modEl.value : "").trim() || "*";
-        if (pfxEl && pfxEl.value.trim()) payload.required_prefix = pfxEl.value.trim();
-        if (sfxEl && sfxEl.value.trim()) payload.required_suffix = sfxEl.value.trim();
-        if (regEl && regEl.value.trim()) payload.regex_pattern = regEl.value.trim();
+        payload.module_pattern = document.getElementById("custom-module-pattern")?.value.trim() || "*";
+        const p = document.getElementById("custom-prefix")?.value.trim();
+        const s = document.getElementById("custom-suffix")?.value.trim();
+        const r = document.getElementById("custom-regex")?.value.trim();
+        if (p) payload.required_prefix = p;
+        if (s) payload.required_suffix = s;
+        if (r) payload.regex_pattern = r;
       } else if (cap === "module_ownership") {
-        const mapEl = document.getElementById("custom-ownership-map");
-        const crossEl = document.getElementById("custom-allowed-cross");
-        const mapLines = (mapEl ? mapEl.value : "").split("\n").map(s => s.trim()).filter(Boolean);
         const mapObj = {};
-        for (const line of mapLines) {
+        (document.getElementById("custom-ownership-map")?.value || "").split("\n").forEach((line) => {
           if (line.includes(":")) {
-            const [p, o] = line.split(":", 2);
-            mapObj[p.trim()] = o.trim();
+            const [k, v] = line.split(":", 2);
+            mapObj[k.trim()] = v.trim();
           }
-        }
+        });
         payload.ownership_map = mapObj;
         payload.disallow_cross_boundary = document.getElementById("custom-disallow-cross")?.checked ?? true;
-        if (crossEl && crossEl.value.trim()) {
-          payload.allowed_cross_boundary = crossEl.value.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-        }
-      } else if (cap === "restricted_imports") {
-        const tgtEl = document.getElementById("custom-restricted-targets");
-        const impEl = document.getElementById("custom-allowed-importers");
-        payload.restricted_targets = (tgtEl ? tgtEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-        if (impEl && impEl.value.trim()) {
-          payload.allowed_importers = impEl.value.split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-        }
-        payload.as_packages = document.getElementById("custom-as-packages")?.checked ?? true;
+      } else {
+        payload.restricted_targets = (document.getElementById("custom-restricted-targets")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+        payload.allowed_importers = (document.getElementById("custom-allowed-importers")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
       }
     } else if (type === "forbidden") {
-      const srcEl = document.getElementById("rule-sources");
-      const tgtEl = document.getElementById("rule-forbidden");
-      const srcList = (srcEl ? srcEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-      payload.source_modules = srcList.length > 0 ? srcList : ["*"];
-      payload.forbidden_modules = (tgtEl ? tgtEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-      const indEl = document.getElementById("rule-indirect");
-      payload.allow_indirect = indEl ? indEl.checked : false;
-      const pkgEl = document.getElementById("rule-as-packages");
-      payload.as_packages = pkgEl ? pkgEl.checked : true;
+      payload.source_modules = (document.getElementById("rule-sources")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+      if (payload.source_modules.length === 0) payload.source_modules = ["*"];
+      payload.forbidden_modules = (document.getElementById("rule-forbidden")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+      payload.allow_indirect = document.getElementById("rule-indirect")?.checked ?? false;
+      payload.as_packages = document.getElementById("rule-as-packages")?.checked ?? true;
     } else if (type === "layers") {
-      const layersEl = document.getElementById("rule-layers");
-      const layerList = (layersEl ? layersEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-      payload.layers = layerList.length > 0 ? layerList : ["domain", "data"];
-      const containersStr = (document.getElementById("rule-containers")?.value || "").trim();
-      if (containersStr) {
-        payload.containers = containersStr.split(",").map(s => s.trim()).filter(Boolean);
-      }
+      payload.layers = (document.getElementById("rule-layers")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+      if (payload.layers.length === 0) payload.layers = ["domain", "data"];
+      const containers = (document.getElementById("rule-containers")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+      if (containers.length) payload.containers = containers;
       payload.closed = document.getElementById("rule-closed")?.checked || false;
       payload.exhaustive = document.getElementById("rule-exhaustive")?.checked || false;
     } else if (type === "independence") {
-      const indModsEl = document.getElementById("rule-independent-mods");
-      const modL = (indModsEl ? indModsEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-      payload.modules = modL.length > 0 ? modL : ["app.a", "app.b"];
+      payload.modules = (document.getElementById("rule-independent-mods")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
     } else if (type === "protected") {
-      const pkgsEl = document.getElementById("rule-protected-pkgs");
-      const impEl = document.getElementById("rule-allowed-importers");
-      const pL = (pkgsEl ? pkgsEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-      const iL = (impEl ? impEl.value : "").split(/[\n,]/).map(s => s.trim()).filter(Boolean);
-      payload.packages = pL.length > 0 ? pL : ["app.internal"];
-      payload.allowed_importers = iL.length > 0 ? iL : ["app.services"];
+      payload.packages = (document.getElementById("rule-protected-pkgs")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+      payload.allowed_importers = (document.getElementById("rule-allowed-importers")?.value || "").split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
     } else if (type === "acyclic_siblings") {
-      const pPkgEl = document.getElementById("rule-parent-pkg");
-      payload.parent_package = (pPkgEl?.value || "").trim() || "app";
+      payload.parent_package = document.getElementById("rule-parent-pkg")?.value.trim() || "app";
       payload.recursive = document.getElementById("rule-recursive")?.checked ?? true;
     } else if (type === "public_interface") {
-      payload.module_path = (document.getElementById("rule-interface-mod")?.value || "").trim();
-      const ifaceStr = document.getElementById("rule-interface-symbols")?.value || "";
-      payload.public_interface = ifaceStr.split(",").map(s => s.trim()).filter(Boolean);
+      payload.module_path = document.getElementById("rule-interface-mod")?.value.trim() || "";
+      payload.public_interface = (document.getElementById("rule-interface-symbols")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
       payload.exclusive = document.getElementById("rule-interface-exclusive")?.checked ?? true;
-    } else {
-      // Custom Plugin Contract Dynamic Configuration
-      const customInputs = dynamicFields.querySelectorAll(".custom-field-input");
-      customInputs.forEach(input => {
-        const fieldName = input.getAttribute("data-field");
-        let val = input.value.trim();
-        if (val === "true") val = true;
-        else if (val === "false") val = false;
-        else if (!isNaN(val) && val !== "") val = Number(val);
-        payload[fieldName] = val;
-      });
-
-      const extraJsonEl = document.getElementById("rule-custom-json");
-      if (extraJsonEl && extraJsonEl.value.trim()) {
-        try {
-          const parsed = JSON.parse(extraJsonEl.value.trim());
-          Object.assign(payload, parsed);
-        } catch (err) {
-          alert(`Invalid JSON in Additional Parameters: ${err.message}`);
-          return;
-        }
-      }
     }
 
     try {
       if (isEditingInput.value === "true") {
         await API.updateContract(name, payload);
+        showToast("Contract updated", `Saved updates to ${name}.`, "pass");
       } else {
         await API.createContract(payload);
+        showToast("Contract created", `Persisted ${name} to buttress.toml.`, "pass");
       }
-      panel.style.display = "none";
-      document.getElementById("create-contract-form").reset();
+      store.invalidateCache(["contracts", "check", "project"]);
+      closePanel();
       await loadContracts();
     } catch (err) {
-      alert(`Failed to save contract: ${err.message}`);
+      showToast("Save failed", err.message, "err");
     }
   });
 
   document.getElementById("btn-audit-contracts").addEventListener("click", async () => {
     const auditPanel = document.getElementById("contracts-audit-panel");
     auditPanel.style.display = "block";
-    auditPanel.innerHTML = `<div class="panel" style="padding: var(--space-3); font-size: 12px; color: var(--color-text-muted);">Auditing contracts...</div>`;
+    auditPanel.innerHTML = `<div class="panel panel-body text-muted">Auditing contract consistency…</div>`;
     try {
       const audit = await API.auditContracts();
-      const staleCount = (audit.stale_suppressions || []).length;
       auditPanel.innerHTML = `
-        <div class="panel" style="padding: var(--space-4);">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-2);">
-            <span style="font-weight: 600; font-size: 13px;">Contract Audit (${audit.total_contracts} active)</span>
-            <span class="status-indicator ${audit.healthy ? "pass" : "warn"}"><span class="status-dot"></span> ${audit.healthy ? "Healthy" : "Warnings Found"}</span>
+        <div class="panel panel-body">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span class="panel-title">Contract Consistency Audit (${audit.total_contracts} active)</span>
+            <span class="status-indicator ${audit.healthy ? "pass" : "warn"}"><span class="status-dot"></span>${audit.healthy ? "Healthy" : "Attention Needed"}</span>
           </div>
-          ${audit.conflicts.length > 0 ? `<div style="font-size: 12px; color: var(--color-err); margin-top: 6px;">Conflicts: ${audit.conflicts.map(c => escapeHtml(c)).join(" | ")}</div>` : ""}
-          ${audit.ineffective.length > 0 ? `<div style="font-size: 12px; color: #D97706; margin-top: 6px;">Ineffective rules: ${audit.ineffective.map(w => escapeHtml(w)).join(" | ")}</div>` : ""}
-          ${staleCount > 0 ? `<div style="font-size: 12px; color: #D97706; margin-top: 6px;">Stale inline ignores: ${staleCount}</div>` : ""}
-          ${audit.healthy ? `<div style="font-size: 12px; color: var(--color-text-secondary);">No conflicting, ineffective, or stale rules detected.</div>` : ""}
+          ${audit.conflicts?.length ? `<div class="text-err">Conflicts: ${audit.conflicts.map(escapeHtml).join(" | ")}</div>` : ""}
+          ${audit.ineffective?.length ? `<div class="text-warn">Ineffective: ${audit.ineffective.map(escapeHtml).join(" | ")}</div>` : ""}
+          ${(audit.stale_suppressions || []).length ? `<div class="text-warn">Stale inline suppressions: ${audit.stale_suppressions.length}</div>` : ""}
+          ${audit.healthy ? `<div class="text-secondary">No contradicting rules, ineffective declarations, or stale suppressions found.</div>` : ""}
         </div>
       `;
-    } catch (e) {
-      auditPanel.innerHTML = `<div class="panel" style="padding: var(--space-3); color: var(--color-err); font-size: 12px;">Audit failed: ${escapeHtml(e.message)}</div>`;
+    } catch (err) {
+      auditPanel.innerHTML = `<div class="panel panel-body text-err">${escapeHtml(err.message)}</div>`;
     }
   });
 
   document.getElementById("btn-run-check").addEventListener("click", async () => {
-    const btn = document.getElementById("btn-run-check");
-    btn.textContent = "Checking...";
     try {
-      const res = await API.runCheck();
-      alert(`Architecture Check Result: ${res.passed ? "PASSED (0 violations)" : "FAILED (" + res.active_count + " violations)"}`);
-    } catch (e) {
-      alert(`Check failed: ${e.message}`);
-    } finally {
-      btn.textContent = "Run Architecture Check";
+      const res = await store.ensureCheck(true);
+      showToast(
+        res.passed ? "Check passed" : "Violations detected",
+        res.passed ? "0 active policy violations." : `${res.active_count} active violations found.`,
+        res.passed ? "pass" : "err"
+      );
+    } catch (err) {
+      showToast("Check failed", err.message, "err");
     }
   });
 
-  window.editContractItem = (contractName) => {
-    const c = loadedContracts.find(item => item.name === contractName);
-    if (!c) return;
+  function renderTable() {
+    const listEl = document.getElementById("contracts-list");
+    const q = document.getElementById("contract-search-input").value.trim().toLowerCase();
 
-    isEditingInput.value = "true";
-    editorTitle.textContent = `Edit Contract: ${c.name}`;
-    document.getElementById("contract-name").value = c.name;
-    document.getElementById("contract-name").disabled = true;
-    document.getElementById("contract-type").value = c.type;
-    document.getElementById("contract-severity").value = c.severity || "error";
-    document.getElementById("contract-desc").value = c.description || "";
+    const filtered = loadedContracts.filter((c) => {
+      const isCustom = c.type === "custom" || c.type === "declarative";
+      const isBuiltin = BUILTIN_TYPES.has(c.type);
+      const isPlugin = !isCustom && !isBuiltin;
+      if (activeCategory === "builtin" && !isBuiltin) return false;
+      if (activeCategory === "custom" && !isCustom) return false;
+      if (activeCategory === "plugins" && !isPlugin) return false;
+      if (q && !(c.name || "").toLowerCase().includes(q) && !(c.type || "").toLowerCase().includes(q)) return false;
+      return true;
+    });
 
-    renderDynamicFields(c.type, c);
-    panel.style.display = "block";
-    panel.scrollIntoView({ behavior: "smooth" });
-  };
-
-  window.duplicateContractItem = (contractName) => {
-    const c = loadedContracts.find(item => item.name === contractName);
-    if (!c) return;
-
-    isEditingInput.value = "false";
-    editorTitle.textContent = `Duplicate Contract: ${c.name}`;
-    document.getElementById("contract-name").value = `${c.name}Copy`;
-    document.getElementById("contract-name").disabled = false;
-    document.getElementById("contract-type").value = c.type;
-    document.getElementById("contract-severity").value = c.severity || "error";
-    document.getElementById("contract-desc").value = c.description || "";
-
-    renderDynamicFields(c.type, c);
-    panel.style.display = "block";
-    panel.scrollIntoView({ behavior: "smooth" });
-  };
-
-  window.deleteContractItem = async (contractName) => {
-    if (!confirm(`Are you sure you want to permanently delete contract '${contractName}' from buttress.toml?`)) {
+    if (filtered.length === 0) {
+      listEl.innerHTML = emptyStateHtml("No Matching Contracts", "Adjust your category tab or add a new architectural rule.");
       return;
     }
-    try {
-      await API.deleteContract(contractName);
-      await loadContracts();
-    } catch (err) {
-      alert(`Failed to delete contract: ${err.message}`);
-    }
-  };
+
+    listEl.innerHTML = `
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Type</th>
+              <th scope="col">Severity</th>
+              <th scope="col">Definition</th>
+              <th scope="col" style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered
+              .map(
+                (c) => `
+              <tr>
+                <td>
+                  <div class="mono text-strong" style="font-weight:600;">${escapeHtml(c.name)}</div>
+                  <div class="text-muted" style="font-size:11.5px;">${escapeHtml(c.description || "Enforced boundary rule")}</div>
+                </td>
+                <td class="mono text-secondary">${escapeHtml(c.type)}</td>
+                <td>${severityDotHtml(c.severity || "error")}</td>
+                <td class="mono text-secondary" style="font-size:11.5px;">${escapeHtml(summarizeContract(c))}</td>
+                <td style="text-align:right; white-space:nowrap;">
+                  <button class="btn btn-secondary btn-sm btn-edit-c" data-name="${escapeHtml(c.name)}" type="button">Edit</button>
+                  <button class="btn btn-danger-outline btn-sm btn-del-c" data-name="${escapeHtml(c.name)}" type="button">Delete</button>
+                </td>
+              </tr>
+            `
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    listEl.querySelectorAll(".btn-edit-c").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const c = loadedContracts.find((item) => item.name === btn.getAttribute("data-name"));
+        if (!c) return;
+        isEditingInput.value = "true";
+        editorTitle.textContent = `Edit Contract: ${c.name}`;
+        nameInput.value = c.name;
+        nameInput.disabled = true;
+        typeSelect.value = c.type;
+        document.getElementById("contract-severity").value = c.severity || "error";
+        document.getElementById("contract-desc").value = c.description || "";
+        renderDynamicFields(c.type, c);
+        openPanel();
+      });
+    });
+
+    listEl.querySelectorAll(".btn-del-c").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const name = btn.getAttribute("data-name");
+        const ok = await openConfirmModal({
+          title: "Delete Contract",
+          bodyHtml: `Permanently delete architectural contract <code class="mono">${escapeHtml(name)}</code> from <code>buttress.toml</code>?`,
+          confirmLabel: "Delete Contract",
+          dangerous: true,
+        });
+        if (!ok) return;
+        try {
+          await API.deleteContract(name);
+          store.invalidateCache(["contracts", "check", "project"]);
+          showToast("Contract deleted", `Removed ${name}.`, "pass");
+          await loadContracts();
+        } catch (err) {
+          showToast("Delete failed", err.message, "err");
+        }
+      });
+    });
+  }
 
   async function loadContracts() {
-    const listContainer = document.getElementById("contracts-list");
-    try {
-      const res = await API.getContracts();
-      loadedContracts = res.contracts || [];
-
-      if (loadedContracts.length === 0) {
-        listContainer.innerHTML = `
-          <div class="panel empty-state" style="padding: var(--space-6); text-align: center;">
-            <div class="empty-state-title" style="font-weight: 600; font-size: 14px; margin-bottom: 6px;">No Architectural Contracts Configured</div>
-            <p class="empty-state-desc" style="font-size: 12px; color: var(--color-text-muted); max-width: 500px; margin: 0 auto;">No boundary rules are currently defined in buttress.toml. Click 'New Contract' above to enforce layer hierarchies, forbidden dependencies, declarative custom rules, or plugin contracts.</p>
-          </div>
-        `;
-        return;
-      }
-
-      listContainer.innerHTML = loadedContracts.map(c => {
-        const typeMeta = availableTypes.find(t => t.contract_type === c.type);
-        const isCustomBuilder = c.type === "custom" || c.type === "declarative";
-        const isBuiltin = typeMeta ? typeMeta.is_builtin : ["forbidden", "layers", "independence", "protected", "acyclic_siblings", "module_policy", "public_interface"].includes(c.type);
-
-        let detailsHtml = "";
-        if (isCustomBuilder) {
-          const cap = c.capability || "forbidden_dependencies";
-          if (cap === "forbidden_dependencies") {
-            const src = (c.source_modules || []).join(", ") || c.source_pattern || "*";
-            const tgt = (c.forbidden_modules || []).join(", ") || c.forbidden_pattern || "*";
-            detailsHtml = `<div class="mono text-[11px] text-[#71717A]"><span style="color: #7E22CE; font-weight: 600;">[Forbidden Dependencies]</span> <span style="color: var(--color-warning, #D97706);">${src}</span> &rarr; <span style="color: var(--color-err, #DC2626);">${tgt}</span> (indirect=${c.allow_indirect ?? false})</div>`;
-          } else if (cap === "allowed_dependencies") {
-            const src = (c.source_modules || []).join(", ") || c.source_pattern || "*";
-            const allowed = (c.allowed_targets || []).join(", ");
-            detailsHtml = `<div class="mono text-[11px] text-[#71717A]"><span style="color: #7E22CE; font-weight: 600;">[Allowed Dependencies]</span> ${src} only allowed to depend on: <span style="color: #16A34A;">${allowed}</span></div>`;
-          } else if (cap === "max_dependency_limit") {
-            detailsHtml = `<div class="mono text-[11px] text-[#71717A]"><span style="color: #7E22CE; font-weight: 600;">[Max Dependencies]</span> Pattern: ${c.module_pattern || "*"} | Metric: ${c.metric || "efferent"} | Max: <b>${c.max_count ?? 5}</b></div>`;
-          } else if (cap === "naming_convention") {
-            const rules = [];
-            if (c.required_prefix) rules.push(`prefix="${c.required_prefix}"`);
-            if (c.required_suffix) rules.push(`suffix="${c.required_suffix}"`);
-            if (c.regex_pattern) rules.push(`regex="${c.regex_pattern}"`);
-            detailsHtml = `<div class="mono text-[11px] text-[#71717A]"><span style="color: #7E22CE; font-weight: 600;">[Naming Convention]</span> Pattern: ${c.module_pattern || "*"} | Standards: ${rules.join(", ") || "none"}</div>`;
-          } else if (cap === "module_ownership") {
-            const count = Object.keys(c.ownership_map || {}).length;
-            detailsHtml = `<div class="mono text-[11px] text-[#71717A]"><span style="color: #7E22CE; font-weight: 600;">[Module Ownership]</span> ${count} team boundary rules | Cross-boundary: ${c.disallow_cross_boundary !== false ? "Restricted" : "Permitted"}</div>`;
-          } else if (cap === "restricted_imports") {
-            detailsHtml = `<div class="mono text-[11px] text-[#71717A]"><span style="color: #7E22CE; font-weight: 600;">[Restricted Imports]</span> Restricted: ${(c.restricted_targets || []).join(", ")} | Allowed: ${(c.allowed_importers || []).join(", ") || "(none)"}</div>`;
-          }
-        } else if (c.type === "forbidden") {
-          const src = (c.source_modules || []).join(", ") || "*";
-          const tgt = (c.forbidden_modules || []).join(", ") || "*";
-          detailsHtml = `<div class="mono text-[11px] text-[#71717A]"><span style="color: var(--color-warning, #D97706);">${src}</span> &rarr; <span style="color: var(--color-err, #DC2626);">${tgt}</span> (as_packages=${c.as_packages ?? false})</div>`;
-        } else if (c.type === "layers") {
-          const lStr = (c.layers || []).join(" &rarr; ");
-          detailsHtml = `<div class="mono text-[11px] text-[#71717A]">${lStr} ${c.closed ? "<span style='color: #4F46E5;'>[Closed]</span>" : ""} ${c.containers ? "(containers=" + c.containers.join(", ") + ")" : ""}</div>`;
-        } else if (c.type === "independence") {
-          detailsHtml = `<div class="mono text-[11px] text-[#71717A]">Modules: ${(c.modules || []).join(" &bull; ")}</div>`;
-        } else if (c.type === "protected") {
-          detailsHtml = `<div class="mono text-[11px] text-[#71717A]">Protected: ${(c.packages || []).join(", ")} | Importers: ${(c.allowed_importers || []).join(", ")}</div>`;
-        } else if (c.type === "acyclic_siblings") {
-          detailsHtml = `<div class="mono text-[11px] text-[#71717A]">Parent: ${c.parent_package} (Recursive: ${c.recursive ?? true})</div>`;
-        } else if (c.type === "public_interface") {
-          detailsHtml = `<div class="mono text-[11px] text-[#71717A]">Module: ${c.module_path} | Interface: ${(c.public_interface || []).join(", ")}</div>`;
-        } else {
-          // Custom plugin details display
-          const customKeys = Object.keys(c).filter(k => !["name", "type", "description", "severity"].includes(k));
-          const customParams = customKeys.map(k => `${k}=${JSON.stringify(c[k])}`).join(", ");
-          detailsHtml = `<div class="mono text-[11px] text-[#71717A]"><span style="color: #7E22CE; font-weight: 500;">Parameters:</span> ${customParams || "(default settings)"}</div>`;
-        }
-
-        let typeBadge;
-        if (isCustomBuilder) {
-          typeBadge = `<span style="font-size: 10px; font-weight: 700; text-transform: uppercase; background: #FAF5FF; color: #7E22CE; padding: 2px 6px; border-radius: 4px; border: 1px solid #D8B4FE;">CUSTOM: ${c.capability || 'DECLARATIVE'}</span>`;
-        } else if (isBuiltin) {
-          typeBadge = `<span style="font-size: 10px; font-weight: 500; text-transform: uppercase; background: #EEF2FF; color: #4F46E5; padding: 2px 6px; border-radius: 4px;">${c.type}</span>`;
-        } else {
-          typeBadge = `<span style="font-size: 10px; font-weight: 600; text-transform: uppercase; background: #F3E8FF; color: #7E22CE; padding: 2px 6px; border-radius: 4px; border: 1px solid #D8B4FE;">PLUGIN: ${c.type}</span>`;
-        }
-
-        return `
-          <div class="panel" style="padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); border: 1px solid var(--color-border); background: var(--color-surface);">
-            <div style="display: flex; align-items: center; justify-content: space-between;">
-              <div style="display: flex; align-items: center; gap: var(--space-2);">
-                <span class="mono font-semibold text-sm text-[#09090B]">${escapeHtml(c.name)}</span>
-                <span class="status-indicator pass" style="font-size: 11px;">
-                  <span class="status-dot"></span> Active
-                </span>
-                ${typeBadge}
-                <span style="font-size: 10px; font-weight: 500; text-transform: uppercase; background: ${c.severity === 'warning' ? '#FEF3C7; color: #D97706' : '#FEE2E2; color: #DC2626'}; padding: 2px 6px; border-radius: 4px;">${escapeHtml(c.severity || 'error')}</span>
-              </div>
-              <div style="display: flex; gap: var(--space-2);">
-                <button class="btn btn-secondary btn-sm btn-edit-contract" data-contract-name="${escapeHtml(c.name)}">Edit</button>
-                <button class="btn btn-secondary btn-sm btn-dup-contract" data-contract-name="${escapeHtml(c.name)}">Duplicate</button>
-                <button class="btn btn-secondary btn-sm btn-del-contract" data-contract-name="${escapeHtml(c.name)}" style="color: var(--color-err);">Delete</button>
-              </div>
-            </div>
-            ${detailsHtml}
-            <div style="font-size: 12px; color: var(--color-text-secondary);">${escapeHtml(c.description || "Enforcing architectural isolation rules.")}</div>
-          </div>
-        `;
-      }).join("");
-
-      listContainer.querySelectorAll(".btn-edit-contract").forEach(btn => {
-        btn.addEventListener("click", () => window.editContractItem(btn.getAttribute("data-contract-name")));
-      });
-      listContainer.querySelectorAll(".btn-dup-contract").forEach(btn => {
-        btn.addEventListener("click", () => window.duplicateContractItem(btn.getAttribute("data-contract-name")));
-      });
-      listContainer.querySelectorAll(".btn-del-contract").forEach(btn => {
-        btn.addEventListener("click", () => window.deleteContractItem(btn.getAttribute("data-contract-name")));
-      });
-    } catch (err) {
-      listContainer.innerHTML = `<div style="color: var(--color-err); font-size: 12px;">Failed to load contracts: ${escapeHtml(err.message)}</div>`;
-    }
+    const res = await store.ensureContracts(true);
+    if (isStale()) return;
+    loadedContracts = res.contracts || [];
+    renderTable();
   }
+
+  container.querySelectorAll("[data-contract-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeCategory = btn.getAttribute("data-contract-tab");
+      container.querySelectorAll("[data-contract-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderTable();
+    });
+  });
+  document.getElementById("contract-search-input").addEventListener("input", renderTable);
 
   await loadContracts();
 }

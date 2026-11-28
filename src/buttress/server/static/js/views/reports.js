@@ -1,48 +1,106 @@
 /**
- * Reports & Exports View Controller
+ * Reports & Exports View — JSON, SARIF, Graphviz DOT, Mermaid & Plain Export Preview + Download.
  */
-import { API } from "../api.js";
+import { API } from "../core/api.js";
+import { store } from "../core/state.js";
+import { copyToClipboard, escapeHtml } from "../core/dom.js";
 
-export async function renderReports(container) {
+const FORMATS = [
+  { id: "json", label: "JSON", ext: "json", desc: "Structured evaluation, modules, contracts, and violations payload." },
+  { id: "sarif", label: "SARIF 2.1", ext: "sarif.json", desc: "Static Analysis Results Interchange Format for GitHub / IDE ingestion." },
+  { id: "dot", label: "Graphviz DOT", ext: "dot", desc: "Directed graph source for dot/graphviz diagram rendering." },
+  { id: "mermaid", label: "Mermaid", ext: "mmd", desc: "Markdown-embeddable flowchart graph representation." },
+  { id: "plain", label: "Plain Text", ext: "txt", desc: "Concise terminal diagnostic report." },
+];
+
+export async function renderReports(container, { isStale }) {
   container.innerHTML = `
-    <div class="page-header">
-      <h1 class="page-title">Reports & Architecture Exports</h1>
-      <p class="page-description">Generate standard machine-readable SARIF static analysis reports, JSON snapshots, DOT graphs, and Mermaid diagrams.</p>
+    <div class="page-header-bar">
+      <div>
+        <h1 class="page-title">Reports &amp; Exports</h1>
+        <p class="page-subtitle">Generate machine-readable CI artifacts and architecture graph exports from real workspace telemetry.</p>
+      </div>
     </div>
 
-    <div class="metric-grid">
-      <div class="panel p-4 flex flex-col justify-between gap-3">
-        <div>
-          <div class="mono font-semibold text-sm text-primary">OASIS SARIF 2.1.0</div>
-          <p class="text-xs text-secondary mt-1">Standard static analysis results format for GitHub Code Scanning, SonarQube, and CI/CD security dashboards.</p>
-        </div>
-        <a href="${API.getReportExportUrl("sarif")}" download="buttress-report.sarif" class="btn btn-secondary w-full text-center">Export SARIF</a>
+    <div class="panel">
+      <div class="panel-header">
+        <span class="panel-title">Available Formats</span>
+        <span class="panel-meta" id="rep-summary-meta">Loading…</span>
       </div>
-
-      <div class="panel p-4 flex flex-col justify-between gap-3">
-        <div>
-          <div class="mono font-semibold text-sm text-primary">Structured JSON</div>
-          <p class="text-xs text-secondary mt-1">Complete machine-readable JSON object containing findings, summaries, execution timestamps, and rule metrics.</p>
-        </div>
-        <a href="${API.getReportExportUrl("json")}" download="buttress-report.json" class="btn btn-secondary w-full text-center">Export JSON</a>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Format</th>
+              <th scope="col">Purpose</th>
+              <th scope="col" style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${FORMATS.map(
+              (f) => `
+              <tr data-fmt-row="${f.id}">
+                <td class="mono text-strong" style="font-weight:600;">${escapeHtml(f.label)}</td>
+                <td class="text-secondary">${escapeHtml(f.desc)}</td>
+                <td style="text-align:right; white-space:nowrap;">
+                  <button class="btn btn-secondary btn-sm btn-preview-report" data-fmt="${f.id}" type="button">Preview</button>
+                  <a class="btn btn-primary btn-sm" href="/api/v1/reports/export?format=${f.id}" download="buttress-report.${f.ext}" style="margin-left:6px;">Download</a>
+                </td>
+              </tr>
+            `
+            ).join("")}
+          </tbody>
+        </table>
       </div>
+    </div>
 
-      <div class="panel p-4 flex flex-col justify-between gap-3">
-        <div>
-          <div class="mono font-semibold text-sm text-primary">Graphviz DOT</div>
-          <p class="text-xs text-secondary mt-1">Full dependency graph encoded as a Graphviz digraph with package subgraph clusters and edge weights.</p>
-        </div>
-        <a href="${API.getReportExportUrl("dot")}" download="buttress-graph.dot" class="btn btn-secondary w-full text-center">Export DOT</a>
+    <div class="panel">
+      <div class="panel-header">
+        <span class="panel-title" id="rep-preview-title">Live Output Preview (JSON)</span>
+        <button id="btn-copy-report" class="btn btn-secondary btn-sm" type="button">Copy Output</button>
       </div>
-
-      <div class="panel p-4 flex flex-col justify-between gap-3">
-        <div>
-          <div class="mono font-semibold text-sm text-primary">Mermaid Diagram</div>
-          <p class="text-xs text-secondary mt-1">GitHub Flavored Markdown compatible flowchart syntax for documentation and pull request visual diffs.</p>
-        </div>
-        <a href="${API.getReportExportUrl("mermaid")}" download="buttress-graph.mmd" class="btn btn-secondary w-full text-center">Export Mermaid</a>
+      <div class="panel-body">
+        <pre id="report-preview-code" class="code-preview-box">Loading export output…</pre>
       </div>
     </div>
   `;
-}
 
+  let currentOutput = "";
+
+  async function loadPreview(fmt) {
+    const pre = document.getElementById("report-preview-code");
+    const title = document.getElementById("rep-preview-title");
+    const meta = FORMATS.find((f) => f.id === fmt) || FORMATS[0];
+    title.textContent = `Live Output Preview (${meta.label})`;
+    pre.textContent = "Generating report output…";
+
+    container.querySelectorAll("tr[data-fmt-row]").forEach((row) => {
+      row.classList.toggle("row-selected", row.getAttribute("data-fmt-row") === fmt);
+    });
+
+    try {
+      const payload = await API.exportReport(fmt);
+      if (isStale()) return;
+      currentOutput = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
+      pre.textContent = currentOutput;
+    } catch (err) {
+      pre.textContent = `Error exporting ${fmt}: ${err.message}`;
+    }
+  }
+
+  const project = await store.ensureProject();
+  if (!isStale() && project) {
+    document.getElementById("rep-summary-meta").textContent =
+      `${project.total_modules} modules · ${project.total_edges} edges · ${project.total_contracts} contracts`;
+  }
+
+  container.querySelectorAll(".btn-preview-report").forEach((btn) => {
+    btn.addEventListener("click", () => loadPreview(btn.getAttribute("data-fmt")));
+  });
+
+  document.getElementById("btn-copy-report").addEventListener("click", () => {
+    if (currentOutput) copyToClipboard(currentOutput, "Report output copied");
+  });
+
+  await loadPreview("json");
+}

@@ -3,135 +3,198 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Buttress — Visual Architecture Platform</title>
+  <title>Buttress — Architecture Governance</title>
   <link rel="stylesheet" href="/css/reset.css">
   <link rel="stylesheet" href="/css/tokens.css">
   <link rel="stylesheet" href="/css/layout.css">
   <link rel="stylesheet" href="/css/components.css">
   <link rel="stylesheet" href="/css/graph.css">
+  <link rel="stylesheet" href="/css/diff.css">
 </head>
 <body>
-
-  <!-- Top Navigation Bar -->
-  <header class="topbar">
-    <div class="topbar-left">
-      <button id="btn-mobile-menu" class="btn btn-secondary btn-sm mobile-only" aria-label="Toggle navigation menu">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-      </button>
-      <div class="brand-title">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 22h16"></path>
-          <path d="M7 22V4a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v18"></path>
-          <path d="M12 2v20"></path>
-          <path d="M7 10h10"></path>
-          <path d="M7 16h10"></path>
-        </svg>
-        <span>Buttress</span>
-      </div>
-      <div class="topbar-divider" style="height: 16px; width: 1px; background-color: var(--color-border-default);"></div>
-      <div class="workspace-breadcrumb">
-        <span>Project:</span>
-        <span id="project-name-display" class="workspace-tag mono font-medium">Loading...</span>
-        <span id="project-root-display" class="mono text-[11px] text-[#71717A]"></span>
-      </div>
-    </div>
-
-    <div class="topbar-right">
-      <div class="status-indicator pass" style="margin-right: 8px;">
-        <span class="status-dot"></span>
-        <span class="font-medium">Engine Active</span>
-      </div>
-      <button id="btn-global-scan" class="btn btn-primary" title="Re-scan project source files (Shortcut: R)">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
-        <span>Re-scan</span>
-      </button>
-    </div>
-  </header>
-
-  <!-- Application Body: Sidebar + Workspace + Inspector -->
-  <div class="app-container">
+  <div class="app-shell">
+    <!-- Mobile Sidebar Overlay -->
+    <div id="mobile-nav-overlay" class="mobile-overlay" aria-hidden="true"></div>
 
     <!-- Left Navigation Sidebar -->
-    <nav class="sidebar" aria-label="Main Navigation">
-      <div>
-        <div class="nav-group-title">Analysis</div>
-        <button class="nav-item active" data-view="overview">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
-          <span>Overview</span>
-        </button>
-        <button class="nav-item" data-view="architecture">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/></svg>
-          <span>Architecture Graph</span>
-        </button>
-        <button class="nav-item" data-view="dependencies">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-          <span>Dependencies</span>
-        </button>
-        <button class="nav-item" data-view="contracts">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-          <span>Contracts & Policies</span>
-        </button>
-        <button class="nav-item" data-view="violations">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
-          <span>Violations</span>
-        </button>
-
-        <div class="nav-group-title" style="margin-top: var(--space-3);">Evolution</div>
-        <button class="nav-item" data-view="impact">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          <span>Test Impact</span>
-        </button>
-        <button class="nav-item" data-view="baselines">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-          <span>Baselines & Drift</span>
-        </button>
-        <button class="nav-item" data-view="reports">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-          <span>Reports & Exports</span>
-        </button>
-
-        <div class="nav-group-title" style="margin-top: var(--space-3);">Governance</div>
-        <button class="nav-item" data-view="health">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-          <span>Health Metrics</span>
-        </button>
-        <button class="nav-item" data-view="remediation">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" x2="12" y1="9" y2="13"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
-          <span>Remediation & Sync</span>
-        </button>
-        <button class="nav-item" data-view="settings">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>Project Settings</span>
-        </button>
-      </div>
-
-      <div style="padding: var(--space-3) var(--space-4); border-top: 1px solid var(--color-border-default); font-size: 11px; color: var(--color-text-muted);">
-        <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
-          <span>Engine:</span>
-          <span class="mono text-[#09090B] font-medium">Local Ready</span>
+    <aside id="app-sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-top">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.5" y="2.5" width="6" height="6" rx="1"></rect>
+              <rect x="11.5" y="2.5" width="6" height="6" rx="1"></rect>
+              <rect x="7" y="11.5" width="6" height="6" rx="1"></rect>
+              <path d="M5.5 8.5v1.5h9V8.5M10 10v1.5"></path>
+            </svg>
+          </div>
+          <span class="brand-wordmark">Buttress</span>
         </div>
-        <div class="mono text-[10px] text-[#71717A]">Desktop Platform v0.2.0a1</div>
-      </div>
-    </nav>
 
-    <!-- Center Workspace -->
-    <main class="workspace" role="main">
-      <div id="workspace-container" class="view-container active">
-        <!-- View injected dynamically by app.js -->
-      </div>
-    </main>
+        <div class="workspace-selector-wrap">
+          <button id="workspace-trigger" class="workspace-trigger" type="button" aria-expanded="false" aria-controls="workspace-popover" title="Inspect active workspace">
+            <span class="workspace-avatar" id="workspace-initial">B</span>
+            <span class="workspace-trigger-meta">
+              <span class="workspace-name" id="project-name-display">Loading…</span>
+              <span class="workspace-sub" id="project-packages-summary">Python workspace</span>
+            </span>
+            <span class="workspace-chevron" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>
+            </span>
+          </button>
 
-    <!-- Right Contextual Inspector -->
-    <aside id="inspector-panel" class="inspector" aria-label="Module Inspector">
-      <!-- Injected dynamically by inspector.js -->
+          <div id="workspace-popover" class="workspace-popover" hidden>
+            <div class="workspace-popover-header">Active Workspace</div>
+            <div class="workspace-popover-row">
+              <span class="meta-k">Project Root</span>
+              <span class="meta-v mono" id="workspace-root-path">—</span>
+            </div>
+            <div class="workspace-popover-row">
+              <span class="meta-k">Source Roots</span>
+              <span class="meta-v mono" id="workspace-source-roots">—</span>
+            </div>
+            <div class="workspace-popover-row">
+              <span class="meta-k">Discovered Packages</span>
+              <span class="meta-v mono" id="workspace-packages-list">—</span>
+            </div>
+            <div class="workspace-popover-note">
+              Single-workspace local session. Launch another workspace with <code>buttress show &lt;path&gt;</code>.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Workspace Views">
+        <div class="nav-group">
+          <div class="nav-group-label">Workspace</div>
+          <button class="nav-item active" data-view="overview" type="button">
+            <span class="nav-icon" data-icon="overview"></span>
+            <span class="nav-label">Overview</span>
+          </button>
+          <button class="nav-item" data-view="architecture" type="button">
+            <span class="nav-icon" data-icon="architecture"></span>
+            <span class="nav-label">Architecture</span>
+          </button>
+          <button class="nav-item" data-view="dependencies" type="button">
+            <span class="nav-icon" data-icon="dependencies"></span>
+            <span class="nav-label">Dependency Explorer</span>
+          </button>
+          <button class="nav-item" data-view="inspector" type="button">
+            <span class="nav-icon" data-icon="inspector"></span>
+            <span class="nav-label">Module Inspector</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Governance</div>
+          <button class="nav-item" data-view="contracts" type="button">
+            <span class="nav-icon" data-icon="contracts"></span>
+            <span class="nav-label">Contracts</span>
+          </button>
+          <button class="nav-item" data-view="violations" type="button">
+            <span class="nav-icon" data-icon="violations"></span>
+            <span class="nav-label">Violations</span>
+          </button>
+          <button class="nav-item" data-view="remediation" type="button">
+            <span class="nav-icon" data-icon="remediation"></span>
+            <span class="nav-label">Remediation</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Verification</div>
+          <button class="nav-item" data-view="impact" type="button">
+            <span class="nav-icon" data-icon="impact"></span>
+            <span class="nav-label">Test Impact</span>
+          </button>
+          <button class="nav-item" data-view="baselines" type="button">
+            <span class="nav-icon" data-icon="baselines"></span>
+            <span class="nav-label">Baselines &amp; Drift</span>
+          </button>
+          <button class="nav-item" data-view="reports" type="button">
+            <span class="nav-icon" data-icon="reports"></span>
+            <span class="nav-label">Reports</span>
+          </button>
+          <button class="nav-item" data-view="settings" type="button">
+            <span class="nav-icon" data-icon="settings"></span>
+            <span class="nav-label">Settings</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-telemetry" id="sidebar-telemetry">Connecting…</div>
+      </div>
     </aside>
 
+    <!-- Main Column -->
+    <div class="main-column">
+      <!-- Top Application Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-mobile-menu" class="icon-btn mobile-only" type="button" aria-label="Open navigation menu" aria-expanded="false">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+              <path d="M3 5.5h14M3 10h14M3 14.5h14"/>
+            </svg>
+          </button>
+          <div class="breadcrumb" aria-label="Current location">
+            <span class="breadcrumb-root" id="header-project-name">Workspace</span>
+            <span class="breadcrumb-sep" aria-hidden="true">/</span>
+            <span class="breadcrumb-current" id="header-view-title">Overview</span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="global-search-wrap">
+            <span class="global-search-icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
+                <circle cx="7" cy="7" r="4.5"></circle>
+                <path d="M10.5 10.5L13.5 13.5" stroke-linecap="round"></path>
+              </svg>
+            </span>
+            <input id="global-search-input" class="global-search-input" type="search" placeholder="Search modules, contracts, violations…" autocomplete="off" aria-label="Search modules, contracts, and violations">
+            <kbd class="search-kbd" aria-hidden="true">/</kbd>
+            <div id="global-search-results" class="search-results-dropdown" hidden role="listbox"></div>
+          </div>
+
+          <div class="topbar-status" id="header-status-indicator" title="Latest architecture evaluation status">
+            <span class="status-dot"></span>
+            <span class="topbar-status-text" id="header-status-text">Checking…</span>
+          </div>
+
+          <button id="btn-global-scan" class="btn btn-secondary btn-sm" type="button" title="Force full project rescan">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"></path>
+              <path d="M13.5 2.5v2.75H10.75"></path>
+            </svg>
+            <span>Scan</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Active View Container -->
+      <main id="workspace-container" class="workspace-container" tabindex="-1"></main>
+    </div>
   </div>
 
-  <!-- Mobile Navigation Overlay -->
-  <div id="mobile-nav-overlay" class="mobile-overlay" aria-hidden="true"></div>
+  <!-- Reusable Confirmation Modal -->
+  <div id="confirm-modal-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="confirm-modal-title" class="modal-title">Confirm Action</h2>
+        <button id="confirm-modal-close" class="icon-btn" type="button" aria-label="Close dialog">&times;</button>
+      </div>
+      <div id="confirm-modal-body" class="modal-body"></div>
+      <div class="modal-footer">
+        <button id="confirm-modal-cancel" class="btn btn-secondary btn-sm" type="button">Cancel</button>
+        <button id="confirm-modal-accept" class="btn btn-primary btn-sm" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>
-

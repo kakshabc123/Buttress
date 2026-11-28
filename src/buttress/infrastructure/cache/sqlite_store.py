@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,11 +25,20 @@ class SqliteCacheStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._initialized = False
-        self._session_conn: Optional[sqlite3.Connection] = None
+        self._init_lock = threading.Lock()
+        self._local = threading.local()
+
+    @property
+    def _session_conn(self) -> Optional[sqlite3.Connection]:
+        return getattr(self._local, "session_conn", None)
+
+    @_session_conn.setter
+    def _session_conn(self, conn: Optional[sqlite3.Connection]) -> None:
+        self._local.session_conn = conn
 
     @contextmanager
     def session(self) -> Generator[None, None, None]:
-        """Hold a single SQLite connection and transaction open across batch operations."""
+        """Hold a per-thread SQLite connection and transaction open across batch operations."""
         if self._session_conn is not None:
             yield
             return
@@ -73,52 +83,53 @@ class SqliteCacheStore:
 
     def initialize(self) -> None:
         """Ensure schema tables and indices exist."""
-        if self._initialized:
-            return
-        try:
-            conn = self._get_connection()
+        with self._init_lock:
+            if self._initialized:
+                return
             try:
-                with conn:
-                    conn.execute("""
-                        CREATE TABLE IF NOT EXISTS file_cache (
-                            file_path TEXT PRIMARY KEY,
-                            content_hash TEXT NOT NULL,
-                            mtime REAL NOT NULL,
-                            size_bytes INTEGER NOT NULL,
-                            data_json TEXT NOT NULL,
-                            updated_at REAL NOT NULL
-                        );
-                    """)
-                    conn.execute("CREATE INDEX IF NOT EXISTS idx_file_hash ON file_cache(content_hash);")
+                conn = self._get_connection()
+                try:
+                    with conn:
+                        conn.execute("""
+                            CREATE TABLE IF NOT EXISTS file_cache (
+                                file_path TEXT PRIMARY KEY,
+                                content_hash TEXT NOT NULL,
+                                mtime REAL NOT NULL,
+                                size_bytes INTEGER NOT NULL,
+                                data_json TEXT NOT NULL,
+                                updated_at REAL NOT NULL
+                            );
+                        """)
+                        conn.execute("CREATE INDEX IF NOT EXISTS idx_file_hash ON file_cache(content_hash);")
 
-                    conn.execute("""
-                        CREATE TABLE IF NOT EXISTS graph_cache (
-                            key TEXT PRIMARY KEY,
-                            graph_json TEXT NOT NULL,
-                            node_count INTEGER NOT NULL,
-                            edge_count INTEGER NOT NULL,
-                            created_at REAL NOT NULL
-                        );
-                    """)
+                        conn.execute("""
+                            CREATE TABLE IF NOT EXISTS graph_cache (
+                                key TEXT PRIMARY KEY,
+                                graph_json TEXT NOT NULL,
+                                node_count INTEGER NOT NULL,
+                                edge_count INTEGER NOT NULL,
+                                created_at REAL NOT NULL
+                            );
+                        """)
 
-                    conn.execute("""
-                        CREATE TABLE IF NOT EXISTS cache_meta (
-                            key TEXT PRIMARY KEY,
-                            val TEXT NOT NULL
-                        );
-                    """)
-                    conn.execute(
-                        "INSERT OR REPLACE INTO cache_meta(key, val) VALUES ('schema_version', ?);",
-                        (self.SCHEMA_VERSION,),
-                    )
-                self._initialized = True
-            finally:
-                conn.close()
-        except sqlite3.DatabaseError as exc:
-            raise CacheCorruptionError(
-                cache_file=str(self.db_path),
-                reason=f"Failed to initialize cache database: {exc}",
-            ) from exc
+                        conn.execute("""
+                            CREATE TABLE IF NOT EXISTS cache_meta (
+                                key TEXT PRIMARY KEY,
+                                val TEXT NOT NULL
+                            );
+                        """)
+                        conn.execute(
+                            "INSERT OR REPLACE INTO cache_meta(key, val) VALUES ('schema_version', ?);",
+                            (self.SCHEMA_VERSION,),
+                        )
+                    self._initialized = True
+                finally:
+                    conn.close()
+            except sqlite3.DatabaseError as exc:
+                raise CacheCorruptionError(
+                    cache_file=str(self.db_path),
+                    reason=f"Failed to initialize cache database: {exc}",
+                ) from exc
 
     def get_file(self, file_path: str, content_hash: str) -> Optional[CachedFileAnalysis]:
         """Retrieve cached analysis if the file path and content hash match."""

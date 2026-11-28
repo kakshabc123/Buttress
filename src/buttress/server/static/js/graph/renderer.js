@@ -1,89 +1,72 @@
 /**
- * SVG Graph Renderer
+ * Monochrome SVG Graph Renderer with Curved Bezier Edges, Cluster Containers & Core Hubs.
  */
-export function renderGraphToSvg(rootGroup, layout, onSelectNode, selectedNodeId = null) {
-  rootGroup.innerHTML = "";
+import { escapeHtml } from "../core/dom.js";
 
-  // 1. Render Package Clusters
-  for (const cluster of layout.clusters) {
-    const gCluster = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    gCluster.setAttribute("class", "cluster-group");
-
-    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    rect.setAttribute("class", "cluster-boundary");
-    rect.setAttribute("x", cluster.x);
-    rect.setAttribute("y", cluster.y);
-    rect.setAttribute("width", cluster.width);
-    rect.setAttribute("height", cluster.height);
-    gCluster.appendChild(rect);
-
-    const title = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    title.setAttribute("class", "cluster-title");
-    title.setAttribute("x", cluster.x + 16);
-    title.setAttribute("y", cluster.y + 24);
-    title.textContent = `PACKAGE: ${cluster.pkg}`;
-    gCluster.appendChild(title);
-
-    rootGroup.appendChild(gCluster);
-  }
-
-  // 2. Render Edges
-  for (const edge of layout.edges) {
-    const isSelected = selectedNodeId && (edge.source === selectedNodeId || edge.target === selectedNodeId);
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    
-    // Connect edge from right of source to left of target (or bottom to top)
-    const x1 = edge.srcNode.x + edge.srcNode.width;
-    const y1 = edge.srcNode.cy;
-    const x2 = edge.tgtNode.x;
-    const y2 = edge.tgtNode.cy;
-
-    // Smooth cubic bezier curve
-    const dx = Math.abs(x2 - x1) * 0.5;
-    const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-
-    let edgeClass = "edge-line";
-    if (isSelected) edgeClass += " highlight";
-    if (edge.in_cycle) edgeClass += " cycle";
-    if (edge.is_violation) edgeClass += " violation";
-
-    path.setAttribute("class", edgeClass);
-    path.setAttribute("d", d);
-    path.setAttribute("marker-end", isSelected ? "url(#arrow-selected)" : "url(#arrow)");
-    rootGroup.appendChild(path);
-  }
-
-  // 3. Render Nodes
-  for (const node of layout.nodes) {
-    const gNode = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    const isSelected = node.id === selectedNodeId;
-    let nodeClass = "node-group";
-    if (isSelected) nodeClass += " selected";
-    if (node.in_cycle) nodeClass += " in-cycle";
-
-    gNode.setAttribute("class", nodeClass);
-    gNode.setAttribute("data-node-id", node.id);
-
-    const box = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    box.setAttribute("class", "node-box");
-    box.setAttribute("x", node.x);
-    box.setAttribute("y", node.y);
-    box.setAttribute("width", node.width);
-    box.setAttribute("height", node.height);
-    gNode.appendChild(box);
-
-    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    text.setAttribute("class", "node-label");
-    text.setAttribute("x", node.x + 12);
-    text.setAttribute("y", node.y + 24);
-    text.textContent = node.id;
-    gNode.appendChild(text);
-
-    gNode.addEventListener("click", () => {
-      onSelectNode(node.id);
-    });
-
-    rootGroup.appendChild(gNode);
-  }
+function curvedPath(x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy) || 1;
+  const offset = Math.min(44, dist * 0.22);
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const cx = (x1 + x2) / 2 + nx * offset;
+  const cy = (y1 + y2) / 2 + ny * offset;
+  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
+export function renderGraphSvg(svgEl, layout, { selectedId = null, interactive = true } = {}) {
+  const clustersHtml = layout.clusters
+    .map(
+      (c) => `
+      <g class="cluster-group" data-package="${escapeHtml(c.id)}">
+        <rect class="cluster-box" x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="8"></rect>
+        <text class="cluster-label" x="${c.x + 12}" y="${c.y + 20}">${escapeHtml(c.label)} (${c.count})</text>
+      </g>
+    `
+    )
+    .join("");
+
+  const edgesHtml = layout.edges
+    .map((e) => {
+      const cls = [
+        "graph-edge",
+        e.is_type_checking ? "type-only" : "",
+        e.isCycle ? "cycle-edge" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return `<path class="${cls}" data-source="${escapeHtml(e.source)}" data-target="${escapeHtml(e.target)}" d="${curvedPath(e.x1, e.y1, e.x2, e.y2)}"></path>`;
+    })
+    .join("");
+
+  const nodesHtml = layout.nodes
+    .map((n) => {
+      const cls = [
+        "node-group",
+        n.isCore ? "is-core" : "",
+        n.in_cycle ? "is-cycle" : "",
+        selectedId === n.id ? "selected" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      const shortLabel = n.label.length > 18 ? `${n.label.slice(0, 16)}…` : n.label;
+      return `
+        <g class="${cls}" data-module-id="${escapeHtml(n.id)}" transform="translate(${n.x.toFixed(1)}, ${n.y.toFixed(1)})" ${interactive ? 'tabindex="0" role="button"' : ""} aria-label="Module ${escapeHtml(n.id)}">
+          <circle class="node-ring" r="${n.radius + 5}"></circle>
+          <circle class="node-circle" r="${n.radius}"></circle>
+          <text class="node-label" y="${n.radius + 14}" text-anchor="middle">${escapeHtml(shortLabel)}</text>
+        </g>
+      `;
+    })
+    .join("");
+
+  svgEl.innerHTML = `
+    <g id="graph-viewport-layer">
+      <g class="layer-clusters">${clustersHtml}</g>
+      <g class="layer-edges">${edgesHtml}</g>
+      <g class="layer-nodes">${nodesHtml}</g>
+    </g>
+  `;
+}

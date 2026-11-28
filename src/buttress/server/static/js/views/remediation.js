@@ -1,402 +1,205 @@
 /**
- * One-Click Architecture Auto-Remediation & Dependency Synchronization Workbench
+ * Remediation Workbench — 3-Pane Suggestions + Unified AST Diff + Impact Summary, Boundary Sync & Rollback History.
  */
-import { API } from "../api.js";
-import { escapeHtml } from "../state.js";
+import { API } from "../core/api.js";
+import { store } from "../core/state.js";
+import { emptyStateHtml, escapeHtml, openConfirmModal, showToast } from "../core/dom.js";
+import { renderDiffViewerHtml } from "../components/diff_viewer.js";
 
-export async function renderRemediation(container) {
+function fixabilityLabel(fixability) {
+  if (fixability === "automatic") return { cls: "pass", label: "Auto-Fixable" };
+  if (fixability === "requires_input") return { cls: "warn", label: "Needs Input" };
+  if (fixability === "blocked") return { cls: "err", label: "Blocked" };
+  return { cls: "", label: "Manual Fix" };
+}
+
+export async function renderRemediation(container, { isStale }) {
   container.innerHTML = `
-    <!-- Top Header -->
-    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-4);">
-      <div class="page-header">
-        <h1 class="page-title">One-Click Architecture Auto-Remediation</h1>
-        <p class="page-description">Inspect architectural violations, preview surgical AST-aware source diffs, apply safe repairs atomically, and verify post-fix results.</p>
+    <div class="page-header-bar">
+      <div>
+        <h1 class="page-title">Auto-Remediation</h1>
+        <p class="page-subtitle">Review suggested architectural fixes, inspect AST source diffs, apply atomic transactions, or synchronize module boundaries.</p>
       </div>
-      <div style="display: flex; align-items: center; gap: var(--space-2);">
-        <select id="sel-rem-scope" class="input" style="width: auto; padding: 6px 12px; font-size: 13px;">
-          <option value="project">Scope: Entire Project</option>
-          <option value="file">Scope: File</option>
-          <option value="contract">Scope: Contract</option>
-        </select>
-        <button id="btn-fix-all" class="btn btn-primary" disabled>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-          <span>Fix All Eligible (<span id="lbl-eligible-count">0</span>)</span>
-        </button>
+      <div class="tab-bar" role="tablist">
+        <button class="tab-btn active" data-rem-mode="fixes" type="button">AST Fixes</button>
+        <button class="tab-btn" data-rem-mode="sync" type="button">Boundary Sync</button>
+        <button class="tab-btn" data-rem-mode="history" type="button">History &amp; Undo</button>
       </div>
     </div>
 
-    <!-- Metric KPI Cards -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4);">
-      <div class="panel" style="padding: var(--space-3);">
-        <div style="font-size: 11px; text-transform: uppercase; color: var(--color-text-muted); font-weight: 600;">Active Violations</div>
-        <div id="stat-total-violations" style="font-size: 22px; font-weight: 700; color: var(--color-text-primary); margin-top: 4px;">-</div>
+    <div id="rem-mode-fixes" style="display:flex; flex-direction:column; gap:16px;">
+      <div class="panel" style="padding:10px 14px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <select id="sel-rem-scope" class="select select-sm" aria-label="Remediation scope">
+            <option value="project">Scope: Entire Project</option>
+            <option value="file">Scope: File</option>
+            <option value="contract">Scope: Contract</option>
+          </select>
+          <span class="text-secondary mono" id="rem-plan-stats" style="font-size:12px;">Evaluating proposals…</span>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button id="btn-apply-single-fix" class="btn btn-secondary btn-sm" type="button" disabled>Apply Selected Fix</button>
+          <button id="btn-fix-all" class="btn btn-primary btn-sm" type="button" disabled>Apply All Safe (0)</button>
+        </div>
       </div>
-      <div class="panel" style="padding: var(--space-3);">
-        <div style="font-size: 11px; text-transform: uppercase; color: var(--color-text-muted); font-weight: 600;">Auto-Fixable</div>
-        <div id="stat-fixable-violations" style="font-size: 22px; font-weight: 700; color: #16A34A; margin-top: 4px;">-</div>
-      </div>
-      <div class="panel" style="padding: var(--space-3);">
-        <div style="font-size: 11px; text-transform: uppercase; color: var(--color-text-muted); font-weight: 600;">Files Affected</div>
-        <div id="stat-files-affected" style="font-size: 22px; font-weight: 700; color: #2563EB; margin-top: 4px;">-</div>
-      </div>
-      <div class="panel" style="padding: var(--space-3);">
-        <div style="font-size: 11px; text-transform: uppercase; color: var(--color-text-muted); font-weight: 600;">Stored Transactions</div>
-        <div id="stat-stored-tx" style="font-size: 22px; font-weight: 700; color: var(--color-text-primary); margin-top: 4px;">-</div>
+
+      <div class="split-workbench-3">
+        <!-- Left Suggestions List -->
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Suggestions</span>
+          </div>
+          <div id="rem-suggestions-list" class="item-list">
+            <div class="panel-body text-muted">Loading suggestions…</div>
+          </div>
+        </div>
+
+        <!-- Center Diff Viewer -->
+        <div id="rem-diff-container">
+          ${renderDiffViewerHtml(null)}
+        </div>
+
+        <!-- Right Impact Summary -->
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Impact &amp; Safety</span>
+          </div>
+          <div class="panel-body" id="rem-impact-summary">
+            <div class="text-muted">Select a proposal to review impact.</div>
+          </div>
+        </div>
       </div>
     </div>
 
-    <!-- Active Remediation Proposals Section -->
-    <div id="remediation-proposals-panel" class="space-y-4" style="margin-bottom: var(--space-5);">
-      <div style="font-size: 12px; color: var(--color-text-muted);">Evaluating architectural repair proposals...</div>
-    </div>
-
-    <!-- Remediation History & Safe Rollback Section -->
-    <div class="panel" style="margin-bottom: var(--space-5);">
+    <!-- Boundary Sync Mode -->
+    <div id="rem-mode-sync" style="display:none;" class="panel">
       <div class="panel-header">
-        <span>Remediation Transaction History & Safe Rollback</span>
-        <button id="btn-refresh-history" class="btn btn-secondary btn-sm">Refresh History</button>
+        <span class="panel-title">Configuration Boundary Sync (buttress.toml)</span>
+        <button id="btn-apply-sync" class="btn btn-primary btn-sm" type="button">Apply Sync Changes</button>
       </div>
-      <div id="remediation-history-container" style="padding: var(--space-3);">
-        <div style="font-size: 12px; color: var(--color-text-muted);">Loading transaction history...</div>
-      </div>
-    </div>
-
-    <!-- Diff Preview Modal / Drawer Overlay -->
-    <div id="diff-modal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 1000; align-items: center; justify-content: center; padding: 20px;">
-      <div style="background: var(--color-surface); border: 1px solid var(--color-border-default); border-radius: 8px; width: 100%; max-width: 850px; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);">
-        <div style="padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border-default); display: flex; align-items: center; justify-content: space-between; background: var(--color-surface-panel);">
-          <div>
-            <span id="diff-modal-title" style="font-weight: 600; font-size: 14px; color: var(--color-text-primary);">Diff Preview</span>
-            <div id="diff-modal-subtitle" class="mono" style="font-size: 11px; color: var(--color-text-muted); margin-top: 2px;"></div>
-          </div>
-          <button id="btn-close-diff-modal" class="btn btn-secondary btn-sm">&times;</button>
-        </div>
-        <div style="padding: var(--space-3) var(--space-4); background: var(--color-surface-subtle); border-bottom: 1px solid var(--color-border-subtle); font-size: 12px;">
-          <div id="diff-modal-explanation" style="font-weight: 500; color: var(--color-text-primary);"></div>
-          <div style="margin-top: 4px; display: flex; gap: var(--space-3); font-size: 11px;">
-            <span id="diff-modal-lines-add" style="color: #16A34A; font-weight: 600;">+0 lines</span>
-            <span id="diff-modal-lines-del" style="color: #DC2626; font-weight: 600;">-0 lines</span>
-            <span id="diff-modal-safety" style="color: var(--color-text-muted);">Safety: Safe</span>
-          </div>
-        </div>
-        <div id="diff-modal-body" style="padding: var(--space-3); overflow-y: auto; flex: 1; background: #0F172A; color: #F8FAFC; font-family: monospace; font-size: 12px; line-height: 1.5; white-space: pre-wrap;">
-        </div>
-        <div style="padding: var(--space-3) var(--space-4); border-top: 1px solid var(--color-border-default); display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); background: var(--color-surface-panel);">
-          <button id="btn-cancel-diff" class="btn btn-secondary">Close</button>
-          <button id="btn-apply-single-fix" class="btn btn-primary">Apply Fix</button>
-        </div>
+      <div id="sync-proposals-panel" class="panel-body">
+        <div class="text-muted">Computing dependency synchronization proposals…</div>
       </div>
     </div>
 
-    <!-- Legacy Dependency Synchronization Section (Preserved) -->
-    <div class="panel">
-      <div class="panel-header" style="display: flex; align-items: center; justify-content: space-between;">
-        <span>Configuration Boundary Sync (buttress.toml)</span>
-        <button id="btn-apply-sync" class="btn btn-secondary btn-sm">Apply Sync Changes</button>
+    <!-- History & Undo Mode -->
+    <div id="rem-mode-history" style="display:none;" class="panel">
+      <div class="panel-header">
+        <span class="panel-title">Remediation Transaction History</span>
+        <button id="btn-refresh-history" class="btn btn-secondary btn-sm" type="button">Refresh</button>
       </div>
-      <div id="sync-proposals-panel" style="padding: var(--space-3);">
-        <div style="font-size: 12px; color: var(--color-text-muted);">Computing dependency synchronization proposals...</div>
+      <div id="remediation-history-container">
+        <div class="panel-body text-muted">Loading transactions…</div>
       </div>
     </div>
   `;
 
   let currentPlan = null;
-  let activeProposalForModal = null;
+  let activeProposal = null;
+  let selectedFindingId = store.get().selectedFindingId;
 
-  // Event Listeners
-  document.getElementById("sel-rem-scope").addEventListener("change", () => loadPlan());
-  document.getElementById("btn-refresh-history").addEventListener("click", () => loadHistory());
-  document.getElementById("btn-close-diff-modal").addEventListener("click", () => closeDiffModal());
-  document.getElementById("btn-cancel-diff").addEventListener("click", () => closeDiffModal());
+  const scopeSelect = document.getElementById("sel-rem-scope");
+  const suggestionsList = document.getElementById("rem-suggestions-list");
+  const diffContainer = document.getElementById("rem-diff-container");
+  const impactSummary = document.getElementById("rem-impact-summary");
+  const btnApplySingle = document.getElementById("btn-apply-single-fix");
+  const btnFixAll = document.getElementById("btn-fix-all");
 
-  document.getElementById("btn-fix-all").addEventListener("click", async () => {
-    if (!currentPlan || currentPlan.eligible_proposals_count === 0) return;
-    const count = currentPlan.eligible_proposals_count;
-    const files = currentPlan.total_files;
+  async function selectProposal(findingId) {
+    selectedFindingId = findingId;
+    store.set({ selectedFindingId: findingId });
 
-    if (!confirm(`Are you sure you want to apply all ${count} automatically fixable architectural repair(s) across ${files} file(s)?\n\nAll changes are backed up and can be safely undone.`)) {
+    suggestionsList.querySelectorAll(".item-list-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-fid") === findingId);
+    });
+
+    const fallback = (currentPlan?.proposals || []).find((p) => p.finding_id === findingId) || null;
+    let proposal = fallback;
+    try {
+      proposal = await API.getRemediationPreview(findingId);
+    } catch (_err) {
+      // Use plan proposal if preview unavailable
+    }
+    if (isStale()) return;
+
+    activeProposal = proposal;
+    diffContainer.innerHTML = renderDiffViewerHtml(proposal);
+    btnApplySingle.disabled = !(proposal && proposal.fixability === "automatic");
+
+    if (!proposal) {
+      impactSummary.innerHTML = `<div class="text-muted">No proposal details available.</div>`;
       return;
     }
 
-    try {
-      const res = await API.applyRemediation({ scope: document.getElementById("sel-rem-scope").value });
-      alert(`Remediation applied successfully!\nTransaction ID: ${res.transaction.tx_id}\n\nVerification: ${res.verification.message}`);
-      loadPlan();
-      loadHistory();
-    } catch (e) {
-      alert(`Remediation failed: ${e.message}`);
-    }
-  });
+    const fixMeta = fixabilityLabel(proposal.fixability);
+    impactSummary.innerHTML = `
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <div>
+          <span class="status-indicator ${fixMeta.cls}"><span class="status-dot"></span>${escapeHtml(fixMeta.label)}</span>
+          <div class="mono text-strong" style="font-weight:600; margin-top:6px;">${escapeHtml(proposal.rule_name)}</div>
+          <div class="text-secondary" style="font-size:12.5px; margin-top:4px;">${escapeHtml(proposal.explanation || "")}</div>
+        </div>
+        <div class="kv-list">
+          <div class="kv-row"><span class="kv-key">File</span><span class="kv-val mono">${escapeHtml(proposal.file_path || "N/A")}</span></div>
+          <div class="kv-row"><span class="kv-key">Safety</span><span class="kv-val">${escapeHtml(proposal.safety || "safe")}</span></div>
+          <div class="kv-row"><span class="kv-key">Added Lines</span><span class="kv-val text-pass">+${proposal.diff?.added_lines ?? 0}</span></div>
+          <div class="kv-row"><span class="kv-key">Removed Lines</span><span class="kv-val text-err">-${proposal.diff?.removed_lines ?? 0}</span></div>
+        </div>
+        ${
+          proposal.blocked_reason
+            ? `<div class="panel-surface panel-body text-err" style="font-size:12px; padding:10px;">Blocked: ${escapeHtml(proposal.blocked_reason)}</div>`
+            : ""
+        }
+      </div>
+    `;
+  }
 
-  document.getElementById("btn-apply-single-fix").addEventListener("click", async () => {
-    if (!activeProposalForModal) return;
-    const prop = activeProposalForModal;
-
-    if (!confirm(`Apply architectural repair for '${prop.rule_name}' in '${prop.file_path}'?`)) {
-      return;
-    }
-
-    try {
-      const res = await API.applyRemediation({ finding_id: prop.finding_id });
-      alert(`Fix applied successfully!\nTransaction ID: ${res.transaction.tx_id}\n\nVerification: ${res.verification.message}`);
-      closeDiffModal();
-      loadPlan();
-      loadHistory();
-    } catch (e) {
-      alert(`Failed to apply fix: ${e.message}`);
-    }
-  });
-
-  document.getElementById("btn-apply-sync").addEventListener("click", async () => {
-    if (!confirm("Are you sure you want to apply these dependency synchronization proposals to buttress.toml?")) {
-      return;
-    }
-    try {
-      const res = await API.applySync();
-      alert(`Dependency synchronization applied successfully. Configuration file updated: ${res.changed ? "Yes" : "No changes required"}.`);
-      loadSyncProposals();
-    } catch (e) {
-      alert(`Sync failed: ${e.message}`);
-    }
-  });
-
-  // Data Loaders
   async function loadPlan() {
-    const scope = document.getElementById("sel-rem-scope").value;
-    const panel = document.getElementById("remediation-proposals-panel");
-    panel.innerHTML = `<div style="font-size: 12px; color: var(--color-text-muted);">Evaluating architectural repair proposals...</div>`;
-
+    suggestionsList.innerHTML = `<div class="panel-body text-muted">Evaluating proposals…</div>`;
     try {
-      currentPlan = await API.getRemediationPlan({ scope });
+      currentPlan = await API.getRemediationPlan({ scope: scopeSelect.value });
+      if (isStale()) return;
+
       const proposals = currentPlan.proposals || [];
       const eligibleCount = currentPlan.eligible_proposals_count || 0;
-
-      // Update KPI
-      document.getElementById("stat-total-violations").textContent = currentPlan.total_proposals;
-      document.getElementById("stat-fixable-violations").textContent = eligibleCount;
-      document.getElementById("stat-files-affected").textContent = currentPlan.total_files;
-      document.getElementById("lbl-eligible-count").textContent = eligibleCount;
-      document.getElementById("btn-fix-all").disabled = eligibleCount === 0;
+      document.getElementById("rem-plan-stats").textContent =
+        `${proposals.length} proposal${proposals.length === 1 ? "" : "s"} · ${eligibleCount} auto-fixable across ${currentPlan.total_files || 0} file(s)`;
+      btnFixAll.textContent = `Apply All Safe (${eligibleCount})`;
+      btnFixAll.disabled = eligibleCount === 0;
 
       if (proposals.length === 0) {
-        panel.innerHTML = `
-          <div class="panel empty-state">
-            <div class="empty-state-title">Zero Active Violations</div>
-            <p class="empty-state-desc">All architectural contracts and boundary rules are cleanly satisfied. No repairs required.</p>
-          </div>
+        suggestionsList.innerHTML = emptyStateHtml("Zero Active Proposals", "All contracts are clean or have no actionable violations.");
+        diffContainer.innerHTML = renderDiffViewerHtml(null);
+        impactSummary.innerHTML = `<div class="text-muted">No pending remediations.</div>`;
+        btnApplySingle.disabled = true;
+        return;
+      }
+
+      suggestionsList.innerHTML = proposals
+        .map((p) => {
+          const meta = fixabilityLabel(p.fixability);
+          return `
+          <button class="item-list-btn" data-fid="${escapeHtml(p.finding_id)}" type="button">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <span class="mono text-strong truncate" style="font-size:12px; font-weight:600;">${escapeHtml(p.rule_name)}</span>
+              <span class="status-indicator ${meta.cls}" style="font-size:11px;"><span class="status-dot"></span>${escapeHtml(meta.label)}</span>
+            </div>
+            <span class="mono text-muted truncate" style="font-size:11px;">${escapeHtml(p.file_path || p.explanation)}</span>
+          </button>
         `;
-        return;
-      }
+        })
+        .join("");
 
-      panel.innerHTML = `
-        <div class="panel">
-          <div class="panel-header">
-            <span>Proposed Architectural Repairs</span>
-            <span class="mono text-[11px] font-normal">${proposals.length} evaluated, ${eligibleCount} auto-fixable</span>
-          </div>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Contract & Rule</th>
-                <th>Target File</th>
-                <th>Classification</th>
-                <th>Proposed Explanation</th>
-                <th style="text-align: right;">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${proposals.map(p => {
-                let badgeClass = "pass";
-                let badgeText = "Auto-Fixable";
-                if (p.fixability === "requires_input") { badgeClass = "warn"; badgeText = "Needs Input"; }
-                else if (p.fixability === "blocked") { badgeClass = "err"; badgeText = "Blocked"; }
-                else if (p.fixability === "manual") { badgeClass = "muted"; badgeText = "Manual Fix"; }
-
-                return `
-                  <tr>
-                    <td>
-                      <div class="mono font-semibold text-xs text-[#09090B]">${p.rule_name}</div>
-                      <div class="mono text-[10px] text-[#71717A]">${p.rule_id}</div>
-                    </td>
-                    <td class="mono text-xs text-[#2563EB]">${p.file_path || "(none)"}</td>
-                    <td>
-                      <span class="status-indicator ${badgeClass}"><span class="status-dot"></span> ${badgeText}</span>
-                    </td>
-                    <td style="font-size: 12px; color: var(--color-text-primary); max-width: 320px;">
-                      ${p.explanation}
-                      ${p.blocked_reason ? `<div style="color: #DC2626; font-size: 11px; margin-top: 2px;">Reason: ${p.blocked_reason}</div>` : ""}
-                    </td>
-                    <td style="text-align: right; white-space: nowrap;">
-                      ${p.diff ? `
-                        <button class="btn btn-secondary btn-sm btn-inspect-diff" data-finding-id="${p.finding_id}">Inspect Diff</button>
-                      ` : ""}
-                      ${p.fixability === "automatic" ? `
-                        <button class="btn btn-primary btn-sm btn-quick-fix" data-finding-id="${p.finding_id}" style="margin-left: 4px;">Quick Fix</button>
-                      ` : ""}
-                    </td>
-                  </tr>
-                `;
-              }).join("")}
-            </tbody>
-          </table>
-        </div>
-      `;
-
-      // Attach button events
-      panel.querySelectorAll(".btn-inspect-diff").forEach(btn => {
-        btn.addEventListener("click", async () => {
-          const fid = btn.getAttribute("data-finding-id");
-          let prop = null;
-          try {
-            prop = await API.getRemediationPreview(fid);
-          } catch (_err) {
-            prop = currentPlan.proposals.find(p => p.finding_id === fid);
-          }
-          if (prop) openDiffModal(prop);
-        });
+      suggestionsList.querySelectorAll(".item-list-btn").forEach((btn) => {
+        btn.addEventListener("click", () => selectProposal(btn.getAttribute("data-fid")));
       });
 
-      panel.querySelectorAll(".btn-quick-fix").forEach(btn => {
-        btn.addEventListener("click", async () => {
-          const fid = btn.getAttribute("data-finding-id");
-          const prop = currentPlan.proposals.find(p => p.finding_id === fid);
-          if (!prop) return;
-          if (!confirm(`Apply architectural repair for '${prop.rule_name}' in '${prop.file_path}'?`)) return;
-
-          try {
-            const res = await API.applyRemediation({ finding_id: fid });
-            alert(`Fix applied successfully!\nTransaction ID: ${res.transaction.tx_id}\n\nVerification: ${res.verification.message}`);
-            loadPlan();
-            loadHistory();
-          } catch (e) {
-            alert(`Failed to apply fix: ${e.message}`);
-          }
-        });
-      });
-
+      const initialId =
+        (selectedFindingId && proposals.some((p) => p.finding_id === selectedFindingId) && selectedFindingId) ||
+        proposals[0].finding_id;
+      await selectProposal(initialId);
     } catch (err) {
-      panel.innerHTML = `<div style="color: var(--color-err); font-size: 12px;">Failed to load remediation plan: ${err.message}</div>`;
-    }
-  }
-
-  async function loadHistory() {
-    const containerEl = document.getElementById("remediation-history-container");
-    try {
-      const res = await API.getRemediationHistory();
-      const txs = res.transactions || [];
-      document.getElementById("stat-stored-tx").textContent = txs.length;
-
-      if (txs.length === 0) {
-        containerEl.innerHTML = `<div style="font-size: 12px; color: var(--color-text-muted);">No remediation transactions recorded yet.</div>`;
-        return;
-      }
-
-      containerEl.innerHTML = `
-        <table class="table" style="font-size: 12px;">
-          <thead>
-            <tr>
-              <th>Transaction ID</th>
-              <th>Date & Time</th>
-              <th>Scope</th>
-              <th>Files Modified</th>
-              <th>Status</th>
-              <th style="text-align: right;">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${txs.map(t => {
-              const dt = new Date(t.timestamp * 1000).toLocaleString();
-              const isRolledBack = t.rolled_back;
-              return `
-                <tr>
-                  <td class="mono font-semibold">${t.tx_id}</td>
-                  <td class="mono text-xs text-[#52525B]">${dt}</td>
-                  <td>${t.scope}</td>
-                  <td class="mono text-xs">${t.modified_files.join(", ")}</td>
-                  <td>
-                    ${isRolledBack
-                      ? `<span class="status-indicator err"><span class="status-dot"></span> Rolled Back</span>`
-                      : `<span class="status-indicator pass"><span class="status-dot"></span> Active</span>`}
-                  </td>
-                  <td style="text-align: right;">
-                    ${!isRolledBack ? `
-                      <button class="btn btn-secondary btn-sm btn-undo-tx" data-tx-id="${t.tx_id}">Undo</button>
-                    ` : `<span class="mono text-[11px] text-[#71717A]">Restored</span>`}
-                  </td>
-                </tr>
-              `;
-            }).join("")}
-          </tbody>
-        </table>
-      `;
-
-      containerEl.querySelectorAll(".btn-undo-tx").forEach(btn => {
-        btn.addEventListener("click", async () => {
-          const txId = btn.getAttribute("data-tx-id");
-          if (!confirm(`Are you sure you want to rollback transaction '${txId}'?\n\nThis will safely restore all modified files to their exact pre-remediation state.`)) {
-            return;
-          }
-          try {
-            const res = await API.undoRemediation(txId);
-            alert(`Rollback successful for ${txId}!\n${res.verification.message}`);
-            loadPlan();
-            loadHistory();
-          } catch (e) {
-            alert(`Rollback failed: ${e.message}`);
-          }
-        });
-      });
-
-    } catch (err) {
-      containerEl.innerHTML = `<div style="color: var(--color-err); font-size: 12px;">Failed to load history: ${err.message}</div>`;
-    }
-  }
-
-  function openDiffModal(proposal) {
-    activeProposalForModal = proposal;
-    const modal = document.getElementById("diff-modal");
-    document.getElementById("diff-modal-title").textContent = proposal.rule_name;
-    document.getElementById("diff-modal-subtitle").textContent = proposal.file_path || "";
-    document.getElementById("diff-modal-explanation").textContent = proposal.explanation;
-
-    const diff = proposal.diff;
-    if (diff) {
-      document.getElementById("diff-modal-lines-add").textContent = `+${diff.added_lines} lines`;
-      document.getElementById("diff-modal-lines-del").textContent = `-${diff.removed_lines} lines`;
-      document.getElementById("diff-modal-safety").textContent = `Safety: ${proposal.safety}`;
-
-      // Format diff lines nicely
-      const rawDiff = diff.unified_diff || "";
-      const formatted = rawDiff.split("\n").map(l => {
-        if (l.startsWith("+") && !l.startsWith("+++")) {
-          return `<span style="color: #4ADE80; background: rgba(74, 222, 128, 0.1); display: block;">${escapeHtml(l)}</span>`;
-        } else if (l.startsWith("-") && !l.startsWith("---")) {
-          return `<span style="color: #F87171; background: rgba(248, 113, 113, 0.1); display: block;">${escapeHtml(l)}</span>`;
-        } else if (l.startsWith("@@")) {
-          return `<span style="color: #60A5FA; display: block; margin: 4px 0;">${escapeHtml(l)}</span>`;
-        }
-        return `<span>${escapeHtml(l)}</span>\n`;
-      }).join("");
-
-      document.getElementById("diff-modal-body").innerHTML = formatted || "<em>(Empty diff)</em>";
-    } else {
-      document.getElementById("diff-modal-body").innerHTML = "<em>No diff generated for this proposal.</em>";
-    }
-
-    document.getElementById("btn-apply-single-fix").style.display = proposal.fixability === "automatic" ? "inline-block" : "none";
-    modal.style.display = "flex";
-  }
-
-  function closeDiffModal() {
-    document.getElementById("diff-modal").style.display = "none";
-    activeProposalForModal = null;
-  }
-
-  async function loadRulesCount() {
-    try {
-      await API.getRemediationRules();
-    } catch (_err) {
-      // Optional metadata preload
+      suggestionsList.innerHTML = `<div class="panel-body text-err">${escapeHtml(err.message)}</div>`;
     }
   }
 
@@ -404,47 +207,171 @@ export async function renderRemediation(container) {
     const panel = document.getElementById("sync-proposals-panel");
     try {
       const res = await API.getSyncPreview();
+      if (isStale()) return;
       const entries = Object.entries(res.proposals || {});
-
       if (entries.length === 0) {
-        panel.innerHTML = `
-          <div style="font-size: 12px; color: var(--color-text-muted);">
-            All declared module dependencies in buttress.toml match the actual static imports detected across project source files.
-          </div>
-        `;
+        panel.innerHTML = emptyStateHtml("Boundaries Synchronized", "Declared module dependencies in buttress.toml match actual static imports.");
         return;
       }
-
       panel.innerHTML = `
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Module</th>
-              <th>Computed Actual Dependencies</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${entries.map(([mod, deps]) => `
-              <tr>
-                <td class="mono font-semibold text-[#09090B]">${mod}</td>
-                <td class="mono text-xs text-[#52525B]">${deps.join(", ") || "(none)"}</td>
-                <td>
-                  <span class="status-indicator warn"><span class="status-dot"></span> Pending Sync</span>
-                </td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th scope="col">Module</th><th scope="col">Detected Dependencies</th><th scope="col">Status</th></tr></thead>
+            <tbody>
+              ${entries
+                .map(
+                  ([mod, deps]) => `
+                <tr>
+                  <td class="mono text-strong" style="font-weight:600;">${escapeHtml(mod)}</td>
+                  <td class="mono text-secondary">${escapeHtml((deps || []).join(", ") || "(none)")}</td>
+                  <td><span class="status-indicator warn"><span class="status-dot"></span>Pending Sync</span></td>
+                </tr>
+              `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
       `;
     } catch (err) {
-      panel.innerHTML = `<div style="color: var(--color-err); font-size: 12px;">${err.message}</div>`;
+      panel.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
     }
   }
 
-  // Initial loads
-  loadRulesCount();
-  loadPlan();
-  loadHistory();
-  loadSyncProposals();
+  async function loadHistory() {
+    const host = document.getElementById("remediation-history-container");
+    try {
+      const res = await API.getRemediationHistory();
+      if (isStale()) return;
+      const txs = res.transactions || [];
+      if (txs.length === 0) {
+        host.innerHTML = `<div class="panel-body">${emptyStateHtml("No Transactions Recorded", "Applied auto-remediation patches are logged here for safe one-click rollback.")}</div>`;
+        return;
+      }
+      host.innerHTML = `
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Transaction ID</th>
+                <th scope="col">Timestamp</th>
+                <th scope="col">Files Modified</th>
+                <th scope="col">Status</th>
+                <th scope="col" style="text-align:right;">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${txs
+                .map((t) => {
+                  const dt = new Date((t.timestamp || 0) * 1000).toLocaleString();
+                  return `
+                  <tr>
+                    <td class="mono text-strong">${escapeHtml(t.tx_id)}</td>
+                    <td class="mono text-secondary">${escapeHtml(dt)}</td>
+                    <td class="mono text-secondary">${escapeHtml((t.modified_files || []).join(", "))}</td>
+                    <td>${t.rolled_back ? `<span class="status-indicator err"><span class="status-dot"></span>Rolled Back</span>` : `<span class="status-indicator pass"><span class="status-dot"></span>Applied</span>`}</td>
+                    <td style="text-align:right;">
+                      ${!t.rolled_back ? `<button class="btn btn-secondary btn-sm btn-undo-tx" data-tx-id="${escapeHtml(t.tx_id)}" type="button">Undo</button>` : `<span class="text-muted">Restored</span>`}
+                    </td>
+                  </tr>
+                `;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+      host.querySelectorAll(".btn-undo-tx").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const txId = btn.getAttribute("data-tx-id");
+          const ok = await openConfirmModal({
+            title: "Rollback Remediation Transaction",
+            bodyHtml: `Restore all files modified by transaction <code class="mono">${escapeHtml(txId)}</code> to their pre-remediation state?`,
+            confirmLabel: "Rollback Transaction",
+            dangerous: true,
+          });
+          if (!ok) return;
+          try {
+            const resUndo = await API.undoRemediation(txId);
+            store.invalidateCache();
+            showToast("Rollback complete", resUndo.verification?.message || `Restored ${txId}`, "pass");
+            loadPlan();
+            loadHistory();
+          } catch (err) {
+            showToast("Rollback failed", err.message, "err");
+          }
+        });
+      });
+    } catch (err) {
+      host.innerHTML = `<div class="panel-body text-err">${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  btnApplySingle.addEventListener("click", async () => {
+    if (!activeProposal) return;
+    const ok = await openConfirmModal({
+      title: "Apply Remediation Patch",
+      bodyHtml: `Apply automated AST fix for <code class="mono">${escapeHtml(activeProposal.rule_name)}</code> in <code class="mono">${escapeHtml(activeProposal.file_path || "")}</code>?`,
+      confirmLabel: "Apply Fix",
+    });
+    if (!ok) return;
+    try {
+      const res = await API.applyRemediation({ finding_id: activeProposal.finding_id });
+      store.invalidateCache();
+      showToast("Fix applied", `${res.transaction?.tx_id}: ${res.verification?.message || "Verified"}`, "pass");
+      await Promise.all([loadPlan(), loadHistory()]);
+    } catch (err) {
+      showToast("Apply failed", err.message, "err");
+    }
+  });
+
+  btnFixAll.addEventListener("click", async () => {
+    if (!currentPlan || !currentPlan.eligible_proposals_count) return;
+    const ok = await openConfirmModal({
+      title: "Apply All Safe Remediations",
+      bodyHtml: `Apply all <strong>${currentPlan.eligible_proposals_count}</strong> auto-fixable patches atomically? Every transaction can be rolled back later.`,
+      confirmLabel: "Apply All Safe",
+    });
+    if (!ok) return;
+    try {
+      const res = await API.applyRemediation({ scope: scopeSelect.value });
+      store.invalidateCache();
+      showToast("Batch fix applied", `${res.transaction?.tx_id}: ${res.verification?.message || "Verified"}`, "pass");
+      await Promise.all([loadPlan(), loadHistory()]);
+    } catch (err) {
+      showToast("Batch apply failed", err.message, "err");
+    }
+  });
+
+  document.getElementById("btn-apply-sync").addEventListener("click", async () => {
+    const ok = await openConfirmModal({
+      title: "Synchronize Module Boundaries",
+      bodyHtml: "Write computed dependency boundaries into <code>buttress.toml</code>?",
+      confirmLabel: "Apply Sync",
+    });
+    if (!ok) return;
+    try {
+      const res = await API.applySync();
+      store.invalidateCache();
+      showToast("Sync applied", res.changed ? "Updated buttress.toml boundaries." : "Configuration already up to date.", "pass");
+      await loadSyncProposals();
+    } catch (err) {
+      showToast("Sync failed", err.message, "err");
+    }
+  });
+
+  scopeSelect.addEventListener("change", loadPlan);
+  document.getElementById("btn-refresh-history").addEventListener("click", loadHistory);
+
+  container.querySelectorAll("[data-rem-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-rem-mode");
+      container.querySelectorAll("[data-rem-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+      document.getElementById("rem-mode-fixes").style.display = mode === "fixes" ? "flex" : "none";
+      document.getElementById("rem-mode-sync").style.display = mode === "sync" ? "block" : "none";
+      document.getElementById("rem-mode-history").style.display = mode === "history" ? "block" : "none";
+    });
+  });
+
+  await Promise.all([loadPlan(), loadSyncProposals(), loadHistory()]);
 }

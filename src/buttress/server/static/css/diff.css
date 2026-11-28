@@ -1,0 +1,119 @@
+/* Unified Code Diff & AST Remediation Styles */
+.diff-shell {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.diff-toolbar {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diff-file-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.diff-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.diff-body {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  background-color: var(--bg-canvas);
+  overflow-x: auto;
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 44px 20px minmax(0, 1fr);
+  min-width: max-content;
+  border-bottom: 1px solid rgba(238, 238, 236, 0.45);
+}
+
+.diff-line-num {
+  padding: 1px 8px;
+  text-align: right;
+  color: var(--text-muted);
+  background-color: var(--bg-code);
+  border-right: 1px solid var(--border-subtle);
+  user-select: none;
+  font-size: 11px;
+}
+
+.diff-line-sigil {
+  text-align: center;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.diff-line-code {
+  padding: 1px 12px 1px 4px;
+  white-space: pre;
+  color: var(--text-primary);
+}
+
+.diff-line.diff-add {
+  background-color: var(--sem-pass-bg);
+}
+.diff-line.diff-add .diff-line-sigil,
+.diff-line.diff-add .diff-line-code {
+  color: #15803D;
+}
+.diff-line.diff-add .diff-line-num {
+  background-color: #E7FAEE;
+  color: #15803D;
+}
+
+.diff-line.diff-del {
+  background-color: var(--sem-err-bg);
+}
+.diff-line.diff-del .diff-line-sigil,
+.diff-line.diff-del .diff-line-code {
+  color: #B91C1C;
+}
+.diff-line.diff-del .diff-line-num {
+  background-color: #FEE6E6;
+  color: #B91C1C;
+}
+
+.diff-line.diff-hunk {
+  background-color: var(--bg-surface);
+}
+.diff-line.diff-hunk .diff-line-code {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.code-preview-box {
+  background-color: var(--bg-code);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-strong);
+  overflow: auto;
+  max-height: 520px;
+  white-space: pre;
+}

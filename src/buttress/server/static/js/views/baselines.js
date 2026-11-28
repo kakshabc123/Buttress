@@ -1,188 +1,226 @@
 /**
- * Baselines & Drift View Controller
- * Tracks accepted technical debt, displays stored baseline records,
- * and monitors newly introduced architectural drift.
+ * Baselines & Drift View — Snapshot Comparison, Proportional Drift Distribution & Stored Entries.
  */
-import { API } from "../api.js";
+import { API } from "../core/api.js";
+import { store } from "../core/state.js";
+import { emptyStateHtml, escapeHtml, openConfirmModal, showToast } from "../core/dom.js";
 
-export async function renderBaselines(container) {
-  let allEntries = [];
-  let filterQuery = "";
-  let activeTab = "all"; // "all" | "retained" | "new" | "resolved"
-
+export async function renderBaselines(container, { isStale }) {
   container.innerHTML = `
-    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-4);">
-      <div class="page-header">
-        <h1 class="page-title">Baselines & Architectural Drift</h1>
-        <p class="page-description">Track technical debt, baseline legacy violations, and inspect individual accepted boundary exceptions.</p>
+    <div class="page-header-bar">
+      <div>
+        <h1 class="page-title">Baselines &amp; Drift</h1>
+        <p class="page-subtitle">Track newly introduced architectural drift against grandfathered legacy violations in buttress.baseline.json.</p>
       </div>
-      <button id="btn-create-baseline" class="btn btn-primary">Update Baseline Snapshot</button>
+      <div class="page-actions">
+        <button id="btn-snapshot-baseline" class="btn btn-primary btn-sm" type="button">Snapshot Baseline</button>
+      </div>
     </div>
 
-    <div id="baseline-status-panel" class="space-y-4">
-      <div style="font-size: 12px; color: var(--color-text-muted);">Loading baseline status...</div>
+    <div id="baseline-kpi-region">
+      <div class="panel panel-body text-muted">Loading baseline metrics…</div>
     </div>
 
-    <!-- Baseline Records Table Panel -->
-    <div class="panel" style="margin-top: var(--space-4); border: 1px solid var(--color-border); background: var(--color-surface);">
-      <div class="panel-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding: 12px 16px; border-bottom: 1px solid var(--color-border);">
-        <div style="display: flex; align-items: center; gap: var(--space-3);">
-          <span style="font-weight: 600; font-size: 13px;">Accepted Baseline Records</span>
-          <span id="records-count-label" style="font-size: 11px; color: var(--color-text-muted); font-weight: 500;">0 records</span>
+    <div class="panel">
+      <div class="filter-toolbar">
+        <div class="tab-bar" role="tablist">
+          <button class="tab-btn active" data-base-tab="drift" type="button">Drift &amp; Resolved</button>
+          <button class="tab-btn" data-base-tab="entries" type="button">Stored Baseline Entries</button>
         </div>
-        <div style="display: flex; align-items: center; gap: var(--space-2);">
-          <input type="text" id="baseline-search" class="input" style="width: 220px; font-size: 12px; padding: 4px 8px;" placeholder="Filter by rule, module or file...">
-        </div>
+        <input id="baseline-search" class="input input-sm mono" type="search" placeholder="Filter by rule or module…" style="width:220px;">
       </div>
-      
-      <div id="baseline-table-container" style="overflow-x: auto;">
-        <table class="data-table" style="width: 100%; border-collapse: collapse; font-size: 12px;">
-          <thead>
-            <tr style="border-bottom: 1px solid var(--color-border); background: var(--color-bg-subtle, #FAFAFA); text-align: left; color: var(--color-text-muted); font-size: 11px; text-transform: uppercase;">
-              <th style="padding: 10px 14px;">Status</th>
-              <th style="padding: 10px 14px;">Rule / Contract</th>
-              <th style="padding: 10px 14px;">Source &rarr; Target</th>
-              <th style="padding: 10px 14px;">Location</th>
-              <th style="padding: 10px 14px;">Fingerprint</th>
-            </tr>
-          </thead>
-          <tbody id="baseline-table-body">
-            <tr>
-              <td colspan="5" style="padding: 24px; text-align: center; color: var(--color-text-muted);">Loading baseline records...</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <div id="baseline-tab-content"></div>
     </div>
   `;
 
-  document.getElementById("btn-create-baseline").addEventListener("click", async () => {
-    const btn = document.getElementById("btn-create-baseline");
-    btn.textContent = "Updating...";
-    try {
-      const res = await API.createBaseline();
-      alert(`Baseline snapshot updated successfully with ${res.count} accepted violation(s).`);
-      await loadStatus();
-    } catch (e) {
-      alert(`Failed to update baseline: ${e.message}`);
-    } finally {
-      btn.textContent = "Update Baseline Snapshot";
-    }
-  });
+  let statusData = null;
+  let diffData = null;
+  let activeTab = "drift";
 
-  const searchInput = document.getElementById("baseline-search");
-  searchInput.addEventListener("input", (e) => {
-    filterQuery = e.target.value.toLowerCase().trim();
-    renderTable();
-  });
+  function renderContent() {
+    const host = document.getElementById("baseline-tab-content");
+    const q = document.getElementById("baseline-search").value.trim().toLowerCase();
 
-  function renderTable() {
-    const tbody = document.getElementById("baseline-table-body");
-    const countLabel = document.getElementById("records-count-label");
-
-    const filtered = allEntries.filter(entry => {
-      if (!filterQuery) return true;
-      return (
-        (entry.rule_name || "").toLowerCase().includes(filterQuery) ||
-        (entry.source_module || "").toLowerCase().includes(filterQuery) ||
-        (entry.target_module || "").toLowerCase().includes(filterQuery) ||
-        (entry.relative_path || "").toLowerCase().includes(filterQuery) ||
-        (entry.fingerprint || "").toLowerCase().includes(filterQuery) ||
-        (entry.message || "").toLowerCase().includes(filterQuery)
+    if (activeTab === "drift") {
+      const newViolations = (diffData?.new_violations || []).filter(
+        (v) => !q || (v.rule_name || "").toLowerCase().includes(q) || (v.source || "").toLowerCase().includes(q)
       );
-    });
+      const resolved = (diffData?.resolved_entries || []).filter(
+        (e) => !q || (e.rule_name || "").toLowerCase().includes(q) || (e.source_module || "").toLowerCase().includes(q)
+      );
 
-    if (countLabel) {
-      countLabel.textContent = `${filtered.length} record${filtered.length === 1 ? "" : "s"}`;
-    }
+      if (newViolations.length === 0 && resolved.length === 0) {
+        host.innerHTML = emptyStateHtml(
+          "Zero Drift Detected",
+          statusData?.exists
+            ? "Current architectural check matches the recorded baseline snapshot with zero new drift."
+            : "No baseline file established yet. Click Snapshot Baseline to freeze existing findings."
+        );
+        return;
+      }
 
-    if (filtered.length === 0) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="5" style="padding: 32px 16px; text-align: center; color: var(--color-text-muted);">
-            ${allEntries.length === 0 ? "No violations are currently recorded in the baseline. Click 'Update Baseline Snapshot' to establish a baseline." : "No baseline records match the filter query."}
-          </td>
-        </tr>
+      host.innerHTML = `
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Delta</th>
+                <th scope="col">Rule</th>
+                <th scope="col">Dependency / Message</th>
+                <th scope="col">Location</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${newViolations
+                .map(
+                  (v) => `
+                <tr>
+                  <td><span class="status-indicator err"><span class="status-dot"></span>New Drift</span></td>
+                  <td class="mono text-strong">${escapeHtml(v.rule_name)}</td>
+                  <td class="mono text-secondary" style="font-size:11.5px;">${escapeHtml(v.source || "—")} &rarr; ${escapeHtml(v.target || "—")}<div class="text-muted">${escapeHtml(v.message || "")}</div></td>
+                  <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(v.location || "—")}</td>
+                </tr>
+              `
+                )
+                .join("")}
+              ${resolved
+                .map(
+                  (e) => `
+                <tr>
+                  <td><span class="status-indicator pass"><span class="status-dot"></span>Resolved</span></td>
+                  <td class="mono text-strong">${escapeHtml(e.rule_name)}</td>
+                  <td class="mono text-secondary" style="font-size:11.5px;">${escapeHtml(e.source_module || "—")} &rarr; ${escapeHtml(e.target_module || "—")}</td>
+                  <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(e.file_path || "—")}${e.line ? `:${e.line}` : ""}</td>
+                </tr>
+              `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
       `;
       return;
     }
 
-    tbody.innerHTML = filtered.map(item => {
-      const rule = item.rule_name || "general";
-      const src = item.source_module || "<unknown>";
-      const tgt = item.target_module ? `&rarr; ${item.target_module}` : "";
-      const loc = item.relative_path || "[no file]";
-      const fp = (item.fingerprint || "").substring(0, 10);
+    const entries = (statusData?.entries || []).filter(
+      (e) =>
+        !q ||
+        (e.rule_name || "").toLowerCase().includes(q) ||
+        (e.source_module || "").toLowerCase().includes(q) ||
+        (e.target_module || "").toLowerCase().includes(q)
+    );
 
-      return `
-        <tr style="border-bottom: 1px solid var(--color-border-subtle, #F4F4F5);">
-          <td style="padding: 10px 14px;">
-            <span class="status-indicator pass" style="font-size: 11px;">
-              <span class="status-dot"></span> Baselined
-            </span>
-          </td>
-          <td style="padding: 10px 14px; font-weight: 500;">
-            <div style="color: var(--color-text);">${rule}</div>
-            <div style="font-size: 11px; color: var(--color-text-muted);">${item.contract_type || ""}</div>
-          </td>
-          <td style="padding: 10px 14px;">
-            <div class="mono" style="font-size: 11px; color: var(--color-text);">
-              <span style="color: #4F46E5;">${src}</span> ${tgt}
-            </div>
-            <div style="font-size: 11px; color: var(--color-text-muted); margin-top: 2px;">${item.message || ""}</div>
-          </td>
-          <td style="padding: 10px 14px; color: var(--color-text-secondary); font-family: monospace; font-size: 11px;">
-            ${loc}
-          </td>
-          <td style="padding: 10px 14px; font-family: monospace; font-size: 11px; color: var(--color-text-muted);" title="${item.fingerprint || ""}">
-            ${fp}&hellip;
-          </td>
-        </tr>
-      `;
-    }).join("");
+    if (entries.length === 0) {
+      host.innerHTML = emptyStateHtml("No Stored Baseline Entries", "No baselined violations match your filter.");
+      return;
+    }
+
+    host.innerHTML = `
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Status</th>
+              <th scope="col">Rule</th>
+              <th scope="col">Dependency</th>
+              <th scope="col">Location</th>
+              <th scope="col">Fingerprint</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${entries
+              .map(
+                (item) => `
+              <tr>
+                <td><span class="status-indicator"><span class="status-dot"></span>Baselined</span></td>
+                <td class="mono text-strong">${escapeHtml(item.rule_name)}</td>
+                <td class="mono text-secondary" style="font-size:11.5px;">${escapeHtml(item.source_module || "—")} &rarr; ${escapeHtml(item.target_module || "—")}</td>
+                <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(item.file_path || "—")}${item.line ? `:${item.line}` : ""}</td>
+                <td class="mono text-muted" style="font-size:11px;">${escapeHtml((item.fingerprint || "").slice(0, 12))}</td>
+              </tr>
+            `
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
   }
 
-  async function loadStatus() {
-    const panel = document.getElementById("baseline-status-panel");
+  async function loadAll() {
+    const kpiRegion = document.getElementById("baseline-kpi-region");
     try {
-      const [status, diff] = await Promise.all([API.getBaseline(), API.getBaselineDiff()]);
-      allEntries = status.entries || [];
+      [statusData, diffData] = await Promise.all([API.getBaseline(), API.getBaselineDiff()]);
+      if (isStale()) return;
 
-      panel.innerHTML = `
-        <div class="metric-grid">
-          <div class="metric-card">
-            <span class="metric-label">Stored Baseline Entries</span>
-            <span class="metric-value">${status.count}</span>
-            <span class="metric-subtext">${status.exists ? "buttress.baseline.json active" : "No baseline file established"}</span>
+      const retained = diffData.unchanged_violations_count || 0;
+      const added = diffData.new_violations_count || 0;
+      const resolved = diffData.resolved_violations_count || 0;
+      const totalBar = Math.max(1, retained + added + resolved);
+
+      kpiRegion.innerHTML = `
+        <div class="kpi-grid cols-3" style="margin-bottom:16px;">
+          <div class="kpi-card">
+            <span class="kpi-label">Stored Baseline Entries</span>
+            <span class="kpi-value">${statusData.count}</span>
+            <span class="kpi-sub">${statusData.exists ? "buttress.baseline.json active" : "No baseline snapshot stored"}</span>
           </div>
-          <div class="metric-card">
-            <span class="metric-label">Newly Introduced Drift</span>
-            <span class="metric-value ${diff.new_violations_count > 0 ? "text-[#DC2626]" : "text-[#16A34A]"}">${diff.new_violations_count}</span>
-            <span class="metric-subtext">${diff.has_drift ? "Active architectural drift" : "Zero drift from baseline"}</span>
+          <div class="kpi-card">
+            <span class="kpi-label">New Drift Violations</span>
+            <span class="kpi-value ${added > 0 ? "text-err" : "text-pass"}">${added}</span>
+            <span class="kpi-sub">${diffData.has_drift ? "Active architectural regression" : "Zero new drift"}</span>
           </div>
-          <div class="metric-card">
-            <span class="metric-label">Resolved Violations</span>
-            <span class="metric-value text-[#16A34A]">${diff.resolved_violations_count}</span>
-            <span class="metric-subtext">Fixed since last baseline</span>
+          <div class="kpi-card">
+            <span class="kpi-label">Resolved Debt</span>
+            <span class="kpi-value text-pass">${resolved}</span>
+            <span class="kpi-sub">Removed since last baseline</span>
           </div>
         </div>
 
-        <div class="panel" style="border: 1px solid var(--color-border); background: var(--color-surface);">
-          <div class="panel-header" style="display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--color-border);">
-            <span style="font-weight: 600; font-size: 13px;">Baseline Drift Status</span>
-            <span class="mono text-[11px]" style="padding: 2px 8px; border-radius: 4px; background: ${diff.has_drift ? '#FEE2E2; color: #DC2626' : '#DCFCE7; color: #16A34A'};">${diff.has_drift ? "Drift Active" : "In Sync"}</span>
+        <div class="panel panel-body">
+          <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:8px;">
+            <span style="font-weight:600; color:var(--text-strong);">Baseline Composition</span>
+            <span class="mono text-secondary">${retained} retained · ${added} new drift · ${resolved} resolved</span>
           </div>
-          <div style="padding: var(--space-4); font-size: 12px; color: var(--color-text-secondary); line-height: 1.6;">
-            Baselines enable incremental architectural adoption in legacy codebases by snapshotting pre-existing violations. Any violation matching a stored fingerprint is grandfathered in until resolved, while newly introduced architectural boundary violations are flagged as active drift.
+          <div class="bar-track" style="height:8px;">
+            <div class="bar-fill muted" style="width:${(retained / totalBar) * 100}%;" title="Retained"></div>
+            <div class="bar-fill err" style="width:${(added / totalBar) * 100}%;" title="New Drift"></div>
+            <div class="bar-fill pass" style="width:${(resolved / totalBar) * 100}%;" title="Resolved"></div>
           </div>
         </div>
       `;
 
-      renderTable();
+      renderContent();
     } catch (err) {
-      panel.innerHTML = `<div style="color: var(--color-err); font-size: 12px;">Failed to load baseline metrics: ${err.message}</div>`;
+      kpiRegion.innerHTML = `<div class="panel panel-body text-err">${escapeHtml(err.message)}</div>`;
     }
   }
 
-  await loadStatus();
+  document.getElementById("btn-snapshot-baseline").addEventListener("click", async () => {
+    const ok = await openConfirmModal({
+      title: "Snapshot Architecture Baseline",
+      bodyHtml: "Save all currently active violations as the grandfathered baseline in <code>buttress.baseline.json</code>?",
+      confirmLabel: "Write Baseline",
+    });
+    if (!ok) return;
+    try {
+      const res = await API.createBaseline();
+      store.invalidateCache();
+      showToast("Baseline saved", `Snapshotted ${res.count} entries.`, "pass");
+      await loadAll();
+    } catch (err) {
+      showToast("Baseline failed", err.message, "err");
+    }
+  });
+
+  container.querySelectorAll("[data-base-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeTab = btn.getAttribute("data-base-tab");
+      container.querySelectorAll("[data-base-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderContent();
+    });
+  });
+  document.getElementById("baseline-search").addEventListener("input", renderContent);
+
+  await loadAll();
 }

@@ -67,7 +67,7 @@ class TestServerEndpoints:
         with urllib.request.urlopen(req) as resp:
             assert resp.status == 200
             content = resp.read().decode("utf-8")
-            assert "Buttress — Visual Architecture Platform" in content
+            assert "Buttress — Architecture Governance" in content
             assert resp.headers.get("Content-Type", "").startswith("text/html")
 
     def test_serve_static_css(self, running_server: tuple[ButtressServer, str]) -> None:
@@ -76,7 +76,7 @@ class TestServerEndpoints:
         with urllib.request.urlopen(req) as resp:
             assert resp.status == 200
             content = resp.read().decode("utf-8")
-            assert "--color-surface-bg" in content
+            assert "--bg-canvas" in content
             assert resp.headers.get("Content-Type", "").startswith("text/css")
 
     def test_api_get_project(self, running_server: tuple[ButtressServer, str]) -> None:

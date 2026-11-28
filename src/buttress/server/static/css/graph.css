@@ -1,129 +1,224 @@
-/* Buttress Architecture Graph Canvas Styles */
-.graph-viewport {
-  width: 100%;
-  height: 100%;
+/* Architecture Graph Workbench & Interactive SVG Styles */
+.arch-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: var(--space-4);
+  height: calc(100vh - var(--topbar-height) - 135px);
+  min-height: 460px;
+}
+
+.arch-workbench.no-drawer {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1024px) {
+  .arch-workbench {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+}
+
+.graph-stage {
   position: relative;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
   overflow: hidden;
+  min-height: 460px;
+  display: flex;
+  flex-direction: column;
+}
+
+.graph-toolbar {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.graph-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 380px;
+  background-image: radial-gradient(#E5E5E2 1px, transparent 1px);
+  background-size: 20px 20px;
   background-color: #FFFFFF;
+  cursor: grab;
+  overflow: hidden;
+}
+
+.graph-canvas-wrap.is-panning {
+  cursor: grabbing;
 }
 
 .graph-svg {
   width: 100%;
   height: 100%;
-  cursor: grab;
+  display: block;
   user-select: none;
 }
 
-.graph-svg:active {
-  cursor: grabbing;
+.graph-controls-float {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
 }
 
-/* Nodes */
+.graph-legend-float {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  background-color: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  display: inline-block;
+}
+
+.graph-tooltip {
+  position: absolute;
+  pointer-events: none;
+  background-color: var(--text-strong);
+  color: #FFFFFF;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  font-size: 11.5px;
+  z-index: 25;
+  box-shadow: var(--shadow-popover);
+  max-width: 260px;
+}
+
+/* SVG Graph Primitives */
+.cluster-box {
+  fill: rgba(248, 248, 247, 0.85);
+  stroke: #E5E5E2;
+  stroke-width: 1;
+}
+
+.cluster-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  fill: #5C5C58;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.graph-edge {
+  fill: none;
+  stroke: #D0D0CA;
+  stroke-width: 1.25;
+  transition: stroke 0.12s ease, stroke-opacity 0.12s ease;
+}
+
+.graph-edge.type-only {
+  stroke-dasharray: 4 3;
+  stroke: #BCBCB4;
+}
+
+.graph-edge.cycle-edge {
+  stroke: #DC2626;
+  stroke-width: 1.6;
+}
+
+.graph-edge.highlighted {
+  stroke: #171717;
+  stroke-width: 2;
+  opacity: 1;
+}
+
+.graph-edge.dimmed {
+  opacity: 0.14;
+}
+
 .node-group {
   cursor: pointer;
 }
 
-.node-box {
-  fill: #FFFFFF;
-  stroke: var(--color-border-hover);
-  stroke-width: 1;
-  rx: 4px;
-  transition: all 0.15s ease;
+.node-group.dimmed {
+  opacity: 0.22;
 }
 
-.node-group:hover .node-box {
-  stroke: var(--color-accent);
+.node-circle {
+  fill: #FFFFFF;
+  stroke: #888884;
+  stroke-width: 1.5;
+  transition: transform 0.12s ease, stroke 0.12s ease;
+}
+
+.node-group.is-core .node-circle {
+  fill: #171717;
+  stroke: #171717;
+}
+
+.node-group.is-cycle .node-circle {
+  stroke: #DC2626;
   stroke-width: 2;
 }
 
-.node-group.selected .node-box {
-  stroke: var(--color-accent);
+.node-group.selected .node-circle {
+  stroke: #171717;
   stroke-width: 2.5;
-  fill: var(--color-accent-subtle);
 }
 
-.node-group.in-cycle .node-box {
-  stroke: var(--color-warn);
-  stroke-width: 1.5;
+.node-ring {
+  fill: none;
+  stroke: rgba(23, 23, 23, 0.14);
+  stroke-width: 4;
+  opacity: 0;
+}
+
+.node-group.selected .node-ring {
+  opacity: 1;
 }
 
 .node-label {
   font-family: var(--font-mono);
-  font-size: 11px;
-  fill: var(--color-text-primary);
+  font-size: 10.5px;
+  fill: #333330;
   font-weight: 500;
   pointer-events: none;
 }
 
-/* Package Clusters */
-.cluster-boundary {
-  fill: rgba(250, 250, 250, 0.6);
-  stroke: var(--color-border-default);
-  stroke-width: 1;
-  stroke-dasharray: 4 4;
-  rx: 6px;
-}
-
-.cluster-title {
-  font-size: 10px;
+.node-group.is-core .node-label {
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  fill: var(--color-text-muted);
-  user-select: none;
+  fill: #171717;
 }
 
-/* Edges */
-.edge-line {
-  fill: none;
-  stroke: #A1A1AA;
-  stroke-width: 1.2;
-  transition: stroke 0.15s ease;
-}
-
-.edge-line.highlight {
-  stroke: var(--color-accent);
-  stroke-width: 2;
-}
-
-.edge-line.violation {
-  stroke: var(--color-err);
-  stroke-width: 2;
-  stroke-dasharray: 4 3;
-}
-
-.edge-line.cycle {
-  stroke: var(--color-warn);
-  stroke-width: 2;
-}
-
-/* Floating Graph Controls */
-.graph-toolbar {
-  position: absolute;
-  top: var(--space-3);
-  right: var(--space-3);
-  display: flex;
-  gap: var(--space-2);
-  background-color: var(--color-surface-bg);
-  border: 1px solid var(--color-border-default);
-  border-radius: 4px;
-  padding: 4px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-}
-
-.graph-legend {
-  position: absolute;
-  bottom: var(--space-3);
-  left: var(--space-3);
-  background-color: var(--color-surface-bg);
-  border: 1px solid var(--color-border-default);
-  border-radius: 4px;
-  padding: var(--space-3);
-  font-size: 11px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+.arch-details-drawer {
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  user-select: none;
+  overflow: hidden;
 }
-

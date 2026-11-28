@@ -1,84 +1,174 @@
 /**
- * SVG Graph Canvas Viewport Manager (Pan, Zoom, Transform Matrix)
+ * Interactive Pan/Zoom/Fit Controller and Neighbor Highlighting for SVG Graph Canvas.
  */
-export class GraphCanvas {
-  constructor(svgElement, rootGroupElement) {
-    this.svg = svgElement;
-    this.root = rootGroupElement;
-    this.scale = 1.0;
-    this.tx = 40;
-    this.ty = 40;
+import { escapeHtml } from "../core/dom.js";
+
+export class GraphCanvasController {
+  constructor(wrapEl, svgEl, layout, { onSelectNode } = {}) {
+    this.wrapEl = wrapEl;
+    this.svgEl = svgEl;
+    this.layout = layout;
+    this.onSelectNode = onSelectNode;
+    this.scale = 1;
+    this.tx = 0;
+    this.ty = 0;
     this.isPanning = false;
+    this.dragMoved = false;
     this.startX = 0;
     this.startY = 0;
+    this.tooltip = null;
 
-    this.bindEvents();
-    this.updateTransform();
+    this._createTooltip();
+    this._bindEvents();
+    this.fitToView();
   }
 
-  bindEvents() {
-    this.svg.addEventListener("mousedown", (e) => {
-      if (e.target === this.svg || e.target.tagName === "svg") {
-        this.isPanning = true;
-        this.startX = e.clientX - this.tx;
-        this.startY = e.clientY - this.ty;
-      }
-    });
-
-    window.addEventListener("mousemove", (e) => {
-      if (this.isPanning) {
-        this.tx = e.clientX - this.startX;
-        this.ty = e.clientY - this.startY;
-        this.updateTransform();
-      }
-    });
-
-    window.addEventListener("mouseup", () => {
-      this.isPanning = false;
-    });
-
-    this.svg.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
-      const rect = this.svg.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-
-      // Adjust scale bounded between 0.2 and 3.0
-      const newScale = Math.min(Math.max(this.scale * zoomFactor, 0.2), 3.0);
-      this.tx = mouseX - (mouseX - this.tx) * (newScale / this.scale);
-      this.ty = mouseY - (mouseY - this.ty) * (newScale / this.scale);
-      this.scale = newScale;
-      this.updateTransform();
-    }, { passive: false });
+  _createTooltip() {
+    const existing = this.wrapEl.querySelector(".graph-tooltip");
+    if (existing) existing.remove();
+    const tip = document.createElement("div");
+    tip.className = "graph-tooltip";
+    tip.hidden = true;
+    this.wrapEl.appendChild(tip);
+    this.tooltip = tip;
   }
 
-  updateTransform() {
-    this.root.setAttribute("transform", `translate(${this.tx}, ${this.ty}) scale(${this.scale})`);
-  }
-
-  fitView() {
-    try {
-      const bbox = this.root.getBBox();
-      const rect = this.svg.getBoundingClientRect();
-      if (bbox && bbox.width > 0 && bbox.height > 0 && rect.width > 0 && rect.height > 0) {
-        const padding = 48;
-        const availW = Math.max(rect.width - padding * 2, 100);
-        const availH = Math.max(rect.height - padding * 2, 100);
-        const fitScale = Math.min(availW / bbox.width, availH / bbox.height, 1.5);
-        this.scale = Math.max(fitScale, 0.2);
-        this.tx = (rect.width - bbox.width * this.scale) / 2 - bbox.x * this.scale;
-        this.ty = (rect.height - bbox.height * this.scale) / 2 - bbox.y * this.scale;
-        this.updateTransform();
-        return;
-      }
-    } catch (_err) {
-      // Fallback when SVG is hidden or empty
+  _applyTransform() {
+    const layer = this.svgEl.querySelector("#graph-viewport-layer");
+    if (layer) {
+      layer.setAttribute("transform", `translate(${this.tx.toFixed(1)}, ${this.ty.toFixed(1)}) scale(${this.scale.toFixed(3)})`);
     }
-    this.scale = 1.0;
-    this.tx = 40;
-    this.ty = 40;
-    this.updateTransform();
+  }
+
+  fitToView() {
+    const rect = this.wrapEl.getBoundingClientRect();
+    const viewW = rect.width || 800;
+    const viewH = rect.height || 460;
+    const bw = Math.max(100, this.layout.bounds.width);
+    const bh = Math.max(100, this.layout.bounds.height);
+    const padding = 24;
+    const nextScale = Math.min(1.15, Math.max(0.25, Math.min((viewW - padding * 2) / bw, (viewH - padding * 2) / bh)));
+
+    this.scale = nextScale;
+    this.tx = (viewW - bw * nextScale) / 2;
+    this.ty = (viewH - bh * nextScale) / 2;
+    this._applyTransform();
+  }
+
+  zoomBy(factor) {
+    const rect = this.wrapEl.getBoundingClientRect();
+    const cx = (rect.width || 800) / 2;
+    const cy = (rect.height || 460) / 2;
+    const prev = this.scale;
+    const next = Math.min(2.8, Math.max(0.2, prev * factor));
+    this.tx = cx - ((cx - this.tx) / prev) * next;
+    this.ty = cy - ((cy - this.ty) / prev) * next;
+    this.scale = next;
+    this._applyTransform();
+  }
+
+  highlightNeighborhood(moduleId) {
+    const nodes = this.svgEl.querySelectorAll(".node-group");
+    const edges = this.svgEl.querySelectorAll(".graph-edge");
+
+    if (!moduleId) {
+      nodes.forEach((n) => n.classList.remove("selected", "dimmed"));
+      edges.forEach((e) => e.classList.remove("highlighted", "dimmed"));
+      return;
+    }
+
+    const connected = new Set([moduleId]);
+    edges.forEach((edge) => {
+      const s = edge.getAttribute("data-source");
+      const t = edge.getAttribute("data-target");
+      const touches = s === moduleId || t === moduleId;
+      edge.classList.toggle("highlighted", touches);
+      edge.classList.toggle("dimmed", !touches);
+      if (touches) {
+        connected.add(s);
+        connected.add(t);
+      }
+    });
+
+    nodes.forEach((node) => {
+      const id = node.getAttribute("data-module-id");
+      node.classList.toggle("selected", id === moduleId);
+      node.classList.toggle("dimmed", !connected.has(id));
+    });
+  }
+
+  _bindEvents() {
+    this.wrapEl.addEventListener("pointerdown", (e) => {
+      if (e.target.closest(".node-group") || e.target.closest(".graph-controls-float")) return;
+      this.isPanning = true;
+      this.dragMoved = false;
+      this.startX = e.clientX - this.tx;
+      this.startY = e.clientY - this.ty;
+      this.wrapEl.classList.add("is-panning");
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!this.isPanning) return;
+      this.dragMoved = true;
+      this.tx = e.clientX - this.startX;
+      this.ty = e.clientY - this.startY;
+      this._applyTransform();
+    });
+
+    window.addEventListener("pointerup", () => {
+      this.isPanning = false;
+      this.wrapEl.classList.remove("is-panning");
+    });
+
+    this.wrapEl.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        this.zoomBy(factor);
+      },
+      { passive: false }
+    );
+
+    this.svgEl.querySelectorAll(".node-group").forEach((nodeEl) => {
+      const modId = nodeEl.getAttribute("data-module-id");
+      const nodeMeta = this.layout.nodes.find((n) => n.id === modId);
+
+      nodeEl.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.highlightNeighborhood(modId);
+        if (this.onSelectNode) this.onSelectNode(modId);
+      });
+
+      nodeEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          this.highlightNeighborhood(modId);
+          if (this.onSelectNode) this.onSelectNode(modId);
+        }
+      });
+
+      nodeEl.addEventListener("mouseenter", (e) => {
+        if (!nodeMeta || !this.tooltip) return;
+        const rect = this.wrapEl.getBoundingClientRect();
+        this.tooltip.innerHTML = `
+          <div class="mono" style="font-weight:600;">${escapeHtml(nodeMeta.id)}</div>
+          <div style="color:#D4D4D0; margin-top:2px;">Ca: ${nodeMeta.afferent_ca} &middot; Ce: ${nodeMeta.efferent_ce} &middot; I: ${nodeMeta.instability}${nodeMeta.in_cycle ? " &middot; In Cycle" : ""}</div>
+        `;
+        this.tooltip.hidden = false;
+        this.tooltip.style.left = `${Math.min(rect.width - 220, Math.max(10, e.clientX - rect.left + 12))}px`;
+        this.tooltip.style.top = `${Math.max(10, e.clientY - rect.top - 42)}px`;
+      });
+
+      nodeEl.addEventListener("mouseleave", () => {
+        if (this.tooltip) this.tooltip.hidden = true;
+      });
+    });
+
+    this.svgEl.addEventListener("click", () => {
+      if (!this.dragMoved) {
+        this.highlightNeighborhood(null);
+      }
+    });
   }
 }
-

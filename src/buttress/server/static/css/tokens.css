@@ -1,38 +1,47 @@
-/* Buttress Stage 2 Design Tokens - Light Theme Standard */
+/* Buttress UI 2.0 Design Tokens — Strict Monochrome Light System */
 :root {
-  /* Surfaces & Backgrounds */
-  --color-surface-bg: #FFFFFF;
-  --color-surface-panel: #FAFAFA;
-  --color-surface-subtle: #F4F4F5;
-  --color-surface-selected: #EFF6FF;
+  /* Core Surfaces */
+  --bg-canvas: #FFFFFF;
+  --bg-surface: #F8F8F7;
+  --bg-subtle: #F1F1EF;
+  --bg-hover: #ECECE9;
+  --bg-code: #FAFAFA;
 
-  /* Borders & Dividers */
-  --color-border-subtle: #F4F4F5;
-  --color-border-default: #E4E4E7;
-  --color-border-hover: #D4D4D8;
-  --color-border-focus: #18181B;
+  /* Borders & Hairlines */
+  --border-default: #E5E5E2;
+  --border-subtle: #EEEEEC;
+  --border-hover: #CFCFC9;
+  --border-strong: #171717;
 
-  /* Text & Typography */
-  --color-text-primary: #09090B;
-  --color-text-secondary: #52525B;
-  --color-text-muted: #71717A;
-  --color-text-tertiary: #A1A1AA;
+  /* Monochrome Text Hierarchy */
+  --text-strong: #171717;
+  --text-primary: #333330;
+  --text-secondary: #5C5C58;
+  --text-muted: #888884;
 
-  /* Semantic Colors (NO BADGES) */
-  --color-pass: #16A34A;
-  --color-pass-bg: #F0FDF4;
-  --color-warn: #D97706;
-  --color-warn-bg: #FFFBEB;
-  --color-err: #DC2626;
-  --color-err-bg: #FEF2F2;
-  --color-accent: #2563EB;
-  --color-accent-subtle: #EFF6FF;
+  /* Semantic Status (used sparingly for severity, diffs & pass/fail) */
+  --sem-pass-fg: #16A34A;
+  --sem-pass-bg: #F0FDF4;
+  --sem-pass-border: #BBF7D0;
 
-  /* Fonts */
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sem-warn-fg: #D97706;
+  --sem-warn-bg: #FFFBEB;
+  --sem-warn-border: #FDE68A;
 
-  /* 4px Spacing Grid */
+  --sem-err-fg: #DC2626;
+  --sem-err-bg: #FEF2F2;
+  --sem-err-border: #FECACA;
+
+  /* Typography */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* Layout Metrics */
+  --sidebar-width: 232px;
+  --sidebar-tablet-width: 64px;
+  --topbar-height: 52px;
+
+  /* Spacing Scale */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -40,27 +49,19 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
-  --space-10: 40px;
-  --space-12: 48px;
 
-  /* Semantic Spacing Tokens */
-  --space-page-p: var(--space-6);
-  --space-page-gap: var(--space-6);
-  --space-card-p: var(--space-4);
-  --space-card-gap: var(--space-4);
-  --space-section-gap: var(--space-4);
-  --space-panel-header-py: var(--space-3);
-  --space-panel-header-px: var(--space-4);
-  --space-panel-body-p: var(--space-4);
-  --space-table-cell-py: var(--space-2);
-  --space-table-cell-px: var(--space-3);
-  --space-form-gap: var(--space-3);
-  --space-toolbar-gap: var(--space-2);
-  --space-empty-py: var(--space-10);
+  /* Radii & Elevations */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --shadow-popover: 0 4px 16px rgba(23, 23, 23, 0.08);
+  --shadow-modal: 0 12px 32px rgba(23, 23, 23, 0.14);
 
-  /* Layout dimensions */
-  --sidebar-width: 240px;
-  --topbar-height: 52px;
-  --inspector-width: 340px;
+  /* Z-index layers */
+  --z-header: 20;
+  --z-overlay: 30;
+  --z-sidebar: 40;
+  --z-popover: 50;
+  --z-modal: 80;
+  --z-toast: 100;
 }
-

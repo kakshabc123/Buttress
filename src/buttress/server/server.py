@@ -80,7 +80,8 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
                 path_params={},
             )
             try:
-                response = self.server.router.dispatch(req)
+                with self.server.api_lock:
+                    response = self.server.router.dispatch(req)
                 if response is None:
                     response = error_response(f"API endpoint not found: {method} {path}", status_code=404, code="NOT_FOUND")
             except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -186,6 +187,7 @@ class ButtressThreadingServer(ThreadingHTTPServer):
         self.router = router
         self.project = project
         self.static_dir = static_dir
+        self.api_lock = threading.RLock()
 
 
 class ButtressServer:
