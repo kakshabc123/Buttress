@@ -38,8 +38,7 @@ class TestAcyclicSiblingsRecursive:
         assert "app.shipping" in result.findings[0].import_chain
 
     def test_two_level_nested_sibling_cycle(self) -> None:
-        # Example from prompt:
-        # application.billing.invoices <-> application.billing.payments
+        # Nested hierarchy cycle: application.billing.invoices <-> application.billing.payments
         stmts = [
             _make_stmt("application.billing.invoices", "application.billing.payments"),
             _make_stmt("application.billing.payments", "application.billing.invoices"),

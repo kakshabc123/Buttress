@@ -92,6 +92,7 @@ export const API = {
     if (params.file) qs.set("file", params.file);
     if (params.contract) qs.set("contract", params.contract);
     if (params.rule) qs.set("rule", params.rule);
+    if (params.include_stale) qs.set("include_stale", "true");
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request("GET", `/api/v1/remediations/plan${suffix}`);
   },

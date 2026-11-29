@@ -21,8 +21,9 @@ from buttress.configuration.precedence import resolve_project_configuration
 from buttress.domain.baseline import Baseline, BaselineComparisonResult
 from buttress.domain.contract import EvaluationSummary
 from buttress.domain.exceptions import ConfigurationError, SecurityTraversalError
-from buttress.domain.finding import Finding
+from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
 from buttress.domain.graph import DependencyGraph
+from buttress.domain.module import SourceLocation
 from buttress.remediation.models import (
     RemediationPlan,
     RemediationProposal,
@@ -371,18 +372,58 @@ class Project:
         self.config.contracts = list(contracts)
         self.config_path = cfg_file
 
+    def get_stale_suppression_findings(self) -> list[Finding]:
+        """Materialize stale or unmatched inline suppressions as remediable findings."""
+        audit_res = self.audit_contracts()
+        stale_list = audit_res.get("stale_suppressions", [])
+        findings: list[Finding] = []
+        for supp in stale_list:
+            file_str = str(supp.get("file") or "").replace("\\", "/")
+            line_no = int(supp.get("line") or 0)
+            src_mod = str(supp.get("source_module") or "")
+            if not file_str or line_no <= 0:
+                continue
+            rule_label = str(supp.get("rule_name") or "unknown")
+            reason = str(supp.get("reason") or f"# buttress: ignore[{rule_label}]")
+            fp = compute_finding_fingerprint(
+                rule_name="unmatched_ignore_inline",
+                contract_type="audit",
+                source_module=src_mod or file_str,
+                target_module=f"line:{line_no}:{rule_label}",
+                relative_file_path=file_str,
+            )
+            findings.append(
+                Finding(
+                    id=f"unmatched_ignore_inline_{src_mod or 'module'}_{line_no}",
+                    rule_name="unmatched_ignore_inline",
+                    contract_type="audit",
+                    severity=Severity.WARNING,
+                    message=f"Unused or unmatched ignore directive '{reason}' for rule '{rule_label}'.",
+                    location=SourceLocation(file_path=Path(file_str), line=line_no, column=0),
+                    import_chain=(src_mod,) if src_mod else (),
+                    guidance="Remove obsolete '# buttress: ignore' directive or correct the target rule name.",
+                    fingerprint=fp,
+                    details=dict(supp),
+                )
+            )
+        return findings
+
     def evaluate_remediations(
         self,
         scope: str = "project",
         file_filter: Optional[str] = None,
         contract_filter: Optional[str] = None,
         rule_filter: Optional[str] = None,
+        include_stale_suppressions: bool = False,
     ) -> RemediationPlan:
         """Evaluate architectural findings and compute remediation plan."""
         active_violations, _, _ = self.check()
+        candidate_findings = list(active_violations)
+        if include_stale_suppressions:
+            candidate_findings.extend(self.get_stale_suppression_findings())
         rem_scope = RemediationScope(scope) if scope in RemediationScope._value2member_map_ else RemediationScope.PROJECT
         return self._remediation_service.create_plan(
-            findings=active_violations,
+            findings=candidate_findings,
             project=self,
             scope=rem_scope,
             file_filter=file_filter,
@@ -395,6 +436,8 @@ class Project:
         active_violations, _, _ = self.check()
         matched = next((f for f in active_violations if f.id == finding_id), None)
         if not matched:
+            matched = next((f for f in self.get_stale_suppression_findings() if f.id == finding_id), None)
+        if not matched:
             return None
         return self._remediation_service.evaluate_finding(matched, self)
 
@@ -403,14 +446,21 @@ class Project:
         plan: Optional[RemediationPlan] = None,
         proposal_ids: Optional[Sequence[str]] = None,
         finding_id: Optional[str] = None,
+        include_stale_suppressions: bool = False,
     ) -> tuple[TransactionRecord, VerificationResult]:
         """Apply approved remediation plan or individual finding fix with post-fix verification."""
         if plan is None:
             active_violations, _, _ = self.check()
+            candidate_findings = list(active_violations)
             if finding_id:
-                active_violations = [f for f in active_violations if f.id == finding_id]
+                matched = [f for f in candidate_findings if f.id == finding_id]
+                if not matched:
+                    matched = [f for f in self.get_stale_suppression_findings() if f.id == finding_id]
+                candidate_findings = matched
+            elif include_stale_suppressions:
+                candidate_findings.extend(self.get_stale_suppression_findings())
             plan = self._remediation_service.create_plan(
-                findings=active_violations,
+                findings=candidate_findings,
                 project=self,
                 scope=RemediationScope.VIOLATION if finding_id else RemediationScope.PROJECT,
             )

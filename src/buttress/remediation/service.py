@@ -205,7 +205,7 @@ class RemediationService:
         selected_proposal_ids: Optional[Sequence[str]] = None,
     ) -> tuple[TransactionRecord, VerificationResult]:
         """Apply an approved remediation plan atomically and execute post-fix verification."""
-        # Record prior findings before mutation
+        # Record prior findings before mutation (including audit stale suppressions if targeted)
         prior_findings, _, _ = project.check()
 
         # Execute file modifications under transaction
@@ -215,7 +215,14 @@ class RemediationService:
         applied_finding_ids = {
             p["finding_id"] for p in record.applied_proposals if "finding_id" in p
         }
-        target_findings = [f for f in prior_findings if f.id in applied_finding_ids]
+        prior_by_id = {f.id: f for f in prior_findings}
+        if any(fid not in prior_by_id for fid in applied_finding_ids) and hasattr(
+            project, "get_stale_suppression_findings"
+        ):
+            for sf in project.get_stale_suppression_findings():
+                prior_by_id.setdefault(sf.id, sf)
+                prior_findings = [*prior_findings, sf]
+        target_findings = [prior_by_id[fid] for fid in applied_finding_ids if fid in prior_by_id]
 
         # Execute post-fix verification
         verification = PostFixVerifier.verify(

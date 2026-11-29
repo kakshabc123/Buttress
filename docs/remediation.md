@@ -75,8 +75,9 @@ Every generated `RemediationProposal` (`src/buttress/remediation/models.py`) car
 ### Terminal CLI (`buttress fix`)
 
 ```bash
-# Preview proposals across the entire repository
+# Preview proposals across the entire repository (including stale inline ignores)
 buttress fix
+buttress fix --list --include-stale
 
 # Narrow scope to one file, contract, or rule
 buttress fix --scope file --file src/ecommerce/domain.py
@@ -92,7 +93,8 @@ buttress fix --undo tx_1700000000_ab12cd34
 
 ### Web UI Workbench (`buttress show` -> Auto-Remediation)
 
-- **AST Fixes Tab:** Browse proposals filtered by scope (`project`, `file`, `contract`), inspect syntax-highlighted unified CST diffs, view added/removed line counts, and click **Apply Selected Fix** or **Apply All Safe**.
+- **AST Fixes Tab:** Browse proposals sorted with auto-fixable patches first, filter by scope (`project`, `file`, `contract`), toggle **Include stale ignores**, inspect syntax-highlighted unified CST diffs, view added/removed line counts, and click **Apply Selected Fix** or **Apply All Safe**.
+- **Safety & Conflict Protections:** Identical-edit proposals from overlapping contracts are deduplicated before conflict detection, nested imports are skipped by `lazy_import_wrapper`, and `replace_with_public_facade` skips private symbols or forbidden target packages unless explicitly exported.
 - **Boundary Sync Tab:** Compute and apply `[[modules]]` `depends_on` additions/removals directly into `buttress.toml`.
 - **History & Undo Tab:** Inspect chronological `TransactionRecord` snapshots and trigger one-click verified rollback.
 

@@ -83,7 +83,7 @@ buttress check-external --manifest requirements.txt --json
 
 ### `buttress contracts`
 - `buttress contracts list`: Print configured contracts, types, and severity levels.
-- `buttress contracts audit [--json]`: Detect conflicting contracts, ineffective patterns matching zero modules, and stale `# buttress: ignore` comments.
+- `buttress contracts audit [-f terminal|json] [--json] [--strict]`: Detect conflicting contracts, ineffective patterns matching zero modules, and stale `# buttress: ignore` comments (`--strict` exits `1` on warnings/stale suppressions).
 
 ## 5. Inspection, Graph & Reporting Commands
 
@@ -112,6 +112,7 @@ buttress explain myapp.domain myapp.web --json
 Preview, execute, audit, or undo LibCST source fixes:
 ```bash
 buttress fix --scope project
+buttress fix --list --include-stale
 buttress fix --apply --scope file --file src/myapp/domain.py
 buttress fix --history
 buttress fix --undo tx_1700000000_abcd1234

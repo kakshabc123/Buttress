@@ -717,12 +717,14 @@ def register_api_routes(router: Router, project: Project) -> None:
             file_filter = req.query_param("file")
             contract_filter = req.query_param("contract")
             rule_filter = req.query_param("rule")
+            include_stale = (req.query_param("include_stale", "false") or "false").lower() == "true"
 
             plan = project.evaluate_remediations(
                 scope=scope,
                 file_filter=file_filter,
                 contract_filter=contract_filter,
                 rule_filter=rule_filter,
+                include_stale_suppressions=include_stale,
             )
             return json_response(plan.to_dict())
         except Exception as exc:
@@ -752,13 +754,14 @@ def register_api_routes(router: Router, project: Project) -> None:
             finding_id = body.get("finding_id")
             selected_ids = body.get("selected_proposal_ids")
             scope = body.get("scope", "project")
+            include_stale = bool(body.get("include_stale", False))
 
             if finding_id:
                 # Apply single finding remediation
                 record, verification = project.apply_remediations(finding_id=finding_id)
             else:
                 # Apply plan (Fix All or selected IDs)
-                plan = project.evaluate_remediations(scope=scope)
+                plan = project.evaluate_remediations(scope=scope, include_stale_suppressions=include_stale)
                 record, verification = project.apply_remediations(plan=plan, proposal_ids=selected_ids)
 
             return json_response({

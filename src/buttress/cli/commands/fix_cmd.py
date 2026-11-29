@@ -89,6 +89,12 @@ err_console = Console(stderr=True)
     default=None,
     help="Rollback an applied remediation transaction by transaction ID.",
 )
+@click.option(
+    "--include-stale",
+    "include_stale",
+    is_flag=True,
+    help="Include stale or unmatched inline '# buttress: ignore' suppressions as auto-remediable proposals.",
+)
 @click.pass_obj
 def fix_cmd(
     app_ctx: ApplicationContext,
@@ -103,6 +109,7 @@ def fix_cmd(
     yes: bool,
     history: bool,
     undo: Optional[str],
+    include_stale: bool,
 ) -> None:
     """Preview, apply, or undo architectural repairs for contract violations."""
     project = Project.open(root=app_ctx.project_root, config=app_ctx.config_path)
@@ -155,6 +162,7 @@ def fix_cmd(
         file_filter=file_filter,
         contract_filter=contract_filter,
         rule_filter=rule_filter,
+        include_stale_suppressions=include_stale,
     )
 
     if not plan.proposals:

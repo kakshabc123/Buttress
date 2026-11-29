@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Buttress UI 2.0 Frontend & Interactive Platform** (`00df646`, `85ce598`, `fc179a2`, `e49f2e6`, `a6c58b1`):
+  - Rebuilt the Web UI with a monochrome-minimal desktop, tablet, and mobile responsive workspace (`Overview`, `Architecture`, `Dependency Explorer`, `Module Inspector`, `Contracts`, `Violations`, `Remediation`, `Test Impact`, `Baselines & Drift`, `Reports`, `Settings`).
+  - Added clustered multi-container architecture grouping views (`Auto Subpackages`, flat, or grouped scopes) with vertically scrollable module detail drawers (`f45ff25`).
+  - Added interactive Settings persistence (`buttress.toml` / `pyproject.toml`), live Click CLI Reference (`GET /api/v1/help/cli`), troubleshooting & 13-doc GitHub catalog (`docs/*.md`), and simplified borderless branding/footer/README polish (`b06d840`, `af540b5`, `eaa058f`, `c1e8c9d`).
+- **Stale Inline Ignore Auto-Remediation & Dotted-Path Naming**:
+  - Added opt-in stale suppression remediation (`Project.get_stale_suppression_findings()`, `include_stale_suppressions` in `evaluate_remediations`/`apply_remediations`, CLI `buttress fix --include-stale`, API `/api/v1/remediations/plan?include_stale=true`, Web UI `#chk-rem-include-stale`, and stale-suppression verification in `PostFixVerifier`).
+  - Added `match_target` (`"leaf"` | `"full_path"`) and `match_full_path` support to declarative `naming_convention` contracts across engine, registry, and Web UI Contract Builder, plus `details.targets` metadata on `max_dependency_limit`.
+  - Added `-f / --format [terminal|json]` and `--strict` flags on `buttress contracts audit` and exposed stale inline suppression file/line entries in the Web UI Contract Audit panel.
+
+### Changed & Fixed
+- **SQLite Batch Session Caching & Cache Recovery** (`7e618b8`, `f8a3dff`):
+  - Batched SQLite file-cache preloads per scan session, skipped redundant schema DDL writes on warm caches, fixed `Project.scan(force=True)` to preserve `[project].source_roots` and write updated entries via `force_refresh`, and hardened `SqliteCacheStore.initialize()` / `CacheManager.session()` to self-recover cleanly if `.buttress/` is cleared while the server runs.
+- **Deterministic Graph Cycle Traversal & Multi-Cycle SCC Detection** (`f8a3dff`):
+  - Sorted adjacency and SCC node iteration across `DependencyGraph` and `AcyclicSiblingsContract` so baseline cycle fingerprints remain identical across runs, and enabled `all_scc_cycles=True` so distinct elementary cycles inside a merged SCC are all surfaced cleanly.
+- **CLI, Security & Remediation Stability** (`dd0668c`, `e7c5a0f`, `e37b80c`, `f8a3dff`):
+  - Normalized relative `--root` / `--config` paths in CLI entrypoint and precedence resolution, escaped Rich square-bracket markup in terminal findings, indexed sibling `tests/` directories for `src/`-layout test impact analysis, attached source locations (`line=1`) on zero-import module findings, guarded `ReplaceWithPublicFacadeRule` against private/unexported or forbidden symbols, collapsed convergent identical-edit proposals before conflict checks, restricted `LazyImportWrapperRule` to top-level imports, and refined Violations/Overview/Remediation UI layouts.
 - **One-Click Architecture Auto-Remediation Engine (`buttress fix`)**:
   - Implemented an end-to-end 15-stage auto-remediation transaction lifecycle in `buttress.remediation` (`service.py`, `transaction.py`, `models.py`, `diff.py`):
     - Finding discovery, rule applicability matching, and proposal synthesis.

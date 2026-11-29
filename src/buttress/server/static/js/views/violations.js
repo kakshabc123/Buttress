@@ -100,7 +100,7 @@ export async function renderViolations(container, { isStale }) {
           <div class="kv-list">
             <div class="kv-row"><span class="kv-key">Importer</span><span class="kv-val mono">${escapeHtml(detail.importer || "—")}</span></div>
             <div class="kv-row"><span class="kv-key">Imported</span><span class="kv-val mono">${escapeHtml(detail.imported || "—")}</span></div>
-            <div class="kv-row"><span class="kv-key">Location</span><span class="kv-val mono">${escapeHtml(detail.location?.file || "—")}${detail.location?.line ? `:${detail.location.line}` : ""}</span></div>
+            <div class="kv-row"><span class="kv-key">Location</span><span class="kv-val mono">${escapeHtml(detail.location?.file ? String(detail.location.file).replace(/\\/g, "/") : "—")}${detail.location?.line ? `:${detail.location.line}` : ""}</span></div>
           </div>
 
           ${
@@ -199,12 +199,14 @@ export async function renderViolations(container, { isStale }) {
           <tbody>
             ${pageRows
               .map((v) => {
-                const loc = v.location?.file ? `${v.location.file}${v.location.line ? `:${v.location.line}` : ""}` : "—";
+                const normFile = v.location?.file ? String(v.location.file).replace(/\\/g, "/") : "";
+                const loc = normFile ? `${normFile}${v.location.line ? `:${v.location.line}` : ""}` : "—";
+                const pathLabel = v.imported ? `${v.importer || "—"} \u2192 ${v.imported}` : (v.importer || "—");
                 return `
                 <tr class="${v.id === selectedId ? "row-selected" : ""}" data-vid="${escapeHtml(v.id)}" style="cursor:pointer;">
                   <td>${severityDotHtml(v.severity)}</td>
                   <td class="mono text-strong" style="font-weight:500;">${escapeHtml(v.rule_name)}</td>
-                  <td class="mono text-secondary" style="font-size:11.5px;">${escapeHtml(v.importer || "—")} &rarr; ${escapeHtml(v.imported || "—")}</td>
+                  <td class="mono text-secondary" style="font-size:11.5px;">${escapeHtml(pathLabel)}</td>
                   <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(loc)}</td>
                 </tr>
               `;

@@ -36,19 +36,53 @@ class ReplaceWithPublicFacadeRule(BaseRemediationRule):
         if match:
             return match.group(1)
 
-        # If targeting a private module like mypkg._internal -> mypkg
+        # Only deduce parent facade heuristically for protected/public_interface contracts
+        if finding.contract_type not in ("public_interface", "protected"):
+            return None
+
         target = finding.target_module
         if target and "._" in target:
-            # candidate is the parent before ._
             parts = target.split("._")
             return parts[0]
         return None
+
+    def _facade_exports_symbol(self, facade_mod: str, symbol: str, context: Any) -> bool:
+        """Check declared public_interface metadata on context when available."""
+        config = getattr(context, "config", None)
+        if config is None:
+            return True
+        for mod_cfg in getattr(config, "modules", ()) or ():
+            if getattr(mod_cfg, "path", None) == facade_mod and getattr(mod_cfg, "exclusive_interface", False):
+                allowed = set(getattr(mod_cfg, "public_interface", ()) or ())
+                if allowed and symbol not in allowed:
+                    return False
+        for c_dict in getattr(config, "contracts", ()) or ():
+            if c_dict.get("type") == "public_interface" and c_dict.get("module_path") == facade_mod:
+                allowed = set(c_dict.get("public_interface", ()) or ())
+                if allowed and symbol not in allowed:
+                    return False
+        return True
 
     def can_remediate(self, finding: Finding, context: Any = None) -> bool:
         if not finding.location or not finding.location.file_path:
             return False
         suggested = self._extract_suggested_target(finding)
-        return suggested is not None and suggested != finding.target_module
+        if not suggested or suggested == finding.target_module:
+            return False
+
+        # Avoid rewriting imports to private/unexported symbols on the facade package
+        full_path, source = self._get_file_and_source(finding, context)
+        if full_path and source:
+            try:
+                tree = ast.parse(source)
+                node = SourceCodeTransformer.find_import_node_at_line(tree, finding.location.line)
+                if isinstance(node, ast.ImportFrom):
+                    for alias in node.names:
+                        if alias.name.startswith("_") or not self._facade_exports_symbol(suggested, alias.name, context):
+                            return False
+            except SyntaxError:
+                return False
+        return True
 
     def evaluate(self, finding: Finding, context: Any = None) -> RemediationProposal:
         full_path, source = self._get_file_and_source(finding, context)

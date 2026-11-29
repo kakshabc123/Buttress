@@ -81,6 +81,8 @@ class DeclarativeContract(BaseContract):
         required_prefix: Optional[str] = None,
         required_suffix: Optional[str] = None,
         regex_pattern: Optional[str] = None,
+        match_target: Optional[str] = None,
+        match_full_path: bool = False,
         # Capability: module_ownership
         ownership_map: Optional[dict[str, str]] = None,
         disallow_cross_boundary: bool = True,
@@ -151,6 +153,12 @@ class DeclarativeContract(BaseContract):
         self.required_prefix = prefix_val.strip() if prefix_val else None
         self.required_suffix = suffix_val.strip() if suffix_val else None
         self.regex_pattern = regex_pattern.strip() if regex_pattern else None
+        if match_target is not None:
+            self.match_target = str(match_target).strip().lower()
+        elif match_full_path:
+            self.match_target = "full_path"
+        else:
+            self.match_target = "leaf"
 
         # Capability: module_ownership
         self.ownership_map = dict(ownership_map or {})
@@ -209,6 +217,10 @@ class DeclarativeContract(BaseContract):
             if not self.required_prefix and not self.required_suffix and not self.regex_pattern:
                 raise ValueError(
                     f"Declarative contract '{self.name}' (naming_convention) requires at least one of 'required_prefix', 'required_suffix', or 'regex_pattern'."
+                )
+            if self.match_target not in ("leaf", "full_path"):
+                raise ValueError(
+                    f"Declarative contract '{self.name}' invalid match_target '{self.match_target}'. Must be 'leaf' or 'full_path'."
                 )
             if self.regex_pattern:
                 try:
@@ -482,13 +494,14 @@ class DeclarativeContract(BaseContract):
             leaf = mod.split(".")[-1]
             if leaf == "__init__":
                 continue
+            subject = mod if self.match_target == "full_path" else leaf
             violation_reasons: list[str] = []
 
-            if self.required_prefix and not leaf.startswith(self.required_prefix):
+            if self.required_prefix and not subject.startswith(self.required_prefix):
                 violation_reasons.append(f"missing prefix '{self.required_prefix}'")
-            if self.required_suffix and not leaf.endswith(self.required_suffix):
+            if self.required_suffix and not subject.endswith(self.required_suffix):
                 violation_reasons.append(f"missing suffix '{self.required_suffix}'")
-            if self.regex_pattern and not re.match(self.regex_pattern, leaf):
+            if self.regex_pattern and not re.match(self.regex_pattern, subject):
                 violation_reasons.append(f"does not match pattern '{self.regex_pattern}'")
 
             if violation_reasons:
@@ -525,6 +538,8 @@ class DeclarativeContract(BaseContract):
                             "violation_type": "naming_violation",
                             "module": mod,
                             "leaf_name": leaf,
+                            "match_target": self.match_target,
+                            "subject": subject,
                             "reasons": violation_reasons,
                         },
                     )

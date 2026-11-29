@@ -140,6 +140,8 @@ class ContractRegistry:
             "required_prefix",
             "required_suffix",
             "regex_pattern",
+            "match_target",
+            "match_full_path",
             "ownership_map",
             "disallow_cross_boundary",
             "allowed_cross_boundary",

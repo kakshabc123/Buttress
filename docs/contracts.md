@@ -164,8 +164,8 @@ Supported capabilities (`DeclarativeCapability` in `src/buttress/contracts/decla
 | --- | --- | --- |
 | `forbidden_dependencies` | Block imports matching source and target glob patterns | `source_pattern`, `forbidden_pattern`, `allow_indirect`, `as_packages`, `exceptions` |
 | `allowed_dependencies` | Allow matched modules to import only approved targets | `module_pattern`, `allowed_targets`, `as_packages`, `exceptions` |
-| `max_dependency_limit` | Limit coupling fan-out (`efferent`, `afferent`, or `total`) | `module_pattern`, `metric`, `max_count` |
-| `naming_convention` | Enforce module naming prefixes, suffixes, or regexes | `module_pattern`, `required_prefix`, `required_suffix`, `regex_pattern` |
+| `max_dependency_limit` | Limit coupling fan-out (`efferent`, `afferent`, or `total`); populates `details.targets` | `module_pattern`, `metric`, `max_count` |
+| `naming_convention` | Enforce module naming prefixes, suffixes, or regexes (on `leaf` or `full_path`) | `module_pattern`, `required_prefix`, `required_suffix`, `regex_pattern`, `match_target`, `match_full_path` |
 | `module_ownership` | Restrict cross-boundary calls between ownership teams/zones | `ownership_map`, `disallow_cross_boundary`, `allowed_cross_boundary` |
 | `restricted_imports` | Enforce allowlisted callers on targeted modules | `restricted_targets`, `allowed_importers`, `exceptions` |
 
@@ -223,7 +223,7 @@ from ecommerce.legacy import helper  # buttress: ignore
 
 ### Auditing Rules for Conflicts and Stale Exemptions
 
-Run `buttress contracts audit` (or click **Audit Rules** in the Contracts view) to inspect your rule set via `ContractAnalyzer`:
+Run `buttress contracts audit` (or `buttress contracts audit -f json --strict`, or click **Audit Rules** in the Contracts view) to inspect your rule set via `ContractAnalyzer`:
 1. **Conflicting rules:** Identifies overlapping allow and forbid constraints across `forbidden`, `layers`, `protected`, and `module_policy`.
 2. **Ineffective rules:** Warns when configured module names or glob patterns match zero discovered modules in the project graph.
-3. **Stale exemptions:** Flags `ignore_imports` entries and `# buttress: ignore` source comments whose violations no longer occur so technical debt cleanups stay accurate.
+3. **Stale exemptions:** Flags `ignore_imports` entries and `# buttress: ignore` source comments whose violations no longer occur so technical debt cleanups stay accurate. Unmatched inline suppressions can also be auto-removed via `buttress fix --include-stale`.

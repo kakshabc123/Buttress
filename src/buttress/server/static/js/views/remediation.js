@@ -35,6 +35,10 @@ export async function renderRemediation(container, { isStale }) {
             <option value="file">Scope: File</option>
             <option value="contract">Scope: Contract</option>
           </select>
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+            <input id="chk-rem-include-stale" type="checkbox">
+            <span>Include stale ignores</span>
+          </label>
           <span class="text-secondary mono" id="rem-plan-stats" style="font-size:12px;">Evaluating proposals…</span>
         </div>
         <div style="display:flex; gap:8px;">
@@ -99,6 +103,7 @@ export async function renderRemediation(container, { isStale }) {
   let selectedFindingId = store.get().selectedFindingId;
 
   const scopeSelect = document.getElementById("sel-rem-scope");
+  const includeStaleCheck = document.getElementById("chk-rem-include-stale");
   const suggestionsList = document.getElementById("rem-suggestions-list");
   const diffContainer = document.getElementById("rem-diff-container");
   const impactSummary = document.getElementById("rem-impact-summary");
@@ -157,10 +162,15 @@ export async function renderRemediation(container, { isStale }) {
   async function loadPlan() {
     suggestionsList.innerHTML = `<div class="panel-body text-muted">Evaluating proposals…</div>`;
     try {
-      currentPlan = await API.getRemediationPlan({ scope: scopeSelect.value });
+      currentPlan = await API.getRemediationPlan({
+        scope: scopeSelect.value,
+        include_stale: Boolean(includeStaleCheck?.checked),
+      });
       if (isStale()) return;
 
-      const proposals = currentPlan.proposals || [];
+      const rawProposals = currentPlan.proposals || [];
+      const order = { automatic: 0, requires_input: 1, blocked: 2, manual: 3 };
+      const proposals = rawProposals.slice().sort((a, b) => (order[a.fixability] ?? 9) - (order[b.fixability] ?? 9));
       const eligibleCount = currentPlan.eligible_proposals_count || 0;
       document.getElementById("rem-plan-stats").textContent =
         `${proposals.length} proposal${proposals.length === 1 ? "" : "s"} · ${eligibleCount} auto-fixable across ${currentPlan.total_files || 0} file(s)`;
@@ -334,7 +344,10 @@ export async function renderRemediation(container, { isStale }) {
     });
     if (!ok) return;
     try {
-      const res = await API.applyRemediation({ scope: scopeSelect.value });
+      const res = await API.applyRemediation({
+        scope: scopeSelect.value,
+        include_stale: Boolean(includeStaleCheck?.checked),
+      });
       store.invalidateCache();
       showToast("Batch fix applied", `${res.transaction?.tx_id}: ${res.verification?.message || "Verified"}`, "pass");
       await Promise.all([loadPlan(), loadHistory()]);
@@ -361,6 +374,7 @@ export async function renderRemediation(container, { isStale }) {
   });
 
   scopeSelect.addEventListener("change", loadPlan);
+  includeStaleCheck?.addEventListener("change", loadPlan);
   document.getElementById("btn-refresh-history").addEventListener("click", loadHistory);
 
   container.querySelectorAll("[data-rem-mode]").forEach((btn) => {

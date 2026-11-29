@@ -40,8 +40,8 @@ baseline_diff = project.compare_baseline(active)
 # 3. Audit contract consistency (conflicts, ineffective rules, stale ignores)
 audit = project.audit_contracts()
 
-# 4. Plan LibCST remediations without modifying files
-plan = project.evaluate_remediations(scope="project")
+# 4. Plan LibCST remediations (optionally including stale inline ignore cleanups)
+plan = project.evaluate_remediations(scope="project", include_stale_suppressions=True)
 
 # 5. Export reports (json, sarif, dot, mermaid, plain)
 sarif_json = project.export_report(format="sarif")
@@ -98,9 +98,9 @@ The local server enforces loopback `Host` validation, loopback `Origin` CSRF val
 | `GET /api/v1/dependencies/external` | `?include_optional=&include_dev=&strict_conditional=&manifest=` | Third-party dependency audit (`manifest` restricted to `project_root`; returns `403` on traversal) |
 | `GET /api/v1/dependencies/path` | `?source=&target=` | Shortest dependency chain between two modules |
 | `GET /api/v1/remediations/rules` | None | List registered built-in and entry-point remediation rules |
-| `GET /api/v1/remediations/plan` | `?scope=project|file|contract|violation&file=&contract=&rule=` | Compute proposals, AST diffs, and conflict reports (`400` on invalid scope) |
+| `GET /api/v1/remediations/plan` | `?scope=project|file|contract|violation&file=&contract=&rule=&include_stale=true|false` | Compute proposals, AST diffs, and conflict reports (`400` on invalid scope) |
 | `GET /api/v1/remediations/preview/{finding_id}` | Path: `finding_id` | Preview unified diff and line-change counts for one finding |
-| `POST /api/v1/remediations/apply` | JSON `{ "scope": ..., "proposal_ids": [...] }` | Execute transactional patch batch + verification (`200` / `400` / `409`) |
+| `POST /api/v1/remediations/apply` | JSON `{ "scope": ..., "proposal_ids": [...], "include_stale": bool }` | Execute transactional patch batch + verification (`200` / `400` / `409`) |
 | `GET /api/v1/remediations/history` | None | Return `TransactionRecord` list sorted newest first |
 | `POST /api/v1/remediations/undo` | JSON `{ "tx_id": "..." }` | Restore pre-fix backups atomically and mark transaction rolled back |
 | `GET /api/v1/baseline` | None | Read current `buttress.baseline.json` metadata and entry counts |

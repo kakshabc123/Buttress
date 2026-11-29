@@ -249,6 +249,12 @@ export async function renderContracts(container, { isStale, onCleanup }) {
               <input id="custom-prefix" class="input mono" value="${escapeHtml(existing.required_prefix || "")}" placeholder="Prefix (optional)">
               <input id="custom-suffix" class="input mono" value="${escapeHtml(existing.required_suffix || "")}" placeholder="Suffix (optional)">
             </div>
+            <div style="margin-top:8px;">
+              <select id="custom-match-target" class="select" aria-label="Naming match target">
+                <option value="leaf" ${(existing.match_target || "leaf") === "leaf" ? "selected" : ""}>Match Target: Leaf Module Name</option>
+                <option value="full_path" ${existing.match_target === "full_path" ? "selected" : ""}>Match Target: Full Dotted Module Path</option>
+              </select>
+            </div>
           `;
         } else if (selectedCap === "module_ownership") {
           const mapStr = Object.entries(existing.ownership_map || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
@@ -386,6 +392,7 @@ export async function renderContracts(container, { isStale, onCleanup }) {
         if (p) payload.required_prefix = p;
         if (s) payload.required_suffix = s;
         if (r) payload.regex_pattern = r;
+        payload.match_target = document.getElementById("custom-match-target")?.value || "leaf";
       } else if (cap === "module_ownership") {
         const mapObj = {};
         (document.getElementById("custom-ownership-map")?.value || "").split("\n").forEach((line) => {

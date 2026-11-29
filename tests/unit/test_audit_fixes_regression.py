@@ -544,3 +544,125 @@ max_count = 0
 
         res_strict = cli_runner.invoke(cli, ["-r", str(sample_repo), "contracts", "audit", "--strict"])
         assert res_strict.exit_code == 1
+
+    def test_declarative_naming_convention_supports_full_dotted_path(self) -> None:
+        from buttress.contracts.declarative import DeclarativeCapability, DeclarativeContract
+        from buttress.domain.graph import DependencyGraph
+
+        graph = DependencyGraph(
+            nodes={"acme.services.order_svc", "acme.legacy.helper_mod", "acme.services.__init__"},
+            edges={},
+        )
+        contract = DeclarativeContract(
+            name="FullPathRule",
+            capability=DeclarativeCapability.NAMING_CONVENTION.value,
+            module_pattern="acme.*",
+            regex_pattern=r"^acme\.services\.[a-z0-9_]+$",
+            match_target="full_path",
+        )
+        res = contract.evaluate(graph)
+        assert not res.passed
+        assert len(res.findings) == 1
+        assert res.findings[0].source_module == "acme.legacy.helper_mod"
+        assert res.findings[0].details.get("match_target") == "full_path"
+
+    def test_stale_inline_suppression_end_to_end_remediation_and_rollback(
+        self, cli_runner: CliRunner, sample_repo: Path
+    ) -> None:
+        import urllib.request
+
+        from buttress.remediation.models import FixabilityStatus, VerificationStatus
+        from buttress.server.server import ButtressServer
+
+        target = sample_repo / "src" / "app" / "web.py"
+        original_text = "import os  # buttress: ignore[NoSuchRule]\n"
+        target.write_text(original_text, encoding="utf-8")
+
+        proj = Project.open(sample_repo)
+        # Default plan excludes audit warnings so check()-only remediation semantics remain intact
+        default_plan = proj.evaluate_remediations()
+        assert all(p.rule_id != "remove_stale_ignore_comment" for p in default_plan.proposals)
+
+        # CLI --include-stale surfaces the proposal
+        cli_res = cli_runner.invoke(cli, ["-r", str(sample_repo), "fix", "--list", "--include-stale"])
+        assert cli_res.exit_code == 0
+        assert "1 violation(s) automatically fixable" in cli_res.output
+        assert all(w in cli_res.output for w in ("Remove", "Obsolete", "Ignore"))
+
+        # HTTP endpoint /api/v1/remediations/plan?include_stale=true exposes it
+        srv = ButtressServer(Project.open(sample_repo), host="127.0.0.1", port=0)
+        url = srv.start_background()
+        try:
+            with urllib.request.urlopen(f"{url}api/v1/remediations/plan?include_stale=true") as resp:
+                api_plan = json.loads(resp.read().decode("utf-8"))
+                assert any(p["rule_id"] == "remove_stale_ignore_comment" for p in api_plan["proposals"])
+        finally:
+            srv.stop()
+
+        # Apply -> Verify -> Rollback via Project API
+        stale_plan = proj.evaluate_remediations(include_stale_suppressions=True)
+        stale_props = [p for p in stale_plan.proposals if p.rule_id == "remove_stale_ignore_comment"]
+        assert len(stale_props) == 1
+        assert stale_props[0].fixability == FixabilityStatus.AUTOMATIC
+
+        tx, ver = proj.apply_remediations(plan=stale_plan, proposal_ids=[stale_props[0].proposal_id])
+        assert ver.status == VerificationStatus.SUCCESS
+        assert "NoSuchRule" not in target.read_text(encoding="utf-8")
+        assert len(Project.open(sample_repo).audit_contracts()["stale_suppressions"]) == 0
+
+        rb_rec, rb_ver = proj.rollback_remediation(tx.tx_id)
+        assert rb_rec.rolled_back
+        assert rb_ver.status == VerificationStatus.SUCCESS
+        assert target.read_text(encoding="utf-8") == original_text
+
+    def test_replace_with_public_facade_skips_private_and_forbidden_symbols(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.domain.finding import Finding, Severity
+        from buttress.domain.module import SourceLocation
+        from buttress.remediation.rules.builtin.replace_with_public_facade import (
+            ReplaceWithPublicFacadeRule,
+        )
+
+        pkg = tmp_path / "src" / "acme"
+        (pkg / "billing").mkdir(parents=True)
+        (pkg / "shipping").mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "billing" / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "shipping" / "__init__.py").write_text("__all__ = ['ShippingService']\n", encoding="utf-8")
+        (pkg / "shipping" / "_carrier.py").write_text("class _CarrierClient:\n    pass\n", encoding="utf-8")
+        (pkg / "billing" / "service.py").write_text(
+            "from __future__ import annotations\nfrom acme.shipping._carrier import _CarrierClient\n\n"
+            "def quote(c: _CarrierClient | None = None) -> int:\n    return 1\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "buttress.toml").write_text(
+            """source_roots = ["src"]
+project_packages = ["acme"]
+
+[[contracts]]
+name = "NoShip"
+type = "forbidden"
+source_modules = ["acme.billing.*"]
+forbidden_modules = ["acme.shipping.*"]
+
+[[modules]]
+path = "acme.shipping"
+public_interface = ["ShippingService"]
+exclusive_interface = true
+""",
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        rule = ReplaceWithPublicFacadeRule()
+        finding = Finding(
+            id="f_priv",
+            rule_name="NoShip",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="Forbidden import",
+            location=SourceLocation(file_path=Path("src/acme/billing/service.py"), line=2, column=0),
+            import_chain=("acme.billing.service", "acme.shipping._carrier"),
+        )
+        assert rule.can_remediate(finding, proj) is False

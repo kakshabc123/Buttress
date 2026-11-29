@@ -62,12 +62,27 @@ class PostFixVerifier:
         active_fps = {v.fingerprint for v in active_violations if v.fingerprint}
         active_ids = {v.id for v in active_violations}
 
+        # Include remaining stale inline suppressions if any targeted finding is an audit suppression
+        remaining_stale_locs: set[tuple[str, int]] = set()
+        if any(f.contract_type == "audit" for f in target_findings) and hasattr(project, "audit_contracts"):
+            for supp in project.audit_contracts().get("stale_suppressions", []):
+                f_str = str(supp.get("file") or "").replace("\\", "/")
+                l_no = int(supp.get("line") or 0)
+                if f_str and l_no:
+                    remaining_stale_locs.add((f_str, l_no))
+
         # 3. Check target findings resolution
         resolved_ids: list[str] = []
         remaining_ids: list[str] = []
 
         for f in target_findings:
-            if f.fingerprint and f.fingerprint in active_fps:
+            if f.contract_type == "audit" and f.location:
+                key = (f.location.file_path.as_posix().replace("\\", "/"), f.location.line)
+                if key in remaining_stale_locs:
+                    remaining_ids.append(f.id)
+                else:
+                    resolved_ids.append(f.id)
+            elif f.fingerprint and f.fingerprint in active_fps:
                 remaining_ids.append(f.id)
             elif f.id in active_ids:
                 remaining_ids.append(f.id)
