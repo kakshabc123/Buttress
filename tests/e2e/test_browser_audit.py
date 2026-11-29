@@ -217,6 +217,18 @@ class TestBrowserAuditAndInteractionMatrix:
         assert page.locator("#main-graph-svg .cluster-box").count() >= 1
         assert page.locator("#main-graph-svg .node-group").count() >= 4
 
+        # Switch Group By parameter -> Stability Tiers splits nodes into multiple containers
+        page.select_option("#arch-group-by", "stability")
+        page.wait_for_timeout(150)
+        assert page.locator("#main-graph-svg .cluster-box").count() >= 2
+
+        page.select_option("#arch-group-by", "depth")
+        page.wait_for_timeout(150)
+        assert page.locator("#main-graph-svg .cluster-box").count() >= 2
+
+        page.select_option("#arch-group-by", "auto")
+        page.wait_for_timeout(150)
+
         # Toggle Accessible Table View
         toggle_btn = page.locator("#btn-toggle-view-mode")
         toggle_btn.click()

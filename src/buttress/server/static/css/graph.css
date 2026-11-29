@@ -119,45 +119,54 @@
 
 /* SVG Graph Primitives */
 .cluster-box {
-  fill: rgba(248, 248, 247, 0.85);
-  stroke: #E5E5E2;
-  stroke-width: 1;
+  fill: rgba(248, 248, 247, 0.9);
+  stroke: #DDDDD8;
+  stroke-width: 1.25;
 }
 
 .cluster-label {
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
-  fill: #5C5C58;
+  fill: #4A4A46;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
 .graph-edge {
   fill: none;
-  stroke: #D0D0CA;
-  stroke-width: 1.25;
+  stroke: #B8B8B0;
+  stroke-width: 1.15;
+  stroke-opacity: 0.65;
   transition: stroke 0.12s ease, stroke-opacity 0.12s ease;
+}
+
+.graph-edge.dense-edge {
+  stroke-opacity: 0.18;
+}
+
+.graph-edge.focused-hidden {
+  stroke-opacity: 0;
 }
 
 .graph-edge.type-only {
   stroke-dasharray: 4 3;
-  stroke: #BCBCB4;
 }
 
 .graph-edge.cycle-edge {
   stroke: #DC2626;
   stroke-width: 1.6;
+  stroke-opacity: 0.9;
 }
 
 .graph-edge.highlighted {
   stroke: #171717;
-  stroke-width: 2;
-  opacity: 1;
+  stroke-width: 1.9;
+  stroke-opacity: 1;
 }
 
 .graph-edge.dimmed {
-  opacity: 0.14;
+  stroke-opacity: 0.06;
 }
 
 .node-group {

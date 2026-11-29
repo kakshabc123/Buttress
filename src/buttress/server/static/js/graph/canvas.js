@@ -1,5 +1,5 @@
 /**
- * Interactive Pan/Zoom/Fit Controller and Neighbor Highlighting for SVG Graph Canvas.
+ * Interactive Pan/Zoom/Fit Controller and Hover/Selection Neighbor Highlighting.
  */
 import { escapeHtml } from "../core/dom.js";
 
@@ -16,6 +16,7 @@ export class GraphCanvasController {
     this.dragMoved = false;
     this.startX = 0;
     this.startY = 0;
+    this.selectedId = null;
     this.tooltip = null;
 
     this._createTooltip();
@@ -47,7 +48,7 @@ export class GraphCanvasController {
     const bw = Math.max(100, this.layout.bounds.width);
     const bh = Math.max(100, this.layout.bounds.height);
     const padding = 24;
-    const nextScale = Math.min(1.15, Math.max(0.25, Math.min((viewW - padding * 2) / bw, (viewH - padding * 2) / bh)));
+    const nextScale = Math.min(1.1, Math.max(0.18, Math.min((viewW - padding * 2) / bw, (viewH - padding * 2) / bh)));
 
     this.scale = nextScale;
     this.tx = (viewW - bw * nextScale) / 2;
@@ -60,14 +61,16 @@ export class GraphCanvasController {
     const cx = (rect.width || 800) / 2;
     const cy = (rect.height || 460) / 2;
     const prev = this.scale;
-    const next = Math.min(2.8, Math.max(0.2, prev * factor));
+    const next = Math.min(2.8, Math.max(0.18, prev * factor));
     this.tx = cx - ((cx - this.tx) / prev) * next;
     this.ty = cy - ((cy - this.ty) / prev) * next;
     this.scale = next;
     this._applyTransform();
   }
 
-  highlightNeighborhood(moduleId) {
+  highlightNeighborhood(moduleId, persistSelection = true) {
+    if (persistSelection) this.selectedId = moduleId;
+
     const nodes = this.svgEl.querySelectorAll(".node-group");
     const edges = this.svgEl.querySelectorAll(".graph-edge");
 
@@ -136,19 +139,22 @@ export class GraphCanvasController {
 
       nodeEl.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.highlightNeighborhood(modId);
+        this.highlightNeighborhood(modId, true);
         if (this.onSelectNode) this.onSelectNode(modId);
       });
 
       nodeEl.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          this.highlightNeighborhood(modId);
+          this.highlightNeighborhood(modId, true);
           if (this.onSelectNode) this.onSelectNode(modId);
         }
       });
 
       nodeEl.addEventListener("mouseenter", (e) => {
+        if (!this.selectedId) {
+          this.highlightNeighborhood(modId, false);
+        }
         if (!nodeMeta || !this.tooltip) return;
         const rect = this.wrapEl.getBoundingClientRect();
         this.tooltip.innerHTML = `
@@ -156,18 +162,21 @@ export class GraphCanvasController {
           <div style="color:#D4D4D0; margin-top:2px;">Ca: ${nodeMeta.afferent_ca} &middot; Ce: ${nodeMeta.efferent_ce} &middot; I: ${nodeMeta.instability}${nodeMeta.in_cycle ? " &middot; In Cycle" : ""}</div>
         `;
         this.tooltip.hidden = false;
-        this.tooltip.style.left = `${Math.min(rect.width - 220, Math.max(10, e.clientX - rect.left + 12))}px`;
+        this.tooltip.style.left = `${Math.min(rect.width - 240, Math.max(10, e.clientX - rect.left + 12))}px`;
         this.tooltip.style.top = `${Math.max(10, e.clientY - rect.top - 42)}px`;
       });
 
       nodeEl.addEventListener("mouseleave", () => {
         if (this.tooltip) this.tooltip.hidden = true;
+        if (!this.selectedId) {
+          this.highlightNeighborhood(null, false);
+        }
       });
     });
 
     this.svgEl.addEventListener("click", () => {
       if (!this.dragMoved) {
-        this.highlightNeighborhood(null);
+        this.highlightNeighborhood(null, true);
       }
     });
   }

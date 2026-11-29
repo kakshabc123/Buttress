@@ -1,10 +1,11 @@
 /**
- * Architecture View — Interactive Clustered SVG Dependency Graph, Filters, Accessible Table Toggle & Module Details.
+ * Architecture View — Multi-Container Clustered SVG Graph, Grouping Parameter Selector,
+ * Edge Focus Toggle, Accessible Table Toggle & Module Details.
  */
 import { API } from "../core/api.js";
 import { store } from "../core/state.js";
 import { emptyStateHtml, escapeHtml } from "../core/dom.js";
-import { computeClusteredLayout } from "../graph/layout.js";
+import { computeClusteredLayout, detectSubpackageSplitRoots } from "../graph/layout.js";
 import { renderGraphSvg } from "../graph/renderer.js";
 import { GraphCanvasController } from "../graph/canvas.js";
 import { renderAccessibleGraphTable } from "../graph/table_fallback.js";
@@ -14,13 +15,20 @@ export async function renderArchitecture(container, { isStale }) {
     <div class="page-header-bar">
       <div>
         <h1 class="page-title">Architecture Graph</h1>
-        <p class="page-subtitle">Package-clustered dependency topology, hubs, and circular dependency rings.</p>
+        <p class="page-subtitle">Organized multi-container dependency topology, stability tiers, and cycle inspection.</p>
       </div>
       <div class="page-actions">
-        <select id="pkg-filter-select" class="select select-sm" aria-label="Filter by package">
-          <option value="all">All Packages</option>
+        <select id="arch-group-by" class="select select-sm" aria-label="Group containers by">
+          <option value="auto">Group: Auto Subpackages</option>
+          <option value="stability">Group: Stability Tiers</option>
+          <option value="depth">Group: Dependency Depth</option>
+          <option value="package">Group: Root Package</option>
         </select>
-        <input id="arch-search-input" class="input input-sm mono" type="search" placeholder="Highlight module…" aria-label="Filter graph nodes" style="width: 170px;">
+        <select id="pkg-filter-select" class="select select-sm" aria-label="Filter by package or domain">
+          <option value="all">All Scopes</option>
+        </select>
+        <input id="arch-search-input" class="input input-sm mono" type="search" placeholder="Filter module…" aria-label="Filter graph nodes" style="width: 150px;">
+        <button id="btn-toggle-edges" class="btn btn-secondary btn-sm" type="button" aria-pressed="false" title="Hide background edges until a node is hovered or selected">Focus Edges</button>
         <button id="btn-toggle-cycles" class="btn btn-secondary btn-sm" type="button" aria-pressed="false">Cycles Only</button>
         <button id="btn-toggle-view-mode" class="btn btn-secondary btn-sm" type="button">Table View</button>
       </div>
@@ -55,17 +63,19 @@ export async function renderArchitecture(container, { isStale }) {
           <span class="panel-meta">Inspector</span>
         </div>
         <div class="panel-body" id="arch-details-body">
-          ${emptyStateHtml("No Module Selected", "Click any node in the graph or table to inspect its coupling metrics, imports, and dependents.")}
+          ${emptyStateHtml("No Module Selected", "Click any node in a container to inspect coupling metrics, imports, and dependents.")}
         </div>
       </aside>
     </div>
   `;
 
-  let rawGraph = await store.ensureGraph();
+  const rawGraph = await store.ensureGraph();
   if (isStale()) return;
 
+  const groupSelect = document.getElementById("arch-group-by");
   const pkgSelect = document.getElementById("pkg-filter-select");
   const searchInput = document.getElementById("arch-search-input");
+  const edgeFocusBtn = document.getElementById("btn-toggle-edges");
   const cyclesBtn = document.getElementById("btn-toggle-cycles");
   const viewModeBtn = document.getElementById("btn-toggle-view-mode");
   const canvasWrap = document.getElementById("graph-canvas-wrap");
@@ -74,19 +84,41 @@ export async function renderArchitecture(container, { isStale }) {
   const detailsBody = document.getElementById("arch-details-body");
   const summaryEl = document.getElementById("arch-graph-summary");
 
-  const packages = Array.from(new Set((rawGraph.nodes || []).map((n) => n.package))).sort();
-  pkgSelect.innerHTML = `<option value="all">All Packages (${packages.length})</option>` +
-    packages.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
+  const nodes = rawGraph.nodes || [];
+  const rootPackages = Array.from(new Set(nodes.map((n) => n.package))).sort();
+  const splitRoots = detectSubpackageSplitRoots(nodes);
+  const subpackages = Array.from(
+    new Set(
+      nodes
+        .filter((n) => splitRoots.has(n.package) && n.id.includes("."))
+        .map((n) => n.id.split(".").slice(0, 2).join("."))
+    )
+  ).sort();
+
+  let scopeOpts = `<option value="all">All Scopes (${nodes.length})</option>`;
+  if (rootPackages.length > 0) {
+    scopeOpts += rootPackages.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
+  }
+  if (subpackages.length > 0) {
+    scopeOpts += `<optgroup label="Domains / Subpackages">` +
+      subpackages.map((sp) => `<option value="${escapeHtml(sp)}">${escapeHtml(sp)}</option>`).join("") +
+      `</optgroup>`;
+  }
+  pkgSelect.innerHTML = scopeOpts;
 
   let cyclesOnly = false;
+  let focusEdgesOnly = (rawGraph.edges || []).length > 120;
   let tableMode = false;
   let controller = null;
   let selectedId = store.get().selectedModule;
 
+  edgeFocusBtn.setAttribute("aria-pressed", String(focusEdgesOnly));
+  edgeFocusBtn.className = focusEdgesOnly ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+
   async function selectNode(modId) {
     selectedId = modId;
     store.set({ selectedModule: modId });
-    if (controller) controller.highlightNeighborhood(modId);
+    if (controller) controller.highlightNeighborhood(modId, true);
     detailsBody.innerHTML = `<div class="text-muted">Loading module telemetry…</div>`;
 
     try {
@@ -142,32 +174,44 @@ export async function renderArchitecture(container, { isStale }) {
   }
 
   function applyFilterAndRender() {
-    const pkg = pkgSelect.value;
+    const scope = pkgSelect.value;
+    const groupBy = groupSelect.value;
     const query = searchInput.value.trim().toLowerCase();
 
-    let filteredNodes = rawGraph.nodes || [];
-    if (pkg !== "all") filteredNodes = filteredNodes.filter((n) => n.package === pkg);
+    let filteredNodes = nodes;
+    if (scope !== "all") {
+      filteredNodes = filteredNodes.filter((n) => n.package === scope || n.id === scope || n.id.startsWith(`${scope}.`));
+    }
     if (cyclesOnly) filteredNodes = filteredNodes.filter((n) => n.in_cycle);
     if (query) filteredNodes = filteredNodes.filter((n) => n.id.toLowerCase().includes(query));
 
     const allowedIds = new Set(filteredNodes.map((n) => n.id));
     const filteredEdges = (rawGraph.edges || []).filter((e) => allowedIds.has(e.source) && allowedIds.has(e.target));
 
-    summaryEl.textContent = `${filteredNodes.length} modules · ${filteredEdges.length} edges · ${(rawGraph.cycles || []).length} cycles`;
-
     const filteredGraph = { nodes: filteredNodes, edges: filteredEdges, cycles: rawGraph.cycles || [] };
-    const layout = computeClusteredLayout(filteredGraph);
-    renderGraphSvg(svgEl, layout, { selectedId, interactive: true });
+    const layout = computeClusteredLayout(filteredGraph, { groupBy });
+
+    summaryEl.textContent = `${filteredNodes.length} modules · ${layout.clusters.length} containers · ${filteredEdges.length} edges · ${(rawGraph.cycles || []).length} cycles`;
+
+    renderGraphSvg(svgEl, layout, { selectedId, interactive: true, focusEdgesOnly });
     controller = new GraphCanvasController(canvasWrap, svgEl, layout, { onSelectNode: selectNode });
     if (selectedId && allowedIds.has(selectedId)) {
-      controller.highlightNeighborhood(selectedId);
+      controller.highlightNeighborhood(selectedId, true);
     }
 
     renderAccessibleGraphTable(tableViewEl, filteredNodes, selectNode);
   }
 
+  groupSelect.addEventListener("change", applyFilterAndRender);
   pkgSelect.addEventListener("change", applyFilterAndRender);
   searchInput.addEventListener("input", applyFilterAndRender);
+
+  edgeFocusBtn.addEventListener("click", () => {
+    focusEdgesOnly = !focusEdgesOnly;
+    edgeFocusBtn.setAttribute("aria-pressed", String(focusEdgesOnly));
+    edgeFocusBtn.className = focusEdgesOnly ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+    applyFilterAndRender();
+  });
 
   cyclesBtn.addEventListener("click", () => {
     cyclesOnly = !cyclesOnly;
@@ -188,7 +232,7 @@ export async function renderArchitecture(container, { isStale }) {
   document.getElementById("btn-fit-view").addEventListener("click", () => controller?.fitToView());
 
   applyFilterAndRender();
-  if (selectedId && (rawGraph.nodes || []).some((n) => n.id === selectedId)) {
+  if (selectedId && nodes.some((n) => n.id === selectedId)) {
     selectNode(selectedId);
   }
 }

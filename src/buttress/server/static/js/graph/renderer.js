@@ -1,5 +1,5 @@
 /**
- * Monochrome SVG Graph Renderer with Curved Bezier Edges, Cluster Containers & Core Hubs.
+ * Monochrome SVG Graph Renderer with Separated Container Boxes & Curved Bezier Edges.
  */
 import { escapeHtml } from "../core/dom.js";
 
@@ -7,7 +7,7 @@ function curvedPath(x1, y1, x2, y2) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dist = Math.hypot(dx, dy) || 1;
-  const offset = Math.min(44, dist * 0.22);
+  const offset = Math.min(38, dist * 0.18);
   const nx = -dy / dist;
   const ny = dx / dist;
   const cx = (x1 + x2) / 2 + nx * offset;
@@ -15,13 +15,15 @@ function curvedPath(x1, y1, x2, y2) {
   return `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
-export function renderGraphSvg(svgEl, layout, { selectedId = null, interactive = true } = {}) {
+export function renderGraphSvg(svgEl, layout, { selectedId = null, interactive = true, focusEdgesOnly = false } = {}) {
+  const isDense = layout.edges.length > 45;
+
   const clustersHtml = layout.clusters
     .map(
       (c) => `
-      <g class="cluster-group" data-package="${escapeHtml(c.id)}">
-        <rect class="cluster-box" x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="8"></rect>
-        <text class="cluster-label" x="${c.x + 12}" y="${c.y + 20}">${escapeHtml(c.label)} (${c.count})</text>
+      <g class="cluster-group" data-cluster="${escapeHtml(c.id)}">
+        <rect class="cluster-box" x="${c.x}" y="${c.y}" width="${c.width}" height="${c.height}" rx="10"></rect>
+        <text class="cluster-label" x="${c.x + 14}" y="${c.y + 22}">${escapeHtml(c.label)} (${c.count})</text>
       </g>
     `
     )
@@ -33,6 +35,8 @@ export function renderGraphSvg(svgEl, layout, { selectedId = null, interactive =
         "graph-edge",
         e.is_type_checking ? "type-only" : "",
         e.isCycle ? "cycle-edge" : "",
+        isDense ? "dense-edge" : "",
+        focusEdgesOnly && !e.isCycle ? "focused-hidden" : "",
       ]
         .filter(Boolean)
         .join(" ");

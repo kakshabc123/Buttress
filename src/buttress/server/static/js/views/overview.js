@@ -121,8 +121,11 @@ export async function renderOverview(container, { isStale }) {
   const graphWrap = document.getElementById("ov-graph-wrap");
   const graphSvg = document.getElementById("ov-graph-svg");
   if ((graph?.nodes || []).length > 0) {
-    const layout = computeClusteredLayout(graph);
-    renderGraphSvg(graphSvg, layout, { interactive: true });
+    const layout = computeClusteredLayout(graph, { groupBy: "auto" });
+    renderGraphSvg(graphSvg, layout, {
+      interactive: true,
+      focusEdgesOnly: (graph.edges || []).length > 120,
+    });
     new GraphCanvasController(graphWrap, graphSvg, layout, {
       onSelectNode: (moduleId) => store.navigate("inspector", { moduleId }),
     });
