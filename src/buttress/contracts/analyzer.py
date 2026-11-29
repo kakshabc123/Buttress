@@ -2,7 +2,6 @@
 
 Analyzes declared contracts and modular policies to identify logical contradictions,
 redundant overlaps, and ineffective or unreachable rules targeting non-existent modules.
-Adheres strictly to CONTRACTS.md Section 20, FEATURES.md Sections 22.7 & 22.8, and EXT-15 & EXT-16.
 """
 
 from __future__ import annotations

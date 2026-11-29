@@ -1,7 +1,4 @@
-"""Baseline models for gradual adoption and architectural drift tracking.
-
-Adheres strictly to FEATURES.md Section 16 and CLI.md Section 11.
-"""
+"""Baseline models for gradual adoption and architectural drift tracking."""
 
 from __future__ import annotations
 

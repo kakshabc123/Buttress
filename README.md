@@ -1,138 +1,155 @@
 # Buttress
 
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Python Version](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue)](https://www.python.org/)
-[![Code Style](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+Buttress (`0.2.0a1`) is an offline-first Python architecture governance, dependency graph analysis, and AST auto-remediation toolkit. It combines static contract enforcement, LibCST source remediation with atomic rollback, baseline drift tracking, git-aware test impact analysis, external manifest verification, a Python SDK, a Click CLI, and a local loopback Web UI (`buttress show`).
 
-**Buttress** is an enterprise-grade Python architecture analysis and enforcement platform. It unifies relationship-based architectural contracts (Import Linter) and explicit modular boundary policies (Tach) over a single, deterministic, high-performance static analysis engine.
+## Core Capabilities
 
----
+- **Architectural Contracts & Module Policies:** Enforce 7 built-in structural contracts (`forbidden`, `protected`, `layers`, `independence`, `acyclic_siblings`, `module_policy`, `public_interface`), declarative `custom` rules, explicit `[[modules]]` dependency boundaries, and custom Python entry-point plugins (`buttress.contracts`).
+- **Dependency Graph & Cycle Analysis:** Build exact module graphs with afferent (`Ca`), efferent (`Ce`), instability (`I`), shortest-path queries, strongly connected cycle detection, and incremental SQLite AST caching (`SQLiteCacheStore`).
+- **Automated AST Remediation & Rollback:** Preview unified LibCST diffs, validate conflict-free patches, verify fixes automatically after edits (`PostFixVerifier`), and roll back transactions atomically via mirrored file snapshots in `.buttress/backups/`.
+- **Baselines, Drift & Test Impact:** Snapshot existing debt in `buttress.baseline.json`, fail CI strictly on net-new regressions, synchronize `[[modules]]` declarations (`buttress sync`), and map working-tree git diffs to impacted `pytest` targets (`buttress test`).
+- **External Dependency Verification:** Cross-check imported third-party modules against declared requirements (`pyproject.toml` / requirements files) via `buttress check-external`.
+- **CLI, SDK & Monochrome Web UI:** Inspect module graphs, contracts, violations, diffs, settings, reports (`JSON`, `SARIF 2.1.0`, `DOT`, `Mermaid`, plain text), and built-in help in a single-binary local Web UI bound strictly to loopback.
 
-## Key Features
+## Quick Start
 
-- **Unified Architectural Engine:** Seamlessly combines graph contracts (forbidden, protected, layers, independence, acyclic siblings) with modular boundary policies (`depends_on`, `cannot_depend_on`, visibility, public interfaces).
-- **100% Static & Safe:** Zero code execution. Python source code is parsed using AST and LibCST without ever importing or executing user files.
-- **Precision Import Discovery:** Handles relative imports, PEP 420 namespace packages across multiple source roots, alias re-exports, conditional imports, `TYPE_CHECKING` guards, lazy imports, and `.pyi` type stubs.
-- **Deterministic & Immutable:** Analysis builds an immutable `DependencyGraph` snapshot with line-and-column coordinate tracking.
-- **Enterprise Diagnostics:** Normalized findings with stable SHA-256 fingerprints, failure guidance, and policy rationale exported to Rich Terminal, Plain Text, JSON, SARIF 2.1.0, Graphviz DOT, and Mermaid diagrams.
-- **High-Performance Caching:** Incremental scanning powered by an SQLite metadata index and content-addressed atomic file caches.
-- **Developer Workflows:** Includes automatic configuration synchronization (`buttress sync`), gradual adoption baselines (`buttress.baseline.json`), and test-impact analysis via pytest plugin.
+Requires Python `>= 3.10`.
 
----
-
-## Installation
+### Using `uv`
 
 ```bash
-pip install buttress
+git clone https://github.com/v3ravani/buttress.git
+cd buttress
+uv sync --extra dev
+uv run buttress --version
 ```
 
----
+### Using `pip`
 
-## Quickstart
+```bash
+python -m venv .venv
+# Linux / macOS: source .venv/bin/activate
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+pip install -e .
+```
 
-### 1. Initialize Configuration
-
-Initialize Buttress in your repository. It automatically discovers source roots (`src/` or flat packages) and creates `buttress.toml`:
+### First Scan and Check
 
 ```bash
 buttress init
-```
-
-### 2. Scan Project Dependencies
-
-Inspect discovered packages, modules, and import statistics:
-
-```bash
 buttress scan
-```
-
-### 3. Validate Architecture Contracts
-
-Check your codebase against configured contracts and policies:
-
-```bash
 buttress check
-```
-
-### 4. Interactive Visual Platform
-
-Launch the desktop visual architecture platform in your browser to explore packages, inspect module couplings, manage contracts, and trace circular dependencies:
-
-```bash
 buttress show
 ```
 
-### 5. Generate Reports
-
-Output structured reports in SARIF, JSON, DOT, or Mermaid:
-
-```bash
-buttress report --format sarif --output buttress.sarif
-buttress graph --format mermaid
-```
-
----
-
-## Configuration Example
+## Essential Configuration (`buttress.toml`)
 
 ```toml
-[tool.buttress]
 source_roots = ["src"]
-project_packages = ["myapp"]
+project_packages = ["my_app"]
+strict = true
+include_type_checking = true
+include_external = false
 
-# Import Linter style layered architecture
-[[tool.buttress.contracts]]
-name = "Core Layering"
+[[contracts]]
+name = "Clean Layers"
 type = "layers"
-containers = ["myapp"]
-layers = [
-    "interfaces",
-    "services",
-    "domain",
-    "infrastructure",
-]
-exhaustive = true
+containers = ["my_app"]
+layers = ["api", "services", "domain", "infrastructure"]
 
-# Tach style explicit module policy
-[[tool.buttress.modules]]
-path = "myapp.domain"
-depends_on = []
-cannot_depend_on = ["myapp.interfaces", "myapp.infrastructure"]
-visibility = ["myapp.*"]
+[[contracts]]
+name = "No Domain Web Imports"
+type = "forbidden"
+source_modules = ["my_app.domain"]
+forbidden_modules = ["my_app.api"]
 ```
 
----
+Configuration merges across 5 tiers: CLI arguments, `BUTTRESS_*` environment variables, `buttress.toml`, `[tool.buttress]` in `pyproject.toml`, and schema defaults.
 
-## Roadmap & Status
+## CLI Reference Overview
 
-Buttress development milestones:
-- **Stage 1 (Completed & Audited):** Complete core engine — full CLI (18 commands), public Python API (`Project.open`), AST/LibCST import discovery, deterministic graph engine, contract enforcement, SQLite incremental caching, gradual baselines, test impact analysis, and pre-commit/pytest integrations.
-- **Stage 2 (Completed & Audited):** Desktop visual architecture platform — embedded HTTP server (`buttress show`), REST API dispatcher, zero-dependency vanilla JS frontend single-page application, interactive SVG graph canvas, 11 dedicated analysis views, strict light theme compliance, and zero-badge policy.
+| Command | Purpose |
+| --- | --- |
+| `buttress init` | Auto-discover source roots and initialize `buttress.toml`. |
+| `buttress scan` | Scan Python modules, update incremental cache, and summarize graph metrics. |
+| `buttress check` | Evaluate configured contracts and module policies (`--json`, `--baseline`, `--diff`). |
+| `buttress check-external` | Audit third-party imports against package manifests. |
+| `buttress contracts audit` | Audit contract rules for conflicts, ineffective patterns, and stale suppressions. |
+| `buttress fix` | Preview remediation proposals, apply atomic patches (`--apply`), view `--history`, or `--undo TX_ID`. |
+| `buttress sync` | Synchronize actual imports with `[[modules]]` declarations in `buttress.toml`. |
+| `buttress baseline` | Manage `buttress.baseline.json` (`create`, `update`, `diff`, `inspect`). |
+| `buttress test` | Identify affected downstream modules and minimal `pytest` targets from git changes. |
+| `buttress report` | Export architecture findings and graphs in `json`, `sarif`, `dot`, `mermaid`, or `plain`. |
+| `buttress show` | Launch the local loopback Web UI and REST API server (`--port`, `--no-browser`). |
+| `buttress doctor` | Verify Python runtime, git availability, configuration validity, cache health, and plugins. |
 
----
+## Local Web UI (`buttress show`)
 
-## Documentation
+Running `buttress show` starts a local HTTP server bound strictly to loopback (`127.0.0.1`, `localhost`, or `::1`), providing interactive views for:
+- Overview KPIs & architectural health telemetry
+- Package-clustered interactive Architecture Graph & tabular inspection
+- Dependency Explorer (shortest path & third-party manifest audit)
+- Module Inspector (`Ca`, `Ce`, `I`, `__all__` public surface, callers & imports)
+- Contracts & Policies builder + consistency audit
+- Violations explorer
+- Auto-Remediation diff workbench, Boundary Sync, & Undo History
+- Test Impact, Baselines & Drift, Reports exporter, and live Settings / Help / About panels
 
-Full architectural specifications and product requirements are available in [`docs/prd/`](docs/prd/):
-- [Product Overview](docs/prd/OVERVIEW.md)
-- [Architecture & Hexagonal Design](docs/prd/ARCHITECTURE.md)
-- [Feature Specification (P01–P73)](docs/prd/FEATURES.md)
-- [Competitor Feature Parity (Import Linter & Tach)](docs/prd/COMPETITOR_FEATURE_PARITY.md)
-- [Import Discovery Engine](docs/prd/IMPORT_DISCOVERY.md)
-- [Contract & Policy Semantics](docs/prd/CONTRACTS.md)
-- [Configuration Reference](docs/prd/CONFIGURATION.md)
-- [CLI Reference](docs/prd/CLI.md)
-- [Python API Reference](docs/prd/API.md)
-- [Integrations (Pytest, Pre-commit, CI/CD)](docs/prd/INTEGRATIONS.md)
-- [Testing & Quality Assurance](docs/prd/TESTING_&_QUALITY.md)
-- [Roadmap & Releases](docs/prd/ROADMAP_&_RELEASES.md)
-- [Rules & Specifications](docs/prd/RULES.MD)
-- [Stage 2 Architecture](docs/prd/STAGE_2_ARCHITECTURE.md)
-- [Stage 2 Design System](docs/prd/STAGE_2_DESIGN_SYSTEM.md)
+## Remediation and Atomic Rollback
 
----
+Buttress applies edits strictly inside the sandboxed project root:
 
-## License
+```bash
+buttress fix                  # Preview eligible proposals
+buttress fix --apply          # Apply safe fixes with backup snapshot
+buttress fix --history        # Inspect transaction ledger
+buttress fix --undo <tx_id>   # Restore pre-fix file states atomically
+```
 
-Apache License 2.0. See [LICENSE](LICENSE) for details.
+Before applying or reverting, Buttress verifies SHA-256 content hashes to prevent clobbering concurrent manual edits (`StaleFileError` / `RollbackConflictError`).
 
+## Testing and Quality Checks
+
+```bash
+uv run pytest
+uv run ruff check src tests
+uv run mypy src/buttress
+```
+
+To run headless Chromium E2E checks against the Web UI:
+
+```bash
+pytest tests/e2e/test_browser_audit.py -v
+```
+
+## Security Model
+
+- The local HTTP server accepts only loopback bind hosts (`127.0.0.1`, `localhost`, `::1`), enforces `Host` header checks (DNS rebinding guard) and `Origin` header checks (CSRF guard), disallows wildcard CORS headers, and sets strict `Content-Security-Policy`, `X-Frame-Options: DENY`, and `X-Content-Type-Options: nosniff` headers.
+- File serving, custom external manifest paths, and remediation backups reject path traversal outside project or static sandboxes (`SecurityTraversalError`).
+- Git subprocess invocations execute without shell interpolation (`shell=False`) and reject flag-prefixed revision arguments (`VcsError`).
+
+See [docs/security.md](docs/security.md) for details.
+
+## Documentation Index
+
+| Document | Focus |
+| --- | --- |
+| [docs/setup.md](docs/setup.md) | Installation (`uv`, `pip`), initialization, and environment verification |
+| [docs/requirements.md](docs/requirements.md) | Python runtime versions, dependencies, platform support, and security constraints |
+| [docs/system-architecture.md](docs/system-architecture.md) | Layer boundaries, internal packages, and concurrency model |
+| [docs/data-flow.md](docs/data-flow.md) | Scanning, contract evaluation, remediation transactions, and UI sync flows |
+| [docs/entity-relationship.md](docs/entity-relationship.md) | Domain models, graph entities, baseline records, and remediation history schema |
+| [docs/contracts.md](docs/contracts.md) | All 7 built-in contract types, `[[modules]]`, and declarative custom rules |
+| [docs/remediation.md](docs/remediation.md) | Built-in LibCST remediation rules, safety classification, and atomic rollback |
+| [docs/cli.md](docs/cli.md) | Complete CLI commands, global flags, and exit codes (`0` through `130`) |
+| [docs/api-reference.md](docs/api-reference.md) | Public Python SDK (`buttress.api`) and all HTTP REST API (`/api/v1/*`) routes |
+| [docs/testing.md](docs/testing.md) | Unit, security, benchmark, lint, type-check, and Playwright E2E guides |
+| [docs/security.md](docs/security.md) | Loopback binding, CORS/Origin/Host validation, sandboxing, and subprocess safety |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Error codes (`CFG_*`, `RES_*`, `SEC_*`, `REM_*`), diagnostics, and resolution steps |
+| [docs/contributing.md](docs/contributing.md) | Contributor workflow, code standards, UI rules, and plugin extension guide |
+
+## Contributing and License
+
+- Contributor guidelines: [docs/contributing.md](docs/contributing.md)
+- Maintainer: viraj ravani (`ravaniviraj@gmail.com`, `https://github.com/v3ravani`)
+- License: Apache License 2.0

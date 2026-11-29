@@ -1,7 +1,4 @@
-"""Machine-readable dependency map CLI command (`buttress map`).
-
-Adheres strictly to CLI.md Section 11 and FEATURES.md Section 25.2 (TACH-25).
-"""
+"""Machine-readable dependency map CLI command (`buttress map`)."""
 
 from __future__ import annotations
 

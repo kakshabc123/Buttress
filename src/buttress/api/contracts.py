@@ -1,7 +1,4 @@
-"""Public Python contract and policy evaluation API functions.
-
-Adheres strictly to API.md Section 7.
-"""
+"""Public Python contract and policy evaluation API functions."""
 
 from __future__ import annotations
 

@@ -2,7 +2,6 @@
 
 Enables team-partitioned domain files (domain.toml / buttress.toml), module prefixing,
 workspace scoping, and cross-domain dependency resolution.
-Adheres strictly to CONFIGURATION.md Section 21, ARCHITECTURE.md Section 8, and TACH-34/35/36.
 """
 
 from __future__ import annotations

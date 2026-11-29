@@ -1,7 +1,4 @@
-"""Pydantic configuration models for Buttress.
-
-Adheres strictly to CONFIGURATION.md and ARCHITECTURE.md.
-"""
+"""Pydantic configuration models for Buttress."""
 
 from __future__ import annotations
 

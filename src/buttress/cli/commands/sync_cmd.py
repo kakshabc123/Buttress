@@ -1,7 +1,4 @@
-"""Dependency synchronization CLI command (`buttress sync`).
-
-Adheres strictly to CLI.md Section 13 and FEATURES.md Section 8 (TACH-18).
-"""
+"""Dependency synchronization CLI command (`buttress sync`)."""
 
 from __future__ import annotations
 

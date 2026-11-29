@@ -1,7 +1,4 @@
-"""Public Python analysis and dependency graph API functions.
-
-Adheres strictly to API.md Section 6.
-"""
+"""Public Python analysis and dependency graph API functions."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """Regression tests for CLI exit code mapping and exception translation.
 
-Verifies adherence to docs/prd/CLI.md Section 23:
+Verifies standard CLI exit codes:
 - Exit 0: Success
 - Exit 1: Architecture violations
 - Exit 2: Invalid CLI usage or arguments

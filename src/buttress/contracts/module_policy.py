@@ -2,7 +2,6 @@
 
 Enforces explicit dependencies (depends_on, cannot_depend_on), module visibility,
 and utility/unchecked module constraints.
-Adheres strictly to CONTRACTS.md Section 7 and FEATURES.md Section 6.
 """
 
 from __future__ import annotations

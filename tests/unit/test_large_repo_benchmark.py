@@ -2,7 +2,6 @@
 
 Simulates 1,000+ modules and 3,000+ dependencies to verify traversal efficiency,
 cycle detection performance, and memory stability under enterprise monorepo loads.
-Adheres strictly to ARCHITECTURE.md Section 7 and FEATURES.md Section 25.4.
 """
 
 from __future__ import annotations

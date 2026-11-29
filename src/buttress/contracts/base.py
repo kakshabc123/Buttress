@@ -1,7 +1,4 @@
-"""Base contract evaluation infrastructure and helper utilities.
-
-Adheres strictly to CONTRACTS.md and ARCHITECTURE.md Layer 3/5.
-"""
+"""Base contract evaluation infrastructure and helper utilities."""
 
 from __future__ import annotations
 

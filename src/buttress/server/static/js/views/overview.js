@@ -9,7 +9,7 @@ import { computeClusteredLayout, detectSubpackageSplitRoots, resolveNodeGroup } 
 import { renderGraphSvg } from "../graph/renderer.js";
 import { GraphCanvasController } from "../graph/canvas.js";
 
-export async function renderOverview(container, { isStale }) {
+export async function renderOverview(container, { isStale, onCleanup }) {
   container.innerHTML = `
     <div class="page-header-bar">
       <div>
@@ -154,9 +154,10 @@ export async function renderOverview(container, { isStale }) {
       interactive: true,
       focusEdgesOnly: (graph.edges || []).length > 120,
     });
-    new GraphCanvasController(graphWrap, graphSvg, layout, {
+    const overviewGraph = new GraphCanvasController(graphWrap, graphSvg, layout, {
       onSelectNode: (moduleId) => store.navigate("inspector", { moduleId }),
     });
+    onCleanup?.(() => overviewGraph.destroy());
   } else {
     graphWrap.innerHTML = emptyStateHtml("No Modules Indexed", "No Python modules were discovered in configured source roots.");
   }

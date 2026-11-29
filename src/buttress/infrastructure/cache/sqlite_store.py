@@ -1,7 +1,4 @@
-"""SQLite metadata cache backend for incremental analysis.
-
-Adheres strictly to ARCHITECTURE.md Section 9 and FEATURES.md Section 13 (TACH-37).
-"""
+"""SQLite metadata cache backend for incremental analysis."""
 
 from __future__ import annotations
 

@@ -1,7 +1,4 @@
-"""Source and dependency scan CLI command (`buttress scan`).
-
-Adheres strictly to CLI.md Section 7 and FEATURES.md Section 25.1.
-"""
+"""Source and dependency scan CLI command (`buttress scan`)."""
 
 from __future__ import annotations
 

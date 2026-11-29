@@ -1,7 +1,4 @@
-"""Normalized architectural violation findings and fingerprint computation.
-
-Adheres strictly to ARCHITECTURE.md Section 11 and CLI.md / INTEGRATIONS.md.
-"""
+"""Normalized architectural violation findings and fingerprint computation."""
 
 from __future__ import annotations
 

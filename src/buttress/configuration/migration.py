@@ -2,7 +2,6 @@
 
 Parses legacy .importlinter INI and tach.toml configurations, converting them into
 canonical buttress.toml format.
-Adheres strictly to CONFIGURATION.md Section 23 and FEATURES.md Section 25.1 (IL-25).
 """
 
 from __future__ import annotations

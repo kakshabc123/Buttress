@@ -18,7 +18,7 @@ from buttress.remediation.models import (
     TransactionRecord,
 )
 from buttress.remediation.transformer import SourceCodeTransformer
-from buttress.utils.atomic_write import atomic_write
+from buttress.utils.atomic_write import atomic_write, locked_file_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -215,23 +215,27 @@ class TransactionManager:
         if record.rolled_back:
             raise RemediationTransactionError(f"Transaction '{tx_id}' has already been rolled back.", tx_id=tx_id)
 
-        tx_backup_dir = Path(record.backup_path) if record.backup_path else (self.backup_dir / tx_id)
+        raw_backup = Path(record.backup_path) if record.backup_path else (self.backup_dir / tx_id)
+        tx_backup_dir = self._resolve_safe_path(raw_backup)
         if not tx_backup_dir.is_dir():
             raise RemediationTransactionError(f"Backup directory for transaction '{tx_id}' is missing.", tx_id=tx_id)
 
-        # 1. Conflict Check: verify current files match file_hashes_after
+        # 1. Conflict Check: verify current files match file_hashes_after and snapshot pre-rollback content
+        pre_rollback_contents: dict[Path, str] = {}
         for rel_path, expected_after_hash in record.file_hashes_after.items():
             abs_path = self._resolve_safe_path(rel_path)
             if not abs_path.is_file():
                 raise RollbackConflictError(rel_path, "Target file no longer exists on disk.")
 
-            curr_hash = self.compute_file_hash(abs_path.read_text(encoding="utf-8"))
+            curr_content = abs_path.read_text(encoding="utf-8")
+            curr_hash = self.compute_file_hash(curr_content)
             if curr_hash != expected_after_hash:
                 raise RollbackConflictError(
                     rel_path,
                     "File was modified after this transaction was applied. "
                     "Rollback aborted to avoid destroying subsequent work."
                 )
+            pre_rollback_contents[abs_path] = curr_content
 
         # 2. Restore Files from Backup Atomically
         # Verify all backup files exist before restoring any file
@@ -247,9 +251,20 @@ class TransactionManager:
             abs_path = self._resolve_safe_path(rel_path)
             files_to_restore.append((abs_path, backup_file))
 
-        for abs_path, backup_file in files_to_restore:
-            backup_content = backup_file.read_text(encoding="utf-8")
-            atomic_write(abs_path, backup_content, encoding="utf-8")
+        restored_paths: list[Path] = []
+        try:
+            for abs_path, backup_file in files_to_restore:
+                backup_content = backup_file.read_text(encoding="utf-8")
+                atomic_write(abs_path, backup_content, encoding="utf-8")
+                restored_paths.append(abs_path)
+        except Exception as exc:
+            for prev_path in restored_paths:
+                if prev_path in pre_rollback_contents:
+                    try:
+                        atomic_write(prev_path, pre_rollback_contents[prev_path], encoding="utf-8")
+                    except Exception:
+                        pass
+            raise RemediationTransactionError(f"Rollback interrupted; original files restored: {exc}", tx_id=tx_id) from exc
 
         # 3. Update History
         record.rolled_back = True
@@ -279,30 +294,32 @@ class TransactionManager:
     def _append_history(self, record: TransactionRecord) -> None:
         """Persist a new transaction record to disk atomically."""
         self.history_file.parent.mkdir(parents=True, exist_ok=True)
-        transactions = []
-        if self.history_file.is_file():
-            try:
-                data = json.loads(self.history_file.read_text(encoding="utf-8"))
-                transactions = data.get("transactions", [])
-            except Exception:
-                transactions = []
+        with locked_file_transaction(self.history_file):
+            transactions = []
+            if self.history_file.is_file():
+                try:
+                    data = json.loads(self.history_file.read_text(encoding="utf-8"))
+                    transactions = data.get("transactions", [])
+                except Exception:
+                    transactions = []
 
-        transactions.append(record.to_dict())
-        payload = json.dumps({"version": 1, "transactions": transactions}, indent=2)
-        atomic_write(self.history_file, payload, encoding="utf-8")
+            transactions.append(record.to_dict())
+            payload = json.dumps({"version": 1, "transactions": transactions}, indent=2)
+            atomic_write(self.history_file, payload, encoding="utf-8")
 
     def _update_history_record(self, updated: TransactionRecord) -> None:
         """Update an existing transaction record in the persistent history file."""
         if not self.history_file.is_file():
             return
         try:
-            data = json.loads(self.history_file.read_text(encoding="utf-8"))
-            txs = data.get("transactions", [])
-            for i, d in enumerate(txs):
-                if d.get("tx_id") == updated.tx_id:
-                    txs[i] = updated.to_dict()
-                    break
-            payload = json.dumps({"version": 1, "transactions": txs}, indent=2)
-            atomic_write(self.history_file, payload, encoding="utf-8")
+            with locked_file_transaction(self.history_file):
+                data = json.loads(self.history_file.read_text(encoding="utf-8"))
+                txs = data.get("transactions", [])
+                for i, d in enumerate(txs):
+                    if d.get("tx_id") == updated.tx_id:
+                        txs[i] = updated.to_dict()
+                        break
+                payload = json.dumps({"version": 1, "transactions": txs}, indent=2)
+                atomic_write(self.history_file, payload, encoding="utf-8")
         except Exception as exc:
             logger.error("Failed to update remediation history: %s", exc)

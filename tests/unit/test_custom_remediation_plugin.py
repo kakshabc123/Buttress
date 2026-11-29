@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from buttress.domain.finding import Finding, Severity, SourceLocation
-from buttress.domain.graph import DependencyGraph, DependencyEdge, ImportSite
 from buttress.plugins.loader import PluginLoader
-from buttress.remediation.models import FixabilityStatus, RemediationScope, SafetyClassification
+from buttress.remediation.models import FixabilityStatus, SafetyClassification
 from buttress.remediation.rules.custom import CustomRemediationRule
 from buttress.remediation.rules.registry import RemediationRuleRegistry
 from buttress.remediation.service import RemediationService

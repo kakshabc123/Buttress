@@ -1,7 +1,6 @@
 """High-level cache orchestration manager.
 
 Coordinates cache retrieval and storage during static analysis workflows.
-Adheres strictly to ARCHITECTURE.md Section 9 and FEATURES.md Section 13.
 """
 
 from __future__ import annotations

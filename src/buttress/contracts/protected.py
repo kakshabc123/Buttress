@@ -1,7 +1,6 @@
 """Protected modules contract implementation.
 
 Enforces that defined packages can only be imported by explicitly authorized modules.
-Adheres strictly to CONTRACTS.md Section 3 and FEATURES.md Section 5.2.
 """
 
 from __future__ import annotations

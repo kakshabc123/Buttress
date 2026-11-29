@@ -1,7 +1,4 @@
-"""Analysis metadata caching and incremental analysis subsystem.
-
-Adheres strictly to ARCHITECTURE.md Section 9 and FEATURES.md Section 13.
-"""
+"""Analysis metadata caching and incremental analysis subsystem."""
 
 from buttress.infrastructure.cache.manager import CacheManager
 from buttress.infrastructure.cache.models import CachedFileAnalysis

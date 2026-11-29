@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from typing import Sequence
 
 import pytest
 
@@ -26,7 +25,6 @@ from buttress.remediation.models import (
     RemediationPlan,
     RemediationProposal,
     RemediationScope,
-    SafetyClassification,
 )
 from buttress.remediation.rules.custom import CustomRemediationRule
 from buttress.remediation.rules.registry import RemediationRuleRegistry
@@ -208,7 +206,7 @@ def test_full_integration_custom_contract_to_custom_remediation_lifecycle():
         contract_res = contract.evaluate(graph)
         assert contract_res.passed is False
         assert len(contract_res.findings) == 1
-        finding = contract_res.findings[0]
+        assert contract_res.findings[0].rule_name == "BlockLegacyHelper"
 
         # 2. Custom Remediation Rule
         class RedirectLegacyHelperRule(CustomRemediationRule):

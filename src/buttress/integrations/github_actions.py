@@ -2,7 +2,6 @@
 
 Produces workflow annotations (::error, ::warning, ::notice) matching GitHub's specification
 with strict property value escaping and workspace-relative paths.
-Adheres strictly to INTEGRATIONS.md Section 6.5 and EXT-18.
 """
 
 from __future__ import annotations

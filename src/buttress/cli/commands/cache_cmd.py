@@ -1,7 +1,4 @@
-"""Analysis cache inspection and management CLI command suite (`buttress cache`).
-
-Adheres strictly to CLI.md Section 20 and FEATURES.md Section 25.3 (EXT-11).
-"""
+"""Analysis cache inspection and management CLI command suite (`buttress cache`)."""
 
 from __future__ import annotations
 

@@ -44,7 +44,7 @@ function summarizeContract(c) {
   return c.description || c.type;
 }
 
-export async function renderContracts(container, { isStale }) {
+export async function renderContracts(container, { isStale, onCleanup }) {
   container.innerHTML = `
     <div class="page-header-bar">
       <div>
@@ -141,11 +141,13 @@ export async function renderContracts(container, { isStale }) {
   document.getElementById("btn-cancel-new-contract").addEventListener("click", closePanel);
   document.getElementById("btn-cancel-contract-bottom").addEventListener("click", closePanel);
 
-  window.addEventListener("keydown", (e) => {
+  const onEscapeContract = (e) => {
     if (e.key === "Escape" && panel.style.display !== "none") {
       closePanel();
     }
-  });
+  };
+  window.addEventListener("keydown", onEscapeContract);
+  onCleanup?.(() => window.removeEventListener("keydown", onEscapeContract));
 
   try {
     const typesRes = await API.getContractTypes();

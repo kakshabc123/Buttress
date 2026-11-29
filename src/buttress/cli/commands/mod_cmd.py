@@ -1,6 +1,5 @@
 """Module boundary management CLI command (`buttress mod`).
 
-Adheres strictly to CLI.md Section 6 and Tach parity (tach mod equivalent).
 Enables inspecting, declaring, editing, and deleting module boundaries.
 """
 

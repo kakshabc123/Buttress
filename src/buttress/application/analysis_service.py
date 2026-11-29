@@ -1,7 +1,6 @@
 """Analysis orchestration application service.
 
 Coordinates project discovery, scanning, external dependency checking, and graph building.
-Adheres strictly to ARCHITECTURE.md Layer 2.
 """
 
 from __future__ import annotations

@@ -1,7 +1,4 @@
-"""Unit tests for custom contract plugins, pre-commit integration, and GitHub Actions annotations.
-
-Covers IL-22, IL-38, TACH-32, CR-10, EXT-18.
-"""
+"""Unit tests for custom contract plugins, pre-commit integration, and GitHub Actions annotations."""
 
 from __future__ import annotations
 

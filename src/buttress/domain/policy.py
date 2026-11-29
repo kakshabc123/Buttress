@@ -1,7 +1,4 @@
-"""Tach-compatible modular policy and boundary definitions.
-
-Adheres strictly to CONTRACTS.md Section 7 and FEATURES.md Section 6.
-"""
+"""Tach-compatible modular policy and boundary definitions."""
 
 from __future__ import annotations
 

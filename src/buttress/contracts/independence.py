@@ -1,7 +1,6 @@
 """Independence contract implementation.
 
 Asserts that defined modules have zero direct or indirect dependencies between each other.
-Adheres strictly to CONTRACTS.md Section 5 and FEATURES.md Section 5.4.
 """
 
 from __future__ import annotations

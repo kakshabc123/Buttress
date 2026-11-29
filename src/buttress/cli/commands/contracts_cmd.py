@@ -1,7 +1,4 @@
-"""Contract discovery and plugin inspection CLI command suite (`buttress contracts`).
-
-Adheres strictly to CLI.md and ARCHITECTURE.md Layer 1.
-"""
+"""Contract discovery and plugin inspection CLI command suite (`buttress contracts`)."""
 
 from __future__ import annotations
 

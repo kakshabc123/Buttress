@@ -2,7 +2,6 @@
 
 Discovers third-party contract extensions via Python packaging entry points (group 'buttress.contracts'),
 and supports explicit dynamic contract factory registration.
-Adheres strictly to CONTRACTS.md Section 18, FEATURES.md Section 25.1 (IL-22), and CR-10.
 """
 
 from __future__ import annotations

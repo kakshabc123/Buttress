@@ -20,18 +20,14 @@ import pytest
 
 from buttress.domain.finding import Finding, Severity, SourceLocation
 from buttress.remediation.models import (
-    FileEdit,
     FixabilityStatus,
-    RemediationProposal,
     SafetyClassification,
 )
 from buttress.remediation.rules.custom import CustomRemediationRule
 from buttress.remediation.rules.registry import RemediationRuleRegistry
 from buttress.remediation.service import RemediationService
 from buttress.remediation.transformer import (
-    ImportTransformationResult,
     SemanticImportTransformer,
-    SourceCodeTransformer,
 )
 
 

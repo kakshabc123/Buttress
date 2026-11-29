@@ -1,7 +1,4 @@
-"""Core domain entities for modules, files, source locations, and projects.
-
-Adheres strictly to ARCHITECTURE.md Section 4 and DOMAIN LAYER design.
-"""
+"""Core domain entities for modules, files, source locations, and projects."""
 
 from __future__ import annotations
 

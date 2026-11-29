@@ -1,7 +1,6 @@
 """Pytest integration plugin for Buttress test impact analysis.
 
 Registers --buttress-impact flag and filters test items based on dependency graph reachability.
-Adheres strictly to INTEGRATIONS.md Section 3 and FEATURES.md Section 25.2 (TACH-30).
 """
 
 from __future__ import annotations

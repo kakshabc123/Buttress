@@ -55,6 +55,24 @@ def validate_origin(origin_header: Optional[str], allowed_host: str, allowed_por
         return False
 
 
+def validate_host(host_header: Optional[str], allowed_port: int) -> bool:
+    """Validate that HTTP Host header targets loopback authority, mitigating DNS rebinding."""
+    if host_header is None:
+        return True
+    if not host_header.strip():
+        return False
+    try:
+        parsed = urllib.parse.urlparse(f"http://{host_header.strip()}")
+        hostname = parsed.hostname or ""
+        if not is_loopback_host(hostname):
+            return False
+        if allowed_port and parsed.port is not None and parsed.port != allowed_port:
+            return False
+        return True
+    except Exception:
+        return False
+
+
 def verify_sandbox_path(target_path: Path, project_root: Path) -> Path:
     """Ensure target path resides within project_root sandbox boundary.
 

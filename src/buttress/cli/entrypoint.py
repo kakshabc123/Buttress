@@ -1,7 +1,4 @@
-"""Root CLI entrypoint and global option handling for Buttress.
-
-Adheres strictly to CLI.md and ARCHITECTURE.md Layer 1.
-"""
+"""Root CLI entrypoint and global option handling for Buttress."""
 
 from __future__ import annotations
 

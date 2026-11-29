@@ -1,7 +1,4 @@
-"""Public Python baseline management API functions.
-
-Adheres strictly to API.md Section 8 and FEATURES.md Section 16.
-"""
+"""Public Python baseline management API functions."""
 
 from __future__ import annotations
 

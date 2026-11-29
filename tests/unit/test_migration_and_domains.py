@@ -1,7 +1,4 @@
-"""Unit tests for configuration migration, decentralized domains, path normalization, and visual layer trees.
-
-Covers IL-25, TACH-34, TACH-35, TACH-36, CR-09, CR-23, EXT-07, EXT-19.
-"""
+"""Unit tests for configuration migration, decentralized domains, path normalization, and visual layer trees."""
 
 from __future__ import annotations
 

@@ -2,7 +2,6 @@
 
 Provides programmatic configuration generation, hook detection, and safe installation
 into local .pre-commit-config.yaml files.
-Adheres strictly to INTEGRATIONS.md Section 4 and TACH-32 / IL-38.
 """
 
 from __future__ import annotations

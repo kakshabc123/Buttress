@@ -1,7 +1,4 @@
-"""Immutable unified dependency graph engine and graph algorithms.
-
-Adheres strictly to ARCHITECTURE.md Section 7, FEATURES.md Section 4, and DOMAIN LAYER design.
-"""
+"""Immutable unified dependency graph engine and graph algorithms."""
 
 from __future__ import annotations
 

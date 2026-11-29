@@ -1,7 +1,4 @@
-"""Unit tests for dependency deprecation warnings, conflict detection, and ineffective contract alerting.
-
-Covers TACH-17, EXT-13, EXT-15, EXT-16.
-"""
+"""Unit tests for dependency deprecation warnings, conflict detection, and ineffective contract alerting."""
 
 from __future__ import annotations
 

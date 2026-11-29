@@ -1,7 +1,4 @@
-"""Base classes and evaluation results for architectural contracts.
-
-Adheres strictly to CONTRACTS.md and ARCHITECTURE.md Section 8.
-"""
+"""Base classes and evaluation results for architectural contracts."""
 
 from __future__ import annotations
 

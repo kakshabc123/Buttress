@@ -2,7 +2,6 @@
 
 Prohibits circular dependencies among sibling subpackages of a common parent package,
 with complete recursive generational sibling cycle detection.
-Adheres strictly to CONTRACTS.md Section 6 and FEATURES.md Section 5.5.
 """
 
 from __future__ import annotations

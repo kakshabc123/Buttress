@@ -1,7 +1,6 @@
 """Dependency synchronization application service.
 
 Synchronizes declared module dependencies with actual source code dependencies.
-Adheres strictly to FEATURES.md Section 8 and CLI.md Section 8 (buttress sync).
 """
 
 from __future__ import annotations

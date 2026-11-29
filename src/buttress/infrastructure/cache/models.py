@@ -1,7 +1,4 @@
-"""Data models for cached file analysis metadata and graph snapshots.
-
-Adheres strictly to ARCHITECTURE.md Section 9 and FEATURES.md Section 13.
-"""
+"""Data models for cached file analysis metadata and graph snapshots."""
 
 from __future__ import annotations
 

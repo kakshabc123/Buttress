@@ -15,19 +15,15 @@ import hashlib
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 import pytest
 
-from buttress.configuration.loader import load_config
 from buttress.contracts.declarative import DeclarativeContract
 from buttress.contracts.registry import ContractRegistry
-from buttress.domain.contract import BaseContract, ContractResult
 from buttress.domain.exceptions import SecurityTraversalError
-from buttress.domain.finding import Finding, Severity, SourceLocation, compute_finding_fingerprint
-from buttress.domain.graph import DependencyEdge, DependencyGraph, ImportSite
+from buttress.domain.finding import Finding, Severity, SourceLocation
+from buttress.domain.graph import DependencyGraph
 from buttress.plugins.loader import PluginLoader
-from buttress.remediation.conflicts import ConflictDetector
 from buttress.remediation.diff import DiffGenerator
 from buttress.remediation.models import (
     FileEdit,
@@ -37,7 +33,6 @@ from buttress.remediation.models import (
     RemediationScope,
     SafetyClassification,
 )
-from buttress.remediation.rules.builtin.remove_unused_forbidden_import import RemoveUnusedForbiddenImportRule
 from buttress.remediation.rules.custom import CustomRemediationRule
 from buttress.remediation.rules.registry import RemediationRuleRegistry
 from buttress.remediation.service import RemediationService

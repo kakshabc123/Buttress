@@ -142,16 +142,19 @@ class Router:
         normalized_path = request.path.rstrip("/") if len(request.path) > 1 else request.path
 
         if request.method == "OPTIONS":
-            # Handle CORS preflight for any API route
+            req_origin = request.headers.get("Origin") or request.headers.get("origin")
+            preflight_headers = {
+                "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, Origin",
+                "Vary": "Origin",
+            }
+            if req_origin:
+                preflight_headers["Access-Control-Allow-Origin"] = req_origin
             return Response(
                 status_code=204,
                 content_type="text/plain",
                 body=b"",
-                headers={
-                    "Access-Control-Allow-Origin": "*",
-                    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-                    "Access-Control-Allow-Headers": "Content-Type, Authorization, Origin",
-                },
+                headers=preflight_headers,
             )
 
         matched_path_different_method = False

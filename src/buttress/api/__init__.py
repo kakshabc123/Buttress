@@ -2,7 +2,6 @@
 
 Provides programmatic access to project discovery, static analysis, graph queries,
 contract evaluation, baseline management, and dependency synchronization.
-Adheres strictly to API.md.
 """
 
 from __future__ import annotations

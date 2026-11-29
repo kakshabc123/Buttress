@@ -1,7 +1,4 @@
-"""Git version control adapter for differential and test impact analysis.
-
-Adheres strictly to INTEGRATIONS.md Section 3 and FEATURES.md Section 25.2 (TACH-29).
-"""
+"""Git version control adapter for differential and test impact analysis."""
 
 from __future__ import annotations
 
@@ -12,6 +9,14 @@ from typing import Optional
 
 from buttress.domain.exceptions import VcsError
 from buttress.domain.module import Project
+
+
+def _validate_git_ref(ref: str) -> str:
+    """Reject empty refs, null bytes, and flag-like prefixes starting with '-'."""
+    cleaned = ref.strip()
+    if not cleaned or cleaned.startswith("-") or "\x00" in cleaned:
+        raise VcsError(command="git diff", reason=f"Invalid git revision reference: '{ref}'")
+    return cleaned
 
 
 class GitAdapter:
@@ -57,14 +62,16 @@ class GitAdapter:
         head_ref: str = "HEAD",
     ) -> list[Path]:
         """Return list of modified, added, or deleted file paths between two revisions."""
+        safe_base = _validate_git_ref(base_ref)
+        safe_head = _validate_git_ref(head_ref)
         try:
-            out = self._run_git(repo_dir, ["diff", "--name-only", f"{base_ref}...{head_ref}"])
+            out = self._run_git(repo_dir, ["diff", "--name-only", f"{safe_base}...{safe_head}"])
             lines = [line.strip() for line in out.splitlines() if line.strip()]
             return [repo_dir / line for line in lines]
         except VcsError:
             # Fallback to direct two-dot diff
             try:
-                out = self._run_git(repo_dir, ["diff", "--name-only", base_ref, head_ref])
+                out = self._run_git(repo_dir, ["diff", "--name-only", safe_base, safe_head])
                 lines = [line.strip() for line in out.splitlines() if line.strip()]
                 return [repo_dir / line for line in lines]
             except VcsError:

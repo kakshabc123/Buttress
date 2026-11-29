@@ -76,11 +76,25 @@ function openMobileDrawer() {
 }
 
 let renderGeneration = 0;
+let activeCleanupFns = [];
+
+function runViewCleanups() {
+  for (const fn of activeCleanupFns) {
+    try {
+      fn();
+    } catch (_ignore) {
+      // Ignore cleanup failures during route teardown
+    }
+  }
+  activeCleanupFns = [];
+}
 
 async function switchView(rawViewName) {
   const viewKey = normalizeViewKey(rawViewName);
   const spec = VIEW_REGISTRY[viewKey];
   if (!spec) return;
+
+  runViewCleanups();
 
   if (window.location.hash.replace(/^#/, "") !== viewKey) {
     window.location.hash = `#${viewKey}`;
@@ -103,8 +117,13 @@ async function switchView(rawViewName) {
   container.appendChild(wrapper);
 
   const myGen = ++renderGeneration;
+  const onCleanup = (fn) => {
+    if (typeof fn === "function" && myGen === renderGeneration) {
+      activeCleanupFns.push(fn);
+    }
+  };
   try {
-    await spec.render(wrapper, { isStale: () => myGen !== renderGeneration });
+    await spec.render(wrapper, { isStale: () => myGen !== renderGeneration, onCleanup });
   } catch (err) {
     if (myGen === renderGeneration) {
       wrapper.innerHTML = `

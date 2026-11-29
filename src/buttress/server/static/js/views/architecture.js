@@ -10,7 +10,7 @@ import { renderGraphSvg } from "../graph/renderer.js";
 import { GraphCanvasController } from "../graph/canvas.js";
 import { renderAccessibleGraphTable } from "../graph/table_fallback.js";
 
-export async function renderArchitecture(container, { isStale }) {
+export async function renderArchitecture(container, { isStale, onCleanup }) {
   container.innerHTML = `
     <div class="page-header-bar">
       <div>
@@ -194,7 +194,9 @@ export async function renderArchitecture(container, { isStale }) {
     summaryEl.textContent = `${filteredNodes.length} modules · ${layout.clusters.length} containers · ${filteredEdges.length} edges · ${(rawGraph.cycles || []).length} cycles`;
 
     renderGraphSvg(svgEl, layout, { selectedId, interactive: true, focusEdgesOnly });
+    if (controller) controller.destroy();
     controller = new GraphCanvasController(canvasWrap, svgEl, layout, { onSelectNode: selectNode });
+    onCleanup?.(() => controller?.destroy());
     if (selectedId && allowedIds.has(selectedId)) {
       controller.highlightNeighborhood(selectedId, true);
     }

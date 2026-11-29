@@ -16,7 +16,7 @@ from buttress.api.project import Project
 from buttress.domain.exceptions import SecurityTraversalError
 from buttress.server.api.handlers import register_api_routes
 from buttress.server.router import Request, Response, Router, error_response
-from buttress.server.security import is_loopback_host, validate_origin
+from buttress.server.security import is_loopback_host, validate_host, validate_origin
 
 
 class ButtressRequestHandler(BaseHTTPRequestHandler):
@@ -47,7 +47,10 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
         path = parsed_url.path
         query_params = urllib.parse.parse_qs(parsed_url.query)
 
-        # 1. Security Origin validation
+        # 1. Host header (DNS rebinding) & Origin (CSRF) validation
+        if not validate_host(self.headers.get("Host"), self.server.port):
+            self._send_response(error_response("Untrusted Host header rejected.", status_code=403, code="FORBIDDEN"))
+            return
         origin = self.headers.get("Origin") or self.headers.get("Referer")
         if not validate_origin(origin, self.server.host, self.server.port):
             self._send_response(error_response("Cross-origin request rejected for security.", status_code=403, code="FORBIDDEN"))
@@ -156,6 +159,10 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
         headers.setdefault("X-Content-Type-Options", "nosniff")
         headers.setdefault("X-Frame-Options", "DENY")
         headers.setdefault("Referrer-Policy", "no-referrer")
+        headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+        )
         for key, val in headers.items():
             self.send_header(key, val)
         self.send_header("Content-Length", str(len(resp.body)))

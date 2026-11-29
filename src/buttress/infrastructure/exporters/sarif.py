@@ -1,7 +1,6 @@
 """OASIS SARIF 2.1.0 static analysis report exporter.
 
 Integrates with GitHub Code Scanning, GitLab CI, and SARIF viewers.
-Adheres strictly to INTEGRATIONS.md Section 4 and CLI.md Section 7.
 """
 
 from __future__ import annotations

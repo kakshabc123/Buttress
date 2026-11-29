@@ -1,7 +1,4 @@
-"""Module dependency and usage report CLI command (`buttress report`).
-
-Adheres strictly to CLI.md Section 10 and FEATURES.md Section 25.2 (TACH-22, TACH-23).
-"""
+"""Module dependency and usage report CLI command (`buttress report`)."""
 
 from __future__ import annotations
 

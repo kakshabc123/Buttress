@@ -1,7 +1,4 @@
-"""Rich terminal trees and visual layer hierarchy formatters.
-
-Adheres strictly to CLI.md Section 8 and FEATURES.md Section 25.3 (CR-09).
-"""
+"""Rich terminal trees and visual layer hierarchy formatters."""
 
 from __future__ import annotations
 

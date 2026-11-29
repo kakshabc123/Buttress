@@ -1,7 +1,6 @@
 """Forbidden dependencies contract implementation.
 
 Asserts that defined source modules do not depend on forbidden target modules.
-Adheres strictly to CONTRACTS.md Section 2 and FEATURES.md Section 5.1.
 """
 
 from __future__ import annotations

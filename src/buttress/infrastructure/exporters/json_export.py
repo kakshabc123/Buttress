@@ -1,6 +1,6 @@
 """JSON graph and finding report exporter.
 
-Produces machine-readable JSON payloads according to CLI.md Section 7 and ARCHITECTURE.md.
+Produces machine-readable JSON payloads for graph structure and check findings.
 """
 
 from __future__ import annotations

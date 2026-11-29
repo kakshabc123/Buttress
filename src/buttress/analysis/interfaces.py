@@ -1,7 +1,4 @@
-"""Public interface and symbol exposure analysis (__all__ and public exports).
-
-Adheres strictly to CONTRACTS.md Section 8 and IMPORT_DISCOVERY.md Section 3.10.
-"""
+"""Public interface and symbol exposure analysis (__all__ and public exports)."""
 
 from __future__ import annotations
 

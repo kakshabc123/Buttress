@@ -1,7 +1,4 @@
-"""Registry and factory for architectural contracts and custom plugins.
-
-Adheres strictly to CONTRACTS.md Section 9 and ARCHITECTURE.md Layer 6.
-"""
+"""Registry and factory for architectural contracts and custom plugins."""
 
 from __future__ import annotations
 

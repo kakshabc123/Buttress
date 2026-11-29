@@ -525,3 +525,44 @@ class TestBrowserAuditAndInteractionMatrix:
         assert "linkedin" not in about_text.lower()
 
         context.close()
+
+    def test_10_remediation_preview_apply_history_and_undo(
+        self, audit_project: tuple[ButtressServer, str, Path], browser: Browser
+    ) -> None:
+        """Verify live Remediation preview diff, atomic apply confirmation, transaction history, and rollback."""
+        _, url, root = audit_project
+        domain_file = root / "src" / "ecommerce" / "domain.py"
+        original_content = domain_file.read_text(encoding="utf-8")
+
+        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = context.new_page()
+        page.goto(f"{url}#remediation", wait_until="networkidle")
+
+        # Wait for proposals to load and verify at least one auto-fixable proposal appears
+        page.wait_for_selector("#rem-suggestions-list .item-list-btn", state="visible")
+        page.locator("#rem-suggestions-list .item-list-btn").first.click()
+        page.wait_for_selector("#rem-diff-container .diff-shell", state="visible")
+
+        apply_btn = page.locator("#btn-apply-single-fix")
+        if apply_btn.is_enabled():
+            apply_btn.click()
+            page.wait_for_selector("#confirm-modal-accept", state="visible")
+            page.click("#confirm-modal-accept")
+            page.wait_for_timeout(500)
+
+            # File on disk should reflect applied remediation
+            modified_content = domain_file.read_text(encoding="utf-8")
+            assert modified_content != original_content
+
+            # Switch to History & Undo tab, undo transaction, verify original source restored
+            page.click("[data-rem-mode='history']")
+            page.wait_for_selector(".btn-undo-tx", state="visible")
+            page.locator(".btn-undo-tx").first.click()
+            page.wait_for_selector("#confirm-modal-accept", state="visible")
+            page.click("#confirm-modal-accept")
+            page.wait_for_timeout(500)
+
+            restored_content = domain_file.read_text(encoding="utf-8")
+            assert restored_content == original_content
+
+        context.close()

@@ -1,7 +1,4 @@
-"""Domain entities representing Python import statements and extraction metadata.
-
-Adheres strictly to IMPORT_DISCOVERY.md and DOMAIN LAYER design.
-"""
+"""Domain entities representing Python import statements and extraction metadata."""
 
 from __future__ import annotations
 

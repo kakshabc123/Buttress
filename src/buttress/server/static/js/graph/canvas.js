@@ -110,18 +110,19 @@ export class GraphCanvasController {
       this.wrapEl.classList.add("is-panning");
     });
 
-    window.addEventListener("pointermove", (e) => {
+    this._onPointerMove = (e) => {
       if (!this.isPanning) return;
       this.dragMoved = true;
       this.tx = e.clientX - this.startX;
       this.ty = e.clientY - this.startY;
       this._applyTransform();
-    });
-
-    window.addEventListener("pointerup", () => {
+    };
+    this._onPointerUp = () => {
       this.isPanning = false;
       this.wrapEl.classList.remove("is-panning");
-    });
+    };
+    window.addEventListener("pointermove", this._onPointerMove);
+    window.addEventListener("pointerup", this._onPointerUp);
 
     this.wrapEl.addEventListener(
       "wheel",
@@ -179,5 +180,10 @@ export class GraphCanvasController {
         this.highlightNeighborhood(null, true);
       }
     });
+  }
+
+  destroy() {
+    if (this._onPointerMove) window.removeEventListener("pointermove", this._onPointerMove);
+    if (this._onPointerUp) window.removeEventListener("pointerup", this._onPointerUp);
   }
 }

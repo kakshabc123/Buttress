@@ -1,7 +1,4 @@
-"""Unused and dead-code candidate discovery CLI command suite (`buttress deadcode`).
-
-Adheres strictly to CLI.md Section 17 and FEATURES.md Section 25.3 (CR-25).
-"""
+"""Unused and dead-code candidate discovery CLI command suite (`buttress deadcode`)."""
 
 from __future__ import annotations
 

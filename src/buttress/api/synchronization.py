@@ -1,7 +1,4 @@
-"""Public Python dependency synchronization API functions.
-
-Adheres strictly to API.md Section 9 and FEATURES.md Section 8.
-"""
+"""Public Python dependency synchronization API functions."""
 
 from __future__ import annotations
 

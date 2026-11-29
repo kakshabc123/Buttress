@@ -1,7 +1,4 @@
-"""Environment and configuration diagnostic CLI command (`buttress doctor`).
-
-Adheres strictly to CLI.md Section 21 and FEATURES.md Section 25.3 (EXT-10).
-"""
+"""Environment and configuration diagnostic CLI command (`buttress doctor`)."""
 
 from __future__ import annotations
 

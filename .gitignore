@@ -112,6 +112,12 @@ venv.bak/
 .dmypy.json
 dmypy.json
 
+# ruff
+.ruff_cache/
+
+# Local UI reference screenshots (non-deliverable)
+inspo/
+
 # Pyre type checker
 .pyre/
 

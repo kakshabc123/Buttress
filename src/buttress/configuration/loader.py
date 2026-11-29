@@ -1,7 +1,4 @@
-"""Configuration file loader with support for TOML, pyproject.toml, includes, and profiles.
-
-Adheres strictly to CONFIGURATION.md and ARCHITECTURE.md.
-"""
+"""Configuration file loader with support for TOML, pyproject.toml, includes, and profiles."""
 
 from __future__ import annotations
 

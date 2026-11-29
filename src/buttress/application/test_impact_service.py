@@ -1,7 +1,6 @@
 """Test impact analysis application service.
 
 Identifies affected tests from git differences using dependency graph reachability.
-Adheres strictly to INTEGRATIONS.md Section 3 and FEATURES.md Section 25.2 (TACH-28, TACH-31).
 """
 
 from __future__ import annotations

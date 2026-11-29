@@ -3,7 +3,6 @@
 Enforces downward-only dependency relationships between architectural layers,
 with support for containers, optional layers, exhaustive layer validation,
 closed layers (adjacent-only traversal), and multi-dimensional orthogonal layer planes.
-Adheres strictly to CONTRACTS.md Section 4 and FEATURES.md Section 5.3.
 """
 
 from __future__ import annotations

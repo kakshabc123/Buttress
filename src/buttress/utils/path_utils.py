@@ -2,7 +2,6 @@
 
 Ensures seamless compatibility across Windows, Linux, and macOS filesystems,
 handling drive letters, directory separators, relative path anchoring, and path traversal protection.
-Adheres strictly to ARCHITECTURE.md Section 4 and EXT-19.
 """
 
 from __future__ import annotations

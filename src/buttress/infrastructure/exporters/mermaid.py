@@ -1,7 +1,6 @@
 """Mermaid diagram exporter.
 
 Generates Markdown-compatible Mermaid flowchart diagrams from DependencyGraph.
-Adheres to CLI.md Section 8 and INTEGRATIONS.md.
 """
 
 from __future__ import annotations

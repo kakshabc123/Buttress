@@ -1,7 +1,6 @@
 """Baseline management application service.
 
 Handles loading, creating, updating, and comparing findings against buttress.baseline.json.
-Adheres strictly to FEATURES.md Section 16 and CLI.md Section 11.
 """
 
 from __future__ import annotations

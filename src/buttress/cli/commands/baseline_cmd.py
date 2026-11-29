@@ -1,7 +1,4 @@
-"""Baseline violation management CLI command suite (`buttress baseline`).
-
-Adheres strictly to CLI.md Section 15 and FEATURES.md Section 16.
-"""
+"""Baseline violation management CLI command suite (`buttress baseline`)."""
 
 from __future__ import annotations
 

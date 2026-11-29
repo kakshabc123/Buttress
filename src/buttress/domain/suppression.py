@@ -1,7 +1,4 @@
-"""Suppression management for inline comments, configuration ignore rules, and baselines.
-
-Adheres strictly to CONTRACTS.md Section 10 and FEATURES.md Section 10.
-"""
+"""Suppression management for inline comments, configuration ignore rules, and baselines."""
 
 from __future__ import annotations
 

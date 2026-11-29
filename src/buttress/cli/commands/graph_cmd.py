@@ -1,7 +1,4 @@
-"""Graph export CLI command (`buttress graph`).
-
-Adheres strictly to CLI.md Section 12 and FEATURES.md Section 14 (DOT, Mermaid, JSON).
-"""
+"""Graph export CLI command (`buttress graph`)."""
 
 from __future__ import annotations
 

@@ -1,7 +1,4 @@
-"""Configuration utility CLI command suite (`buttress config`).
-
-Adheres strictly to CLI.md Section 18 and FEATURES.md Section 25.1/25.2 (CR-26, EXT-12).
-"""
+"""Configuration utility CLI command suite (`buttress config`)."""
 
 from __future__ import annotations
 

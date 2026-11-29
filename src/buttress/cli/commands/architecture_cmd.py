@@ -1,7 +1,4 @@
-"""Architecture drift and differential analysis CLI commands (`buttress architecture diff` / `buttress diff`).
-
-Adheres strictly to CLI.md Section 19 and FEATURES.md Section 25.3 (EXT-09).
-"""
+"""Architecture drift and differential analysis CLI commands (`buttress architecture diff` / `buttress diff`)."""
 
 from __future__ import annotations
 

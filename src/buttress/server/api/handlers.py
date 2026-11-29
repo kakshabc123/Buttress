@@ -1,4 +1,4 @@
-"""REST API route handlers wrapping Stage 1 Application Services."""
+"""REST API route handlers."""
 
 from __future__ import annotations
 
@@ -6,7 +6,12 @@ import json
 from typing import Any
 
 from buttress.api.project import Project
-from buttress.domain.exceptions import ButtressError, ConfigurationError, PluginError
+from buttress.domain.exceptions import (
+    ButtressError,
+    ConfigurationError,
+    PluginError,
+    SecurityTraversalError,
+)
 from buttress.remediation.transaction import (
     RemediationTransactionError,
     RollbackConflictError,
@@ -608,6 +613,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 strict_conditional=strict_cond,
             )
             return json_response(res.to_dict())
+        except SecurityTraversalError as exc:
+            return error_response(exc.message, status_code=403, code=exc.error_code)
         except Exception as exc:
             return error_response(f"External dependency check failed: {exc}", status_code=500)
 
@@ -678,7 +685,13 @@ def register_api_routes(router: Router, project: Project) -> None:
     def get_remediation_plan(req: Request) -> Response:
         """Evaluate architectural findings and compute remediation proposals and conflict matrix."""
         try:
-            scope = req.query_param("scope", "project") or "project"
+            scope = (req.query_param("scope", "project") or "project").strip().lower()
+            if scope not in ("project", "file", "contract", "violation"):
+                return error_response(
+                    f"Invalid remediation scope '{scope}'. Expected one of: project, file, contract, violation.",
+                    status_code=400,
+                    code="BAD_REQUEST",
+                )
             file_filter = req.query_param("file")
             contract_filter = req.query_param("contract")
             rule_filter = req.query_param("rule")

@@ -1,7 +1,7 @@
 """Exception hierarchy for Buttress.
 
-This module defines all domain and application exceptions, categorized
-according to ARCHITECTURE.md Section 18.
+This module defines all domain and application exceptions categorized by
+subsystem failure mode and mapped cleanly to CLI exit codes.
 """
 
 from __future__ import annotations

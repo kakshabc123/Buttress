@@ -1,7 +1,4 @@
-"""Third-party external dependency check CLI command (`buttress check-external`).
-
-Adheres strictly to CLI.md Section 14 and FEATURES.md Section 9/25.2 (TACH-21).
-"""
+"""Third-party external dependency check CLI command (`buttress check-external`)."""
 
 from __future__ import annotations
 

@@ -1,7 +1,6 @@
 """Adapter for the Grimp import graph library.
 
 Encapsulates Grimp 3.20 internals and converts Grimp ImportGraphs into Buttress DependencyGraphs.
-Adheres strictly to ARCHITECTURE.md Section 5.
 """
 
 from __future__ import annotations

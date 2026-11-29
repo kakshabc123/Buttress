@@ -1,7 +1,6 @@
 """Contract execution and policy evaluation application service.
 
 Coordinates contract instantiation, evaluation, suppression filtering, and summary aggregation.
-Adheres strictly to ARCHITECTURE.md Layer 2.
 """
 
 from __future__ import annotations

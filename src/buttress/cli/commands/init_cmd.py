@@ -1,7 +1,4 @@
-"""Project initialization CLI command (`buttress init`).
-
-Adheres strictly to CLI.md Section 5 and FEATURES.md Section 25.2 (TACH-19).
-"""
+"""Project initialization CLI command (`buttress init`)."""
 
 from __future__ import annotations
 

@@ -1,7 +1,4 @@
-"""Test impact analysis CLI command (`buttress test`).
-
-Adheres strictly to CLI.md Section 16 and FEATURES.md Section 25.2 (TACH-28, TACH-31).
-"""
+"""Test impact analysis CLI command (`buttress test`)."""
 
 from __future__ import annotations
 

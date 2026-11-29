@@ -1,7 +1,4 @@
-"""Public Python Project API abstraction.
-
-Adheres strictly to API.md Section 5.
-"""
+"""Public Python Project API abstraction."""
 
 from __future__ import annotations
 
@@ -23,6 +20,7 @@ from buttress.configuration.models import ButtressConfig
 from buttress.configuration.precedence import resolve_project_configuration
 from buttress.domain.baseline import Baseline, BaselineComparisonResult
 from buttress.domain.contract import EvaluationSummary
+from buttress.domain.exceptions import ConfigurationError, SecurityTraversalError
 from buttress.domain.finding import Finding
 from buttress.domain.graph import DependencyGraph
 from buttress.remediation.models import (
@@ -108,7 +106,16 @@ class Project:
         """Scan project source code and construct the dependency graph."""
         with self._lock:
             if self._cached_scan is None or force:
-                ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
+                cache_dir = (
+                    self._safe_project_subpath(self.config.cache_dir, "cache_dir")
+                    if self.config.cache_dir
+                    else (self.root / ".buttress" / "cache")
+                )
+                ctx = ApplicationContext(
+                    project_root=self.root,
+                    config_path=self.config_path,
+                    cache_dir=cache_dir,
+                )
                 self._cached_scan = self._analysis_service.scan_project(ctx, self.config)
             return self._cached_scan
 
@@ -479,7 +486,16 @@ class Project:
 
         declared_deps = None
         if manifest_path:
-            m_path = Path(manifest_path).resolve()
+            raw = Path(manifest_path)
+            m_path = raw.resolve() if raw.is_absolute() else (self.root / raw).resolve()
+            try:
+                m_path.relative_to(self.root)
+            except ValueError as exc:
+                raise SecurityTraversalError(
+                    path=str(manifest_path),
+                    base_dir=str(self.root),
+                    reason=f"Manifest path '{manifest_path}' resolves outside project root '{self.root}'.",
+                ) from exc
             parser = ManifestParser(m_path.parent)
             if m_path.name == "pyproject.toml":
                 declared_deps = sorted(list(parser.parse_pyproject(m_path).all_declared))
@@ -628,7 +644,6 @@ class Project:
             patch_toml_keys_preserving_comments,
         )
         from buttress.contracts.registry import ContractRegistry
-        from buttress.domain.exceptions import ConfigurationError
 
         if not isinstance(updates, dict) or len(updates) == 0:
             raise ConfigurationError("At least one editable configuration setting must be provided.")
@@ -762,7 +777,10 @@ class Project:
                         remediation_registry=self._remediation_service.registry,
                     )
 
-            if rescan_required:
+            if "cache_dir" in changed_keys:
+                self._analysis_service.scanner.cache_manager = None
+
+            if rescan_required or "cache_dir" in changed_keys:
                 self._cached_scan = None
 
             return {

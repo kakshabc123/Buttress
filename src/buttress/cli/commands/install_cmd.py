@@ -1,7 +1,6 @@
 """Installation and environment integration CLI commands (`buttress install`).
 
 Provides automated setup for developer tooling such as pre-commit hooks.
-Adheres strictly to CLI.md and INTEGRATIONS.md Section 4.7.
 """
 
 from __future__ import annotations

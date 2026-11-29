@@ -18,7 +18,7 @@ else:
 from buttress.version import __version__
 
 REPO_URL = "https://github.com/v3ravani/buttress"
-GITHUB_BLOB_BASE = f"{REPO_URL}/blob/main"
+GITHUB_BLOB_BASE = f"{REPO_URL}/blob/stable"
 
 COMMAND_GROUPS: dict[str, tuple[str, str]] = {
     "buttress init": ("Project Discovery & Setup", "buttress init"),
@@ -58,12 +58,19 @@ COMMAND_GROUPS: dict[str, tuple[str, str]] = {
 
 DOC_CATALOG: list[dict[str, str]] = [
     {"id": "readme", "title": "Overview & Quickstart", "rel_path": "README.md", "topic": "Installation & Quickstart"},
-    {"id": "cli", "title": "CLI Command Reference", "rel_path": "docs/prd/CLI.md", "topic": "CLI Commands & Exit Codes"},
-    {"id": "configuration", "title": "Configuration Reference", "rel_path": "docs/prd/CONFIGURATION.md", "topic": "TOML Schema, Profiles & Env Vars"},
-    {"id": "contracts", "title": "Contracts & Policies", "rel_path": "docs/prd/CONTRACTS.md", "topic": "Layers, Forbidden, Protected & Custom Rules"},
-    {"id": "architecture", "title": "Hexagonal Architecture", "rel_path": "docs/prd/ARCHITECTURE.md", "topic": "Engine Internals & Error Codes"},
-    {"id": "api", "title": "Python & REST API Reference", "rel_path": "docs/prd/API.md", "topic": "Project API & Server Endpoints"},
-    {"id": "integrations", "title": "CI, Pytest & Pre-Commit Integrations", "rel_path": "docs/prd/INTEGRATIONS.md", "topic": "GitHub Actions, Pytest Plugin & Hooks"},
+    {"id": "setup", "title": "Setup & Installation", "rel_path": "docs/setup.md", "topic": "Prerequisites & First Scan"},
+    {"id": "requirements", "title": "System Requirements", "rel_path": "docs/requirements.md", "topic": "Runtime, Dependencies & Security"},
+    {"id": "cli", "title": "CLI Command Reference", "rel_path": "docs/cli.md", "topic": "Commands, Flags & Exit Codes"},
+    {"id": "api", "title": "REST API Reference", "rel_path": "docs/api-reference.md", "topic": "HTTP Endpoints & Schemas"},
+    {"id": "contracts", "title": "Contracts & Plugins", "rel_path": "docs/contracts.md", "topic": "Built-in, Declarative & Python Rules"},
+    {"id": "remediation", "title": "Auto-Remediation Guide", "rel_path": "docs/remediation.md", "topic": "Diffs, Safety & Rollback"},
+    {"id": "architecture", "title": "System Architecture", "rel_path": "docs/system-architecture.md", "topic": "Components & Boundaries"},
+    {"id": "dataflow", "title": "Data Flow", "rel_path": "docs/data-flow.md", "topic": "End-to-End Pipelines"},
+    {"id": "entities", "title": "Entity Relationships", "rel_path": "docs/entity-relationship.md", "topic": "Domain Models & Persistence"},
+    {"id": "security", "title": "Security & Threat Model", "rel_path": "docs/security.md", "topic": "Sandboxes, CSRF & Plugin Trust"},
+    {"id": "testing", "title": "Testing & Quality", "rel_path": "docs/testing.md", "topic": "Unit, E2E & Verification Suite"},
+    {"id": "troubleshooting", "title": "Troubleshooting", "rel_path": "docs/troubleshooting.md", "topic": "Diagnostics & Resolution"},
+    {"id": "contributing", "title": "Contributing", "rel_path": "docs/contributing.md", "topic": "Workflow & Standards"},
 ]
 
 TROUBLESHOOTING_ITEMS: list[dict[str, str]] = [

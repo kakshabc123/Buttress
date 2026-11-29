@@ -2,7 +2,6 @@
 
 Coordinates formatting of findings, summaries, graph exports, dependency maps,
 and explain queries across Terminal, Plain text, JSON, SARIF, DOT, and Mermaid.
-Adheres strictly to ARCHITECTURE.md Layer 2 and CLI.md / FEATURES.md Section 14.
 """
 
 from __future__ import annotations

@@ -1,7 +1,4 @@
-"""Architecture enforcement CLI command (`buttress check`).
-
-Adheres strictly to CLI.md Section 8 and FEATURES.md Section 25.1/25.2.
-"""
+"""Architecture enforcement CLI command (`buttress check`)."""
 
 from __future__ import annotations
 

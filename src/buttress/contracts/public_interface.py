@@ -1,7 +1,6 @@
 """Public interface contract implementation.
 
 Enforces that external modules only consume explicitly exposed public interface symbols.
-Adheres strictly to CONTRACTS.md Section 8 and FEATURES.md Section 7.
 """
 
 from __future__ import annotations

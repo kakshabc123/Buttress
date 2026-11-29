@@ -1,7 +1,4 @@
-"""Dependency explanation CLI command (`buttress explain`).
-
-Adheres strictly to CLI.md Section 9 and FEATURES.md Section 14.
-"""
+"""Dependency explanation CLI command (`buttress explain`)."""
 
 from __future__ import annotations
 

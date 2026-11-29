@@ -1,7 +1,6 @@
 """Graphviz DOT graph exporter.
 
 Generates DOT format representations of DependencyGraph for rendering in Graphviz or tools.
-Adheres to CLI.md Section 8 and INTEGRATIONS.md.
 """
 
 from __future__ import annotations

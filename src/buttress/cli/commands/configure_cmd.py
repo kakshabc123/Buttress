@@ -1,7 +1,4 @@
-"""Interactive and terminal configuration editor CLI command (`buttress configure`).
-
-Adheres strictly to CLI.md Section 6 and FEATURES.md Section 25.2 (TACH-20).
-"""
+"""Interactive and terminal configuration editor CLI command (`buttress configure`)."""
 
 from __future__ import annotations
 
