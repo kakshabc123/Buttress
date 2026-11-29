@@ -149,14 +149,15 @@ def contracts_audit(
 
     conflicts = audit_res.get("conflicts", [])
     ineffective = audit_res.get("ineffective", [])
+    stale_suppressions = audit_res.get("stale_suppressions", [])
     total = audit_res.get("total_contracts", 0)
 
     console.print()
     console.print(f"[bold cyan]Auditing {total} architectural contract(s)...[/bold cyan]")
     console.print()
 
-    if not conflicts and not ineffective:
-        console.print("[bold green]✓ All contracts are healthy and consistent. No conflicts or ineffectiveness detected.[/bold green]")
+    if not conflicts and not ineffective and not stale_suppressions:
+        console.print("[bold green]✓ All contracts are healthy and consistent. No conflicts, ineffectiveness, or stale suppressions detected.[/bold green]")
         console.print()
         return
 
@@ -170,6 +171,13 @@ def contracts_audit(
         console.print(f"[bold yellow]Ineffective or Dead Contracts ({len(ineffective)}):[/bold yellow]")
         for ineff in ineffective:
             console.print(f"  [yellow]•[/yellow] {ineff}")
+        console.print()
+
+    if stale_suppressions:
+        console.print(f"[bold yellow]Stale Inline Suppressions ({len(stale_suppressions)}):[/bold yellow]")
+        for supp in stale_suppressions:
+            loc = f"{supp.get('file')}:{supp.get('line')}" if supp.get("file") else supp.get("source_module", "<unknown>")
+            console.print(f"  [yellow]•[/yellow] {supp.get('rule_name', 'ignore')} at {loc}")
         console.print()
 
     sys.exit(1 if conflicts else 0)

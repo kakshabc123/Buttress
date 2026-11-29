@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from buttress.domain.finding import Finding
 from buttress.remediation.diff import DiffGenerator
@@ -28,18 +27,6 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
     supported_contract_types = ("forbidden", "layers", "independence", "protected", "custom")
     supported_capabilities = ("forbidden_dependencies", "allowed_dependencies", "restricted_imports", "module_ownership")
     safety = SafetyClassification.SAFE
-
-    def _get_file_and_source(self, finding: Finding, context: Any) -> tuple[Optional[Path], Optional[str]]:
-        if not finding.location or not finding.location.file_path:
-            return None, None
-        root = getattr(context, "project_root", Path(".")) if context else Path(".")
-        full_path = (root / finding.location.file_path).resolve()
-        if not full_path.is_file():
-            return None, None
-        try:
-            return full_path, full_path.read_text(encoding="utf-8")
-        except Exception:
-            return None, None
 
     def can_remediate(self, finding: Finding, context: Any = None) -> bool:
         full_path, source = self._get_file_and_source(finding, context)

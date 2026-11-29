@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import hashlib
 import re
-from pathlib import Path
 from typing import Any, Optional
 
 from buttress.domain.finding import Finding
@@ -28,18 +27,6 @@ class ReplaceWithPublicFacadeRule(BaseRemediationRule):
     supported_contract_types = ("public_interface", "forbidden", "protected", "custom")
     supported_capabilities = ("forbidden_dependencies", "restricted_imports")
     safety = SafetyClassification.SAFE
-
-    def _get_file_and_source(self, finding: Finding, context: Any) -> tuple[Optional[Path], Optional[str]]:
-        if not finding.location or not finding.location.file_path:
-            return None, None
-        root = getattr(context, "project_root", Path(".")) if context else Path(".")
-        full_path = (root / finding.location.file_path).resolve()
-        if not full_path.is_file():
-            return None, None
-        try:
-            return full_path, full_path.read_text(encoding="utf-8")
-        except Exception:
-            return None, None
 
     def _extract_suggested_target(self, finding: Finding) -> Optional[str]:
         """Extract recommended target from finding guidance or rationale."""

@@ -78,6 +78,7 @@ def config_schema(output_file: Optional[Path]) -> None:
     schema_dict = generate_json_schema()
     schema_str = json.dumps(schema_dict, indent=2)
     if output_file:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
         output_file.write_text(schema_str, encoding="utf-8")
         console.print(f"\n[bold green]✓ JSON Schema exported to {output_file}[/bold green]\n")
     else:
@@ -142,6 +143,7 @@ def config_migrate(
     toml_output = render_to_toml_string(migrated_dict)
 
     if output_file:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
         output_file.write_text(toml_output, encoding="utf-8")
         console.print(f"\n[bold green]✓ Migrated configuration saved to {output_file}[/bold green]\n")
     else:

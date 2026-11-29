@@ -49,12 +49,13 @@ Every generated `RemediationProposal` (`src/buttress/remediation/models.py`) car
 - **Fixability (`FixabilityStatus`):**
   - `automatic`: Safe, unambiguous LibCST edit ready for single-click or batch application.
   - `requires_input`: Multiple candidate replacements or configuration choices exist.
-  - `manual_only`: Architectural refactoring requires human design (for example splitting tightly coupled runtime cycles across modules).
-  - `blocked`: Edit conflicts with another proposal touching overlapping source lines (`ConflictDetector`).
+  - `manual`: Architectural refactoring requires human design (for example splitting tightly coupled runtime cycles across modules).
+  - `blocked`: Edit cannot proceed (syntax error, outside workspace root, missing file, or overlapping `FileEdit` spans in `ConflictDetector`).
 - **Safety (`SafetyClassification`):**
   - `safe`: Strictly semantics-preserving change (such as removing unused forbidden imports or stale ignores).
-  - `review_recommended`: Runtime behavior or import timing changes (such as lazy import wrapping).
-  - `destructive`: Broad structural modification requiring manual confirmation.
+  - `potential_side_effects`: Changes module import timing or lazy evaluation semantics (such as `lazy_import_wrapper`).
+  - `potential_behavioral_change`: Alters bound runtime behavior or exported references.
+  - `requires_attention`: Broad or non-trivial change requiring manual verification before merge.
 
 `ConflictDetector` (`src/buttress/remediation/conflicts.py`) checks overlapping `FileEdit` spans (`start_line` through `end_line`) per file before any edit batch runs so two rules never produce mangled syntax.
 

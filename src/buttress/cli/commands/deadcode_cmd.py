@@ -117,6 +117,7 @@ def deadcode_scan(
     if output_format == "json":
         json_str = json.dumps(report_data, indent=2)
         if output_file:
+            output_file.parent.mkdir(parents=True, exist_ok=True)
             output_file.write_text(json_str, encoding="utf-8")
             console.print(f"Report saved to [green]{output_file}[/green]")
         else:

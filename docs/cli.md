@@ -62,17 +62,16 @@ Runs environment diagnostics covering Buttress version, Python runtime, config d
 Parses source files into the dependency graph and warms `.buttress/cache`:
 ```bash
 buttress scan --full
-buttress scan --json
+buttress scan -f json
 ```
 
 ### `buttress check`
 Evaluates configured built-in contracts, declarative custom rules, and `[[modules]]` boundaries:
 ```bash
 buttress check
-buttress check --json
-buttress check --baseline
-buttress check --diff --base-ref main --head-ref HEAD
-buttress check --profile ci
+buttress check -f json
+buttress check -f sarif -o buttress.sarif
+buttress check --no-baseline --fail-on warning
 ```
 
 ### `buttress check-external`
@@ -104,8 +103,8 @@ buttress explain myapp.domain myapp.web --json
 - `buttress diff --base HEAD~1`: Summarize import edge changes and net compliance deltas.
 
 ### `buttress deadcode scan` & `buttress report`
-- `buttress deadcode scan [--format table|json]`: Identify orphaned/unimported Python source modules.
-- `buttress report --format sarif --output buttress.sarif`: Export findings in `json`, `sarif`, `dot`, `mermaid`, or `plain`.
+- `buttress deadcode scan [-f terminal|json] [-o path]`: Identify orphaned/unimported Python source modules and unused interface symbols.
+- `buttress report <MODULE_NAME> [--dependencies] [--usages] [--external] [-f terminal|json] [-o path]`: Summarize direct/transitive dependencies, dependents, and external usage for a module.
 
 ## 6. Auto-Remediation, Boundary Sync, Baselines & Tests
 
@@ -119,7 +118,7 @@ buttress fix --undo tx_1700000000_abcd1234
 ```
 
 ### `buttress sync` & `buttress mod`
-- `buttress sync [--apply] [--prune]`: Align `[[modules]]` `depends_on` arrays with observed imports.
+- `buttress sync [--add-missing] [--remove-unused] [--interactive] [--apply] [--dry-run]`: Align `[[modules]]` `depends_on` arrays with observed imports.
 - `buttress mod <module> ...`: Manage explicit module boundary policies directly.
 
 ### `buttress baseline`

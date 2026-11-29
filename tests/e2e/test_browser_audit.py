@@ -575,3 +575,32 @@ class TestBrowserAuditAndInteractionMatrix:
             assert restored_content == original_content
 
         context.close()
+
+    def test_11_custom_contract_builder_and_module_policy_persistence(
+        self, audit_project: tuple[ButtressServer, str, Path], browser: Browser
+    ) -> None:
+        """Verify non-standard Contract Builder types (module_policy/custom fields) persist via UI."""
+        _, url, root = audit_project
+
+        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = context.new_page()
+        page.goto(f"{url}#contracts", wait_until="networkidle")
+
+        page.wait_for_selector("#btn-toggle-new-contract", state="visible")
+        page.click("#btn-toggle-new-contract")
+        page.wait_for_selector("#new-contract-panel", state="visible")
+
+        page.select_option("#contract-type", "module_policy")
+        page.fill("#contract-name", "E2EModulePolicyRule")
+        page.fill("#contract-desc", "Enforce strict domain imports")
+        page.wait_for_selector("#rule-custom-json", state="visible")
+        page.fill("#rule-custom-json", '{"allowed_paths": ["ecommerce.domain"]}')
+        page.click("#create-contract-form button[type='submit']")
+
+        page.wait_for_timeout(400)
+        assert "E2EModulePolicyRule" in page.locator("#contracts-list").inner_text()
+        toml_text = (root / "buttress.toml").read_text(encoding="utf-8")
+        assert "E2EModulePolicyRule" in toml_text
+        assert "allowed_paths" in toml_text
+
+        context.close()

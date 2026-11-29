@@ -162,11 +162,11 @@ Common daily CLI workflows:
 
 | Command | Action |
 | --- | --- |
-| `buttress check --baseline` | Pass CI when zero net-new violations exist (`buttress baseline create` / `diff`) |
+| `buttress check` | Enforce contracts & auto-apply `buttress.baseline.json` (`--no-baseline` to inspect all) |
 | `buttress sync --apply` | Sync `[[modules]]` `depends_on` lists cleanly with real imports |
 | `buttress check-external` | Audit third-party imports against `pyproject.toml` / requirements files |
 | `buttress test --base HEAD~1` | Compute impacted downstream `pytest` files from git diff |
-| `buttress report --format sarif` | Export findings as `sarif`, `json`, `dot`, `mermaid`, or `plain` |
+| `buttress check -f sarif -o buttress.sarif` | Export findings as `sarif`, `json`, `text`, `github`, or `terminal` |
 
 Full command options and exit codes (`0` to `130`) are documented in [docs/cli.md](docs/cli.md).
 
@@ -180,10 +180,11 @@ from buttress.api import Project
 
 project = Project.open(Path("."))
 scan = project.scan()
-active, suppressed, _ = project.check(apply_baseline=True)
+active, suppressed, summary = project.check()
+diff = project.compare_baseline(active)
 ```
 
-In GitHub Actions, run `buttress check` and upload `buttress report --format sarif`. For pre-commit, run `buttress install pre-commit`. For `pytest` test filtering, run `pytest --buttress-impact`.
+In GitHub Actions, run `buttress check` and export SARIF via `buttress check -f sarif -o buttress.sarif`. For pre-commit, run `buttress install pre-commit`. For `pytest` test filtering, run `pytest --buttress-impact`.
 
 ---
 

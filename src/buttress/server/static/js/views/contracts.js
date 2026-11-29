@@ -425,6 +425,38 @@ export async function renderContracts(container, { isStale, onCleanup }) {
       payload.module_path = document.getElementById("rule-interface-mod")?.value.trim() || "";
       payload.public_interface = (document.getElementById("rule-interface-symbols")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
       payload.exclusive = document.getElementById("rule-interface-exclusive")?.checked ?? true;
+    } else {
+      // Collect dynamic fields generated for module_policy or third-party plugin contracts
+      document.querySelectorAll(".custom-field-input").forEach((inp) => {
+        const field = inp.getAttribute("data-field");
+        const rawVal = inp.value.trim();
+        if (!field || rawVal === "") return;
+        if (rawVal.startsWith("[") || rawVal.startsWith("{")) {
+          try {
+            payload[field] = JSON.parse(rawVal);
+            return;
+          } catch (_ignore) {
+            // Fall through to plain/comma parsing
+          }
+        }
+        payload[field] = rawVal.includes(",")
+          ? rawVal.split(",").map((s) => s.trim()).filter(Boolean)
+          : rawVal;
+      });
+      const extraJsonText = document.getElementById("rule-custom-json")?.value.trim();
+      if (extraJsonText) {
+        try {
+          const parsedExtra = JSON.parse(extraJsonText);
+          if (!parsedExtra || typeof parsedExtra !== "object" || Array.isArray(parsedExtra)) {
+            showToast("Invalid JSON", "Extra JSON field must be a JSON object.", "err");
+            return;
+          }
+          Object.assign(payload, parsedExtra);
+        } catch (jsonErr) {
+          showToast("Invalid JSON", `Extra JSON field error: ${jsonErr.message}`, "err");
+          return;
+        }
+      }
     }
 
     try {

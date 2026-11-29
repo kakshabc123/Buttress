@@ -6,7 +6,6 @@ Enables inspecting, declaring, editing, and deleting module boundaries.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import Any, Optional
 
 import click
@@ -251,10 +250,4 @@ def mod_cmd(
     from buttress.utils.atomic_write import update_toml_transaction
     update_toml_transaction(config_file, _modify_add)
     console.print(f"[bold green]✓ Successfully configured module boundary '{target_path}' in {config_file.name}.[/bold green]\n")
-
-
-def _save_toml(path: Path, data: dict[str, Any]) -> None:
-    from buttress.utils.atomic_write import atomic_write_toml
-
-    atomic_write_toml(path, data)
 

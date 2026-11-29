@@ -22,7 +22,7 @@ All filesystem inputs originating from HTTP queries, manifest lookups, or persis
 
 - **Static UI Assets (`_serve_static_file`):** Rejects null bytes (`400`), decodes URL segments, and calls `target_file.relative_to(static_dir.resolve())`, returning HTTP `403 FORBIDDEN` on `../` traversal attempts.
 - **External Dependency Manifests (`Project.check_external_dependencies`):** Validates custom `manifest_path` parameters against `project.root` using `Path.relative_to()`. Traversal outside the repository raises `SecurityTraversalError` (HTTP `403` on `/api/v1/dependencies/external?manifest=...`).
-- **Remediation Targets & Backups (`TransactionManager`):** Validates every edited source path and transaction `backup_path` via `_resolve_safe_path()`. Even if `.buttress/remediation_history.json` is tampered with, rollback rejects outside `backup_path` targets with `SecurityTraversalError`.
+- **Remediation Targets & Backups (`TransactionManager` & `BaseRemediationRule`):** `BaseRemediationRule._get_file_and_source` checks `full_path.relative_to(root)` before reading source code during analysis, and `TransactionManager._resolve_safe_path()` validates every edited source path and transaction `backup_path` before writing or restoring. Even if `.buttress/remediation_history.json` is tampered with, rollback rejects outside `backup_path` targets with `SecurityTraversalError`.
 - **Documentation Allowlist (`read_local_doc`):** Only reads files listed explicitly in `DOC_CATALOG` inside `src/buttress/server/api/metadata.py`.
 
 ## 3. Subprocess, TOML & Plugin Boundaries

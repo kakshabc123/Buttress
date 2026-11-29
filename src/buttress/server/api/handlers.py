@@ -289,15 +289,20 @@ def register_api_routes(router: Router, project: Project) -> None:
             if not isinstance(body, dict):
                 return error_response("Request body must be a JSON object", status_code=400)
             name = body.get("name")
-            if not name:
-                return error_response("Contract 'name' is required", status_code=400)
+            if not name or not isinstance(name, str) or not name.strip():
+                return error_response("Contract 'name' must be a non-empty string", status_code=400)
             ctype = body.get("type", "forbidden")
+            if not isinstance(ctype, str) or not ctype.strip():
+                return error_response("Contract 'type' must be a non-empty string", status_code=400)
+            severity = body.get("severity", "error")
+            if severity not in ("error", "warning", "info", "hint"):
+                return error_response(f"Invalid severity '{severity}'", status_code=400)
 
             new_contract = {
-                "name": name,
-                "type": ctype,
+                "name": name.strip(),
+                "type": ctype.strip(),
                 "description": body.get("description", ""),
-                "severity": body.get("severity", "error"),
+                "severity": severity,
             }
             for k, v in body.items():
                 if k not in new_contract:
@@ -355,7 +360,7 @@ def register_api_routes(router: Router, project: Project) -> None:
                 if k not in updated_contract:
                     updated_contract[k] = v
 
-            project.add_or_update_contract(updated_contract)
+            project.add_or_update_contract(updated_contract, replace_name=contract_name)
             return json_response({"status": "updated", "contract": updated_contract}, status_code=200)
         except (ConfigurationError, ValueError) as exc:
             return error_response(f"Invalid contract configuration: {exc}", status_code=400)
@@ -404,7 +409,22 @@ def register_api_routes(router: Router, project: Project) -> None:
     def post_check(req: Request) -> Response:
         """Execute full architecture evaluation against contracts and policies."""
         try:
+            apply_baseline = False
+            if req.body_bytes:
+                try:
+                    body = req.json()
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    return error_response(f"Invalid JSON request body: {exc}", status_code=400)
+                if not isinstance(body, dict):
+                    return error_response("Request body must be a JSON object", status_code=400)
+                apply_baseline = bool(body.get("apply_baseline", False))
+
             active_violations, suppressed_violations, summary = project.check()
+            baselined_count = 0
+            if apply_baseline and project.baseline is not None:
+                cmp = project.compare_baseline(active_violations)
+                baselined_count = len(cmp.retained_findings)
+                active_violations = cmp.new_findings
 
             def serialize_finding(f: Any) -> dict[str, Any]:
                 chain = list(getattr(f, "import_chain", ())) or list(getattr(f, "dependency_chain", ()))
@@ -436,6 +456,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "suppressed_violations": [serialize_finding(f) for f in suppressed_violations],
                 "active_count": len(active_violations),
                 "suppressed_count": len(suppressed_violations),
+                "baseline_applied": apply_baseline,
+                "baselined_count": baselined_count,
             })
         except Exception as exc:
             return error_response(f"Check failed: {exc}", status_code=500)

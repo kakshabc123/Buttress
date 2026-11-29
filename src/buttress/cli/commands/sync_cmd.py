@@ -163,12 +163,25 @@ def sync_cmd(
             console.print("\n[dim]No changes were accepted.[/dim]\n")
         return
 
+    # Apply --add-missing / --remove-unused filters consistently for non-interactive mode
+    filtered_proposals: dict[str, list[str]] = {}
+    do_add = not remove_unused or add_missing
+    do_remove = not add_missing or remove_unused
+    for mod_path, discovered_deps in sorted(proposals.items()):
+        curr_deps = existing_by_path.get(mod_path, [])
+        next_deps = set(curr_deps)
+        if do_add:
+            next_deps.update(d for d in discovered_deps if d not in next_deps)
+        if do_remove:
+            next_deps.intersection_update(discovered_deps)
+        filtered_proposals[mod_path] = sorted(next_deps)
+
     # Non-interactive display
     table = Table(title="Observed Source Dependencies", header_style="bold cyan")
     table.add_column("Module Path", style="yellow")
     table.add_column("Discovered Dependencies (depends_on)")
 
-    for mod_path, deps in sorted(proposals.items()):
+    for mod_path, deps in sorted(filtered_proposals.items()):
         table.add_row(mod_path, ", ".join(deps) if deps else "[dim]<none>[/dim]")
 
     console.print(table)
@@ -176,7 +189,7 @@ def sync_cmd(
     should_write = apply and not dry_run
 
     if should_write:
-        _, changed = sync_service.apply_sync(config_file, proposals, dry_run=False)
+        _, changed = sync_service.apply_sync(config_file, filtered_proposals, dry_run=False)
         if changed:
             console.print(f"\n[bold green]✓ Successfully updated {config_file.name} with synchronized dependencies.[/bold green]\n")
         else:

@@ -39,7 +39,7 @@ All runtime packages are declared in `pyproject.toml` under `[project.dependenci
 ## 4. Storage, Memory & Performance Characteristics
 
 - **Offline Operation:** Zero network requests are initiated during scanning, checking, graph building, remediation, or server operation. External GitHub links in Help/About open only when clicked explicitly by the user in their browser.
-- **SQLite Cache Footprint:** Incremental parse metadata is stored locally in `.buttress/cache/buttress_cache.db` (override via `cache_dir` or `--cache-dir`, or bypass with `--no-cache`).
+- **SQLite Cache Footprint:** Incremental parse metadata is stored locally in `.buttress/cache/metadata.sqlite3` (override via `cache_dir` or `--cache-dir`, or bypass with `--no-cache`).
 - **Tarjan SCC Recursion Limit:** Large cyclic graphs are decomposed safely without triggering Python recursion limit errors (`tests/unit/test_large_repo_benchmark.py` verifies synthetic graphs with 1,000+ modules and 3,000+ edges).
 
 ## 5. Security & Sandboxing Guarantees

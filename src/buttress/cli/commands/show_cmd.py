@@ -10,6 +10,7 @@ import click
 from rich.console import Console
 
 from buttress.api.project import Project
+from buttress.application.context import ApplicationContext
 from buttress.domain.exceptions import ButtressError
 from buttress.server.server import start_server
 
@@ -23,7 +24,9 @@ err_console = Console(stderr=True)
 @click.option("--host", default="127.0.0.1", type=str, help="Host address to bind (default: 127.0.0.1).")
 @click.option("--no-browser", is_flag=True, default=False, help="Do not automatically open default web browser.")
 @click.option("--config", "-c", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Explicit path to configuration file.")
+@click.pass_obj
 def show(
+    app_ctx: Optional[ApplicationContext],
     project_path: Path,
     port: int,
     host: str,
@@ -35,8 +38,10 @@ def show(
     Starts a local HTTP server and provides an interactive visual workspace
     for exploring packages, dependencies, architectural contracts, and violations.
     """
+    effective_root = project_path if project_path != Path(".") else (app_ctx.project_root if app_ctx else project_path)
+    effective_config = config or (app_ctx.config_path if app_ctx else None)
     try:
-        project = Project.open(root=project_path, config=config)
+        project = Project.open(root=effective_root, config=effective_config)
     except ButtressError as exc:
         err_console.print(f"[bold red]Configuration Error:[/bold red] {exc}")
         sys.exit(3)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import click
 from rich.console import Console
@@ -18,6 +18,28 @@ from buttress.configuration.precedence import resolve_project_configuration
 
 console = Console()
 err_console = Console(stderr=True)
+
+
+def _evaluate_active_findings(ctx: ApplicationContext) -> tuple[Any, Any, list[Any]]:
+    """Run shared scan and contract evaluation matching `buttress check`."""
+    config, _ = resolve_project_configuration(ctx)
+    analysis_service = AnalysisService()
+    contract_service = ContractService()
+    if config.plugins:
+        contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
+
+    scan_result = analysis_service.scan_project(ctx, config)
+    contracts = contract_service.build_contracts(
+        contract_dicts=config.contracts,
+        module_policies=config.modules,
+        deprecated_dependencies=config.deprecated_dependencies,
+    )
+    active_findings, _, _ = contract_service.evaluate_all(
+        graph=scan_result.graph,
+        contracts=contracts,
+        suppressions=scan_result.suppressions,
+    )
+    return config, BaselineService(), active_findings
 
 
 @click.group(name="baseline")
@@ -38,24 +60,7 @@ def baseline_group() -> None:
 @click.pass_obj
 def baseline_create(ctx: ApplicationContext, output_file: Optional[Path]) -> None:
     """Evaluate contracts and capture all current violations into a new baseline."""
-    config, _ = resolve_project_configuration(ctx)
-    analysis_service = AnalysisService()
-    contract_service = ContractService()
-    if config.plugins:
-        contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
-    baseline_service = BaselineService()
-
-    scan_result = analysis_service.scan_project(ctx, config)
-    contracts = contract_service.build_contracts(
-        contract_dicts=config.contracts,
-        module_policies=config.modules,
-    )
-
-    active_findings, _, _ = contract_service.evaluate_all(
-        graph=scan_result.graph,
-        contracts=contracts,
-        suppressions=scan_result.suppressions,
-    )
+    config, baseline_service, active_findings = _evaluate_active_findings(ctx)
 
     target_path = output_file or (config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json")
     baseline = baseline_service.create_or_update_baseline(active_findings, target_path)
@@ -71,12 +76,6 @@ def baseline_create(ctx: ApplicationContext, output_file: Optional[Path]) -> Non
 def baseline_update(ctx: ApplicationContext) -> None:
     """Refresh the existing project baseline with currently evaluated findings."""
     config, _ = resolve_project_configuration(ctx)
-    analysis_service = AnalysisService()
-    contract_service = ContractService()
-    if config.plugins:
-        contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
-    baseline_service = BaselineService()
-
     target_path = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json"
     if not target_path.exists():
         err_console.print(
@@ -85,18 +84,7 @@ def baseline_update(ctx: ApplicationContext) -> None:
         )
         sys.exit(3)
 
-    scan_result = analysis_service.scan_project(ctx, config)
-    contracts = contract_service.build_contracts(
-        contract_dicts=config.contracts,
-        module_policies=config.modules,
-    )
-
-    active_findings, _, _ = contract_service.evaluate_all(
-        graph=scan_result.graph,
-        contracts=contracts,
-        suppressions=scan_result.suppressions,
-    )
-
+    _, baseline_service, active_findings = _evaluate_active_findings(ctx)
     baseline = baseline_service.create_or_update_baseline(active_findings, target_path)
     console.print(
         f"\n[bold green]✓ Successfully updated baseline with {len(baseline.entries)} violation(s) "
@@ -109,10 +97,6 @@ def baseline_update(ctx: ApplicationContext) -> None:
 def baseline_diff(ctx: ApplicationContext) -> None:
     """Compare current project violations against recorded baseline."""
     config, _ = resolve_project_configuration(ctx)
-    analysis_service = AnalysisService()
-    contract_service = ContractService()
-    if config.plugins:
-        contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
     baseline_service = BaselineService()
 
     target_path = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json"
@@ -121,18 +105,7 @@ def baseline_diff(ctx: ApplicationContext) -> None:
         err_console.print(f"[bold red]Error:[/bold red] Baseline not found at {target_path}.")
         sys.exit(3)
 
-    scan_result = analysis_service.scan_project(ctx, config)
-    contracts = contract_service.build_contracts(
-        contract_dicts=config.contracts,
-        module_policies=config.modules,
-    )
-
-    active_findings, _, _ = contract_service.evaluate_all(
-        graph=scan_result.graph,
-        contracts=contracts,
-        suppressions=scan_result.suppressions,
-    )
-
+    _, _, active_findings = _evaluate_active_findings(ctx)
     cmp_res = baseline.compare_with_findings(active_findings)
 
     console.print(f"\n[bold cyan]Baseline Comparison ({target_path.name})[/bold cyan]\n")

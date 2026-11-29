@@ -298,6 +298,7 @@ export async function renderSettings(container, { isStale }) {
         try {
           const res = await API.scanProject(true);
           store.invalidateCache();
+          await Promise.all([store.ensureProject(true), store.ensureCheck(true)]);
           showToast("Scan complete", `${res.total_modules} modules re-indexed.`, "pass");
         } catch (err) {
           showToast("Scan failed", err.message, "err");

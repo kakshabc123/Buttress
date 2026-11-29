@@ -59,6 +59,7 @@ def map_cmd(
     json_output = json.dumps(dep_map, indent=2)
 
     if output_file:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
         output_file.write_text(json_output, encoding="utf-8")
         console.print(f"Dependency map written to [green]{output_file}[/green]")
     else:

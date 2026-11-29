@@ -28,14 +28,17 @@ console = Console()
 
 def _scan_git_revision(repo_dir: Path, rev: str, config: ButtressConfig, git: GitAdapter) -> Optional[DependencyGraph]:
     """Scan Python modules at a Git revision without modifying the working tree."""
+    clean_rev = rev.strip()
+    if not clean_rev or clean_rev.startswith("-") or "\x00" in clean_rev:
+        return None
     try:
-        git._run_git(repo_dir, ["rev-parse", "--verify", f"{rev}^{{commit}}"])
+        git._run_git(repo_dir, ["rev-parse", "--verify", f"{clean_rev}^{{commit}}"])
     except Exception:
         return None
 
     try:
         proc = subprocess.run(
-            [git.git_binary, "archive", "--format=tar", rev],
+            [git.git_binary, "archive", "--format=tar", clean_rev],
             cwd=repo_dir,
             capture_output=True,
             check=True,
@@ -109,12 +112,17 @@ def diff_cmd(
     git = GitAdapter()
 
     scan_result = analysis_service.scan_project(ctx, config)
-    graph = scan_result.graph
-
     is_git = git.is_git_repository(ctx.project_root)
     changed_files = git.get_changed_files(ctx.project_root, base_ref, head_ref) if is_git else []
     changed_modules = sorted(git.map_files_to_modules(changed_files, scan_result.project))
 
+    # When comparing against an explicit non-HEAD revision, scan that revision snapshot instead of the dirty working tree
+    head_graph = (
+        _scan_git_revision(ctx.project_root, head_ref, config, git)
+        if is_git and head_ref != "HEAD"
+        else None
+    )
+    graph = head_graph if head_graph is not None else scan_result.graph
     base_graph = _scan_git_revision(ctx.project_root, base_ref, config, git) if is_git else None
     current_edges = {
         (src, tgt) for src in graph.nodes for tgt in graph.direct_dependencies(src)

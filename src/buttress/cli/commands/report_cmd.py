@@ -87,6 +87,7 @@ def report_cmd(
         "total_transitive_dependencies": len(transitive_deps),
         "total_dependents": len(dependents),
     }
+    ext_mods: list[str] = []
     if external:
         ext_mods = sorted({
             imp.target_module
@@ -98,6 +99,7 @@ def report_cmd(
     if output_format == "json":
         json_str = json.dumps(report_data, indent=2)
         if output_file:
+            output_file.parent.mkdir(parents=True, exist_ok=True)
             output_file.write_text(json_str, encoding="utf-8")
             console.print(f"Report saved to [green]{output_file}[/green]")
         else:
@@ -122,4 +124,25 @@ def report_cmd(
             table_usages.add_row(u)
         console.print(table_usages)
         console.print()
+
+    if external:
+        table_ext = Table(title=f"External Dependencies ({len(ext_mods)})", header_style="bold blue")
+        table_ext.add_column("External Module", style="yellow")
+        for e_mod in ext_mods:
+            table_ext.add_row(e_mod)
+        console.print(table_ext)
+        console.print()
+
+    if output_file:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f"Dependency Report for '{module_name}'"]
+        if show_deps:
+            lines.append(f"Direct Dependencies ({len(deps)}): {', '.join(deps) or '(none)'}")
+            lines.append(f"Transitive Dependencies ({len(transitive_deps)}): {', '.join(transitive_deps) or '(none)'}")
+        if show_usages:
+            lines.append(f"Incoming Dependents ({len(dependents)}): {', '.join(dependents) or '(none)'}")
+        if external:
+            lines.append(f"External Dependencies ({len(ext_mods)}): {', '.join(ext_mods) or '(none)'}")
+        output_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        console.print(f"Report saved to [green]{output_file}[/green]")
 

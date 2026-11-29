@@ -147,7 +147,14 @@ class Project:
             graph=scan_res.graph,
             config=self.config,
         )
-        return self._sync_service.apply_sync(self.config_path, proposals, dry_run=dry_run)
+        applied_proposals, changed = self._sync_service.apply_sync(
+            self.config_path, proposals, dry_run=dry_run
+        )
+        if changed and not dry_run and self.config_path.is_file():
+            from buttress.configuration.loader import load_config
+
+            self.config.modules = list(load_config(self.config_path).modules)
+        return applied_proposals, changed
 
     @property
     def project_root(self) -> Path:
@@ -224,16 +231,32 @@ class Project:
             active, _, summary = self.check()
             return self._report_service.format_json(active, summary)
 
-    def add_or_update_contract(self, contract: dict[str, Any]) -> None:
-        """Add or update an individual contract atomically across processes without lost updates."""
+    def add_or_update_contract(
+        self,
+        contract: dict[str, Any],
+        *,
+        replace_name: Optional[str] = None,
+    ) -> None:
+        """Validate and atomically add or update an individual contract without lost updates."""
         from buttress.utils.atomic_write import update_toml_transaction
 
         cfg_file = self.config_path or (self.root / "buttress.toml")
+        contract_name = contract.get("name")
+        if not contract_name or not isinstance(contract_name, str) or not contract_name.strip():
+            raise ConfigurationError("Contract 'name' must be a non-empty string.")
+
+        # Validate required contract fields and severity before persisting to disk
+        old_key = replace_name or contract_name
+        c_type = contract.get("type", "")
+        if not isinstance(c_type, str) or not c_type.strip():
+            raise ConfigurationError("Contract 'type' must be a non-empty string.")
+        severity = contract.get("severity", "error")
+        if severity not in ("error", "warning", "info", "hint"):
+            raise ConfigurationError(f"Invalid contract severity '{severity}'.")
+
         if not cfg_file.is_file():
             cfg_file.parent.mkdir(parents=True, exist_ok=True)
             cfg_file.write_text("", encoding="utf-8")
-
-        contract_name = contract.get("name")
 
         def _modify(raw: dict[str, Any]) -> None:
             is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
@@ -257,7 +280,10 @@ class Project:
             else:
                 contracts_list = []
 
-            new_list = [c for c in contracts_list if isinstance(c, dict) and c.get("name") != contract_name]
+            new_list = [
+                c for c in contracts_list
+                if isinstance(c, dict) and c.get("name") not in (contract_name, old_key)
+            ]
             new_list.append(dict(contract))
             target_dict["contracts"] = new_list
 

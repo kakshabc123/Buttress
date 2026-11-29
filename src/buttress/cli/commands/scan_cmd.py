@@ -109,7 +109,7 @@ def scan_cmd(
         scan_result = service.scan_project(ctx, config, workspace=workspace)
     except ValueError as exc:
         err_console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
-        return
+        raise click.exceptions.Exit(2) from exc
     duration = time.time() - start_time
 
     selected_modules = set(scan_result.graph.nodes)
@@ -163,6 +163,7 @@ def scan_cmd(
     if output_format == "json":
         json_output = json.dumps(summary_data, indent=2)
         if output_file:
+            output_file.parent.mkdir(parents=True, exist_ok=True)
             output_file.write_text(json_output, encoding="utf-8")
             console.print(f"Scan metrics written to [green]{output_file}[/green]")
         else:

@@ -11,11 +11,12 @@ from buttress.api import (
     Project,
     scan_project,
     build_dependency_graph,
-    check_contracts,
+    check_project,
+    evaluate_contracts,
     check_external_dependencies,
-    sync_project,
-    create_baseline,
-    compare_with_baseline,
+    synchronize_dependencies,
+    generate_baseline,
+    compare_baseline,
 )
 ```
 
@@ -24,23 +25,23 @@ from buttress.api import (
 ```python
 from pathlib import Path
 from buttress.api import Project
-from buttress.remediation.models import RemediationScope
 
-project = Project.open(root=Path("."), config_path=None, profile=None)
+project = Project.open(root=Path("."), config=None, profile=None)
 
 # 1. Incremental scan & coupling inspection
 scan_res = project.scan(force=False)
 graph = scan_res.graph
-print("Modules:", len(graph.modules), "Edges:", len(graph.edges))
+print("Modules:", graph.node_count, "Edges:", graph.edge_count)
 
-# 2. Evaluate contracts + module policies against optional baseline
-active, suppressed, baseline_diff = project.check(apply_baseline=True)
+# 2. Evaluate contracts + module policies and compare against baseline
+active, suppressed, summary = project.check()
+baseline_diff = project.compare_baseline(active)
 
 # 3. Audit contract consistency (conflicts, ineffective rules, stale ignores)
 audit = project.audit_contracts()
 
 # 4. Plan LibCST remediations without modifying files
-plan = project.plan_remediation(scope=RemediationScope.PROJECT)
+plan = project.evaluate_remediations(scope="project")
 
 # 5. Export reports (json, sarif, dot, mermaid, plain)
 sarif_json = project.export_report(format="sarif")
@@ -50,13 +51,14 @@ sarif_json = project.export_report(format="sarif")
 
 | Function | Primary Arguments | Returns |
 | --- | --- | --- |
-| `scan_project(root, force=False, ...)` | `root: Path` | `ScanResult` containing graph, modules, imports, timing, and warnings |
+| `scan_project(root, force=False, ...)` | `root: Path` | `ScanResult` containing graph, modules, imports, and unresolved counts |
 | `build_dependency_graph(root, ...)` | `root: Path` | `DependencyGraph` |
-| `check_contracts(root, apply_baseline=False)` | `root: Path` | `(active_violations, suppressed_violations, baseline_diff)` |
-| `check_external_dependencies(root, manifest_path=None, include_optional=True, include_dev=True)` | `root: Path`, sandboxed `manifest_path` | `ExternalCheckResult` (`undeclared_imports`, `unused_declarations`) |
-| `sync_project(root, prune=False, add=True, apply=False)` | `root: Path` | `SyncPlan` previewing or persisting `[[modules]]` changes |
-| `create_baseline(root, ...)` | `root: Path` | `Baseline` written atomically to disk |
-| `compare_with_baseline(root, ...)` | `root: Path` | `BaselineComparisonResult` (`new_violations`, `existing_violations`, `resolved_violations`) |
+| `check_project(root, ...)` | `root: Path` | `CheckResult` summarizing contracts, violations, and suppressions |
+| `evaluate_contracts(root, ...)` | `root: Path` | Tuple of `(active_violations, suppressed_violations, EvaluationSummary)` |
+| `check_external_dependencies(root, manifest_path=None, include_optional=True, include_dev=False)` | `root: Path`, sandboxed `manifest_path` | `ExternalCheckResult` (`undeclared_modules`, `uninstalled_modules`) |
+| `synchronize_dependencies(root, dry_run=True)` | `root: Path` | `(proposals_dict, changed_bool)` previewing or applying `[[modules]]` changes |
+| `generate_baseline(root, ...)` | `root: Path` | `Baseline` written atomically to disk |
+| `compare_baseline(root, findings, ...)` | `root: Path`, `findings` | `BaselineComparisonResult` (`new_findings`, `retained_findings`, `resolved_entries`) |
 
 ---
 

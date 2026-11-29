@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from buttress.domain.finding import Finding
 from buttress.remediation.diff import DiffGenerator
@@ -25,18 +24,6 @@ class RemoveStaleIgnoreCommentRule(BaseRemediationRule):
     description = "Cleans up unnecessary '# buttress: ignore' comments when no active violation is suppressed."
     supported_contract_types = ()  # Matches across any contract generating unmatched ignore warnings
     safety = SafetyClassification.SAFE
-
-    def _get_file_and_source(self, finding: Finding, context: Any) -> tuple[Optional[Path], Optional[str]]:
-        if not finding.location or not finding.location.file_path:
-            return None, None
-        root = getattr(context, "project_root", Path(".")) if context else Path(".")
-        full_path = (root / finding.location.file_path).resolve()
-        if not full_path.is_file():
-            return None, None
-        try:
-            return full_path, full_path.read_text(encoding="utf-8")
-        except Exception:
-            return None, None
 
     def can_remediate(self, finding: Finding, context: Any = None) -> bool:
         if not finding.location or not finding.location.file_path:

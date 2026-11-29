@@ -103,8 +103,12 @@ class SourceInventoryScanner:
                     if d == "__pycache__":
                         continue
                     d_path = current_dir / d
-                    rel_proj_dir = d_path.relative_to(self.project_root).as_posix()
                     rel_src_dir = d_path.relative_to(source_root).as_posix()
+                    try:
+                        rel_proj_dir = d_path.relative_to(self.project_root).as_posix()
+                    except ValueError:
+                        # Source root may point outside project_root in multi-repo setups
+                        rel_proj_dir = rel_src_dir
                     if (
                         self.spec.match_file(f"{rel_proj_dir}/")
                         or self.spec.match_file(f"{rel_proj_dir}/__dir__")
@@ -121,8 +125,11 @@ class SourceInventoryScanner:
                     continue
 
                 # Check relative path against exclusion spec
-                rel_project = path.relative_to(self.project_root).as_posix()
                 rel_source_posix = path.relative_to(source_root).as_posix()
+                try:
+                    rel_project = path.relative_to(self.project_root).as_posix()
+                except ValueError:
+                    rel_project = rel_source_posix
                 if self.spec.match_file(rel_project) or self.spec.match_file(rel_source_posix):
                     continue
 

@@ -106,7 +106,7 @@ Once initialized and scanned, Buttress manages these files and directories relat
 | --- | --- | --- |
 | `buttress.toml` | Yes | Declarative project roots, contracts, module policies, profiles, and plugin paths. |
 | `buttress.baseline.json` | Yes (if used) | Fingerprinted architectural debt snapshot for zero-regression gating. |
-| `.buttress/cache/buttress_cache.db` | No (`.gitignore`) | Incremental SQLite AST & file-hash cache keyed by `cache_dir`. |
+| `.buttress/cache/metadata.sqlite3` | No (`.gitignore`) | Incremental SQLite AST & file-hash cache keyed by `cache_dir`. |
 | `.buttress/backups/<tx_id>/` | No (`.gitignore`) | Mirrored pre-remediation `.bak` snapshots for reversible `--undo`. |
 | `.buttress/remediation_history.json` | No (`.gitignore`) | Transactional audit log of applied and rolled-back AST remediations. |
 

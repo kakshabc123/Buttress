@@ -56,6 +56,7 @@ def graph_cmd(
         content = export_graph_json(graph)
 
     if output_file:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
         output_file.write_text(content, encoding="utf-8")
         console.print(f"Graph exported to [green]{output_file}[/green]")
     else:

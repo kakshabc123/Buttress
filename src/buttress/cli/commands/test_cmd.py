@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 import sys
 
@@ -113,7 +114,11 @@ def test_cmd(
         console.print(f"\n[bold green]Executing {len(selected_tests)} test file(s) with pytest...[/bold green]\n")
         cmd = [sys.executable, "-m", "pytest"] + selected_tests
         if pytest_args:
-            cmd.extend(pytest_args.split())
+            try:
+                cmd.extend(shlex.split(pytest_args))
+            except ValueError as exc:
+                err_console.print(f"[bold red]Invalid --pytest-args syntax:[/bold red] {exc}")
+                sys.exit(2)
         result = subprocess.run(cmd, cwd=ctx.project_root)
         sys.exit(result.returncode)
     else:
