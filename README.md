@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/buttress-logo.png" alt="Buttress Logo" width="132" />
+  <img src="https://raw.githubusercontent.com/v3ravani/buttress/main/docs/assets/buttress-logo.png" alt="Buttress Logo" width="132" />
 </p>
 
 <h1 align="center">Buttress</h1>
@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://pypi.org/project/buttress/"><img src="https://img.shields.io/pypi/v/buttress?color=18181b&style=flat-square" alt="PyPI" /></a>
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-18181b?style=flat-square&logo=python&logoColor=white" alt="Python >=3.10" />
-  <img src="https://img.shields.io/badge/version-0.2.0a1-18181b?style=flat-square" alt="Version 0.2.0a1" />
+  <img src="https://img.shields.io/badge/version-0.2.0-18181b?style=flat-square" alt="Version 0.2.0" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-18181b?style=flat-square" alt="License Apache-2.0" />
   <img src="https://img.shields.io/badge/typing-mypy%20strict-18181b?style=flat-square" alt="mypy strict" />
   <img src="https://img.shields.io/badge/linter-ruff-18181b?style=flat-square" alt="ruff" />
@@ -136,7 +136,7 @@ cannot_depend_on = ["ecommerce.web"]
 | `public_interface` | Restrict imports to `__all__` / declared exports | `module_path`, `public_interface` |
 | `custom` | Max fan-out, naming conventions, ownership, allowed/restricted imports | `capability` + rule fields |
 
-Suppress a specific line temporarily with `# buttress: ignore[Contract Name]`, and audit rules for conflicts or stale ignores with `buttress contracts audit`. See [docs/contracts.md](docs/contracts.md) for all schemas.
+Suppress a specific line temporarily with `# buttress: ignore[Contract Name]`, and audit rules for conflicts or stale ignores with `buttress contracts audit`. See [docs/contracts.md](https://github.com/v3ravani/buttress/blob/main/docs/contracts.md) for all schemas.
 
 ---
 
@@ -151,7 +151,7 @@ buttress fix --history        # List remediation transaction ledger
 buttress fix --undo <tx_id>   # Restore pre-fix file states atomically
 ```
 
-Read [docs/remediation.md](docs/remediation.md) for all 6 built-in fixers and SHA-256 conflict guards.
+Read [docs/remediation.md](https://github.com/v3ravani/buttress/blob/main/docs/remediation.md) for all 6 built-in fixers and SHA-256 conflict guards.
 
 ---
 
@@ -173,7 +173,7 @@ Common daily CLI workflows:
 | `buttress test --base HEAD~1` | Compute impacted downstream `pytest` files from git diff |
 | `buttress check -f sarif -o buttress.sarif` | Export findings as `sarif`, `json`, `text`, `github`, or `terminal` |
 
-Full command options and exit codes (`0` to `130`) are documented in [docs/cli.md](docs/cli.md).
+Full command options and exit codes (`0` to `130`) are documented in [docs/cli.md](https://github.com/v3ravani/buttress/blob/main/docs/cli.md).
 
 ---
 
@@ -197,19 +197,19 @@ In GitHub Actions, run `buttress check` and export SARIF via `buttress check -f 
 
 | Guide | Coverage |
 | --- | --- |
-| [Setup & Installation](docs/setup.md) | `uv` / `pip` setup, monorepos, initialization, and Web UI launch |
-| [Requirements](docs/requirements.md) | Python versions, dependencies, OS support, and runtime constraints |
-| [Contracts Specification](docs/contracts.md) | All 7 contract types, `[[modules]]`, custom capabilities, and audits |
-| [Auto-Remediation](docs/remediation.md) | LibCST transform pipeline, built-in fixers, safety, and rollback |
-| [CLI Reference](docs/cli.md) | Complete CLI commands, global flags, and exit codes |
-| [SDK & REST API Reference](docs/api-reference.md) | Python `buttress.api` SDK and `/api/v1/*` server endpoints |
-| [System Architecture](docs/system-architecture.md) | Package layers, concurrency locking, and atomic persistence |
-| [Data Flow](docs/data-flow.md) | Scan caching, contract evaluation, and remediation pipelines |
-| [Entity Relationships](docs/entity-relationship.md) | Domain models, graph entities, baseline, and transaction records |
-| [Testing Guide](docs/testing.md) | Unit tests, `mypy --strict`, `ruff`, benchmarks, and Playwright E2E |
-| [Security Model](docs/security.md) | Loopback isolation, Host/Origin/CSP checks, sandboxing, and VCS safety |
-| [Troubleshooting](docs/troubleshooting.md) | Error codes (`CFG_*`, `RES_*`, `SEC_*`, `VCS_*`, `REM_*`) and fixes |
-| [Contributing Guide](CONTRIBUTING.md) | Development workflow, verification checklist, and AI contribution rules |
+| [Setup & Installation](https://github.com/v3ravani/buttress/blob/main/docs/setup.md) | `uv` / `pip` setup, monorepos, initialization, and Web UI launch |
+| [Requirements](https://github.com/v3ravani/buttress/blob/main/docs/requirements.md) | Python versions, dependencies, OS support, and runtime constraints |
+| [Contracts Specification](https://github.com/v3ravani/buttress/blob/main/docs/contracts.md) | All 7 contract types, `[[modules]]`, custom capabilities, and audits |
+| [Auto-Remediation](https://github.com/v3ravani/buttress/blob/main/docs/remediation.md) | LibCST transform pipeline, built-in fixers, safety, and rollback |
+| [CLI Reference](https://github.com/v3ravani/buttress/blob/main/docs/cli.md) | Complete CLI commands, global flags, and exit codes |
+| [SDK & REST API Reference](https://github.com/v3ravani/buttress/blob/main/docs/api-reference.md) | Python `buttress.api` SDK and `/api/v1/*` server endpoints |
+| [System Architecture](https://github.com/v3ravani/buttress/blob/main/docs/system-architecture.md) | Package layers, concurrency locking, and atomic persistence |
+| [Data Flow](https://github.com/v3ravani/buttress/blob/main/docs/data-flow.md) | Scan caching, contract evaluation, and remediation pipelines |
+| [Entity Relationships](https://github.com/v3ravani/buttress/blob/main/docs/entity-relationship.md) | Domain models, graph entities, baseline, and transaction records |
+| [Testing Guide](https://github.com/v3ravani/buttress/blob/main/docs/testing.md) | Unit tests, `mypy --strict`, `ruff`, benchmarks, and Playwright E2E |
+| [Security Model](https://github.com/v3ravani/buttress/blob/main/docs/security.md) | Loopback isolation, Host/Origin/CSP checks, sandboxing, and VCS safety |
+| [Troubleshooting](https://github.com/v3ravani/buttress/blob/main/docs/troubleshooting.md) | Error codes (`CFG_*`, `RES_*`, `SEC_*`, `VCS_*`, `REM_*`) and fixes |
+| [Contributing Guide](https://github.com/v3ravani/buttress/blob/main/CONTRIBUTING.md) | Development workflow, verification checklist, and AI contribution rules |
 
 ---
 

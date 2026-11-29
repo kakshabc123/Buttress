@@ -17,7 +17,7 @@ buttress check --root ./services/billing --json
 | `-q`, `--quiet` | Disabled | Suppress informational output; print only violations and errors. |
 | `--no-cache` | Disabled | Bypass reading or writing `.buttress/cache` SQLite entries for this run. |
 | `--cache-dir PATH` | `.buttress/cache` | Override cache directory path relative to root. |
-| `--version` | N/A | Print `buttress version 0.2.0a1` and exit `0`. |
+| `--version` | N/A | Print `buttress version 0.2.0` and exit `0`. |
 | `-h`, `--help` | N/A | Show help for root command or any subcommand. |
 
 ## 2. Deterministic Exit Codes

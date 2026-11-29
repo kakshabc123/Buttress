@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Changed & Fixed
 - **Pre-PyPI Codebase Audit, Contract, Remediation, CLI & UI Fixes**:
   - **Configuration & Discovery**: Applied `BUTTRESS_*` environment overrides even without a config file (`precedence.py`), surfaced malformed `pyproject.toml` and `domain.toml` syntax errors as `ConfigurationError`, validated merged domain policies semantically, scoped domain hidden-dir exclusions to paths relative to `project_root` (`domain.py`), fixed recursive `includes` + keyed `contracts`/`modules` deduplication in `deep_merge_dicts` (`loader.py`), added duplicate-layer checks inside multi-dimensional `layers` (`validator.py`), mapped `unmatched_ignore_imports_alerting` -> `unmatched_ignore_severity` + orphan Tach interfaces (`migration.py`), and generated portable relative `source_roots` in `buttress init`.
