@@ -3,8 +3,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 310px;
   gap: var(--space-4);
-  height: calc(100vh - var(--topbar-height) - 135px);
-  min-height: 460px;
+  flex: 1;
+  min-height: 420px;
+  height: calc(100vh - var(--topbar-height) - 155px);
 }
 
 .arch-workbench.no-drawer {
@@ -16,6 +17,9 @@
     grid-template-columns: 1fr;
     height: auto;
   }
+  .graph-stage {
+    min-height: 440px;
+  }
 }
 
 .graph-stage {
@@ -24,7 +28,8 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   overflow: hidden;
-  min-height: 460px;
+  min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -229,5 +234,23 @@
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
+}
+
+.arch-details-drawer .panel-header {
+  flex-shrink: 0;
+}
+
+.arch-details-drawer .panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 1024px) {
+  .arch-details-drawer {
+    height: auto;
+  }
 }
