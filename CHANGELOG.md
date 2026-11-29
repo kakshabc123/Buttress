@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Automated PyPI Release Workflow (`.github/workflows/ci.yml`)**: Added `publish-pypi` CI job running after `test` on pushes to `main`, automatically building and publishing new versions via `PYPI_API_TOKEN` whenever the `pyproject.toml` version is not yet on PyPI.
+
 ## [0.2.0] - 2026-11-30
 
 ### Changed & Fixed
