@@ -67,7 +67,7 @@ class TestServerEndpoints:
         with urllib.request.urlopen(req) as resp:
             assert resp.status == 200
             content = resp.read().decode("utf-8")
-            assert "Buttress — Architecture Governance" in content
+            assert "<title>Buttress | Architecture Governance</title>" in content
             assert resp.headers.get("Content-Type", "").startswith("text/html")
 
     def test_serve_static_css(self, running_server: tuple[ButtressServer, str]) -> None:
