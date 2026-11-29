@@ -140,9 +140,15 @@ class TestImpactService:
             cfg_path = find_config_file(root)
             config = load_config(cfg_path) if cfg_path else ButtressConfig()
 
-        # Temporarily enable tests scanning to build test-to-source edges
+        # Temporarily enable tests scanning and include tests/ so test->source edges resolve
         scan_cfg = config.model_copy(deep=True)
         scan_cfg.exclude_patterns = [p for p in scan_cfg.exclude_patterns if "test" not in p]
+        if tests_dir.is_dir():
+            resolved_roots = [
+                (root / r).resolve() if r != "." else root for r in scan_cfg.source_roots
+            ] or [root]
+            if not any(tests_dir == r or r in tests_dir.parents for r in resolved_roots):
+                scan_cfg.source_roots = [*scan_cfg.source_roots, "tests"]
 
         scan_result = self.scanner.scan(root, scan_cfg)
         graph = scan_result.graph

@@ -259,10 +259,12 @@ def cli(
     cache_dir: Optional[Path],
 ) -> None:
     """Buttress — Enterprise-grade Python architecture analysis and enforcement."""
+    resolved_root = project_root.resolve()
+    resolved_config = config_path.resolve() if config_path else None
     app_context = ApplicationContext(
-        project_root=project_root,
-        config_path=config_path,
-        cache_dir=cache_dir or (project_root / ".buttress" / "cache"),
+        project_root=resolved_root,
+        config_path=resolved_config,
+        cache_dir=cache_dir or (resolved_root / ".buttress" / "cache"),
         cache_enabled=not no_cache,
         verbose=verbose,
         quiet=quiet,

@@ -19,6 +19,7 @@ class ApplicationContext:
     config_path: Optional[Path] = None
     cache_dir: Path = field(default_factory=lambda: Path(".buttress/cache"))
     cache_enabled: bool = True
+    force_refresh: bool = False
     verbose: bool = False
     quiet: bool = False
     strict: bool = True

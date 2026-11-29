@@ -117,19 +117,36 @@ def contracts_list(
 
 @contracts_group.command(name="audit")
 @click.option(
+    "-f",
+    "--format",
+    "output_format",
+    type=click.Choice(["terminal", "json"], case_sensitive=False),
+    default="terminal",
+    show_default=True,
+    help="Output format (terminal or json).",
+)
+@click.option(
     "--json",
     "as_json",
     is_flag=True,
     help="Output contract audit results as structured JSON.",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    help="Exit non-zero if ineffective contracts or stale inline suppressions are detected.",
+)
 @click.pass_obj
 def contracts_audit(
     app_ctx: Optional[ApplicationContext],
+    output_format: str,
     as_json: bool,
+    strict: bool,
 ) -> None:
     """Audit project contracts for contradictions, conflicts, and ineffectiveness."""
     from buttress.api.project import Project
 
+    use_json = as_json or output_format.lower() == "json"
     project_root = app_ctx.project_root if app_ctx else Path.cwd()
     config_path = app_ctx.config_path if app_ctx else None
 
@@ -137,19 +154,22 @@ def contracts_audit(
         project = Project.open(root=project_root, config=config_path)
         audit_res = project.audit_contracts()
     except Exception as exc:
-        if as_json:
+        if use_json:
             click.echo(json.dumps({"error": str(exc)}, indent=2))
         else:
             err_console.print(f"[bold red]Contract Audit Error:[/bold red] {exc}")
         sys.exit(1)
 
-    if as_json:
-        click.echo(json.dumps(audit_res, indent=2))
-        return
-
     conflicts = audit_res.get("conflicts", [])
     ineffective = audit_res.get("ineffective", [])
     stale_suppressions = audit_res.get("stale_suppressions", [])
+
+    if use_json:
+        click.echo(json.dumps(audit_res, indent=2))
+        if conflicts or (strict and (ineffective or stale_suppressions)):
+            sys.exit(1)
+        return
+
     total = audit_res.get("total_contracts", 0)
 
     console.print()
@@ -180,5 +200,6 @@ def contracts_audit(
             console.print(f"  [yellow]•[/yellow] {supp.get('rule_name', 'ignore')} at {loc}")
         console.print()
 
-    sys.exit(1 if conflicts else 0)
+    if conflicts or (strict and (ineffective or stale_suppressions)):
+        sys.exit(1)
 

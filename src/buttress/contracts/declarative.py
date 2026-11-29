@@ -431,13 +431,15 @@ class DeclarativeContract(BaseContract):
 
             count = efferent if self.metric == "efferent" else (afferent if self.metric == "afferent" else total)
             if count > self.max_count:
-                # Attempt to extract location from first edge if present
+                # Attempt to extract location from first edge or module file mapping
                 loc = None
-                direct_deps = list(graph.direct_dependencies(mod))
+                direct_deps = sorted(graph.direct_dependencies(mod))
                 if direct_deps:
                     first_edge = graph.get_edge(mod, direct_deps[0])
                     if first_edge and first_edge.sites:
                         loc = first_edge.sites[0].location
+                if loc is None:
+                    loc = graph.get_module_location(mod)
 
                 fp = compute_finding_fingerprint(
                     rule_name=self.name,
@@ -465,6 +467,7 @@ class DeclarativeContract(BaseContract):
                             "metric": self.metric,
                             "count": count,
                             "max_count": self.max_count,
+                            "targets": direct_deps,
                         },
                     )
                 )
@@ -490,11 +493,13 @@ class DeclarativeContract(BaseContract):
 
             if violation_reasons:
                 loc = None
-                direct_deps = list(graph.direct_dependencies(mod))
+                direct_deps = sorted(graph.direct_dependencies(mod))
                 if direct_deps:
                     first_edge = graph.get_edge(mod, direct_deps[0])
                     if first_edge and first_edge.sites:
                         loc = first_edge.sites[0].location
+                if loc is None:
+                    loc = graph.get_module_location(mod)
 
                 fp = compute_finding_fingerprint(
                     rule_name=self.name,

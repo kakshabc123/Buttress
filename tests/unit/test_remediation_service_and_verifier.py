@@ -129,7 +129,7 @@ def test_service_create_plan_blocks_conflicting_proposals(test_repo: Path):
     class MockRuleA(BaseRemediationRule):
         rule_id = "rule_a"
         name = "Rule A"
-        def can_remediate(self, f, ctx): return True
+        def can_remediate(self, f, ctx): return f.rule_name == "rule1"
         def evaluate(self, f, ctx):
             return RemediationProposal(
                 proposal_id=f"prop_{f.id}_a",
@@ -145,7 +145,7 @@ def test_service_create_plan_blocks_conflicting_proposals(test_repo: Path):
     class MockRuleB(BaseRemediationRule):
         rule_id = "rule_b"
         name = "Rule B"
-        def can_remediate(self, f, ctx): return True
+        def can_remediate(self, f, ctx): return f.rule_name == "rule2"
         def evaluate(self, f, ctx):
             return RemediationProposal(
                 proposal_id=f"prop_{f.id}_b",

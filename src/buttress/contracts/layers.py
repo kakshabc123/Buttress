@@ -251,10 +251,12 @@ class LayersContract(BaseContract):
                         and top_submod not in dim.exhaustive_ignores
                         and full_submod not in dim.exhaustive_ignores
                     ):
+                        loc = graph.get_module_location(full_submod) or graph.get_module_location(c_node)
                         fp = compute_finding_fingerprint(
                             rule_name=self.name,
                             contract_type=self.contract_type,
                             source_module=full_submod,
+                            relative_file_path=loc.file_path.as_posix() if loc else None,
                         )
                         findings.append(
                             Finding(
@@ -263,6 +265,8 @@ class LayersContract(BaseContract):
                                 contract_type=self.contract_type,
                                 severity=self.severity,
                                 message=f"Exhaustive layer breach in dimension '{dim.name}': module '{full_submod}' does not belong to any configured layer in container '{container}'.",
+                                location=loc,
+                                import_chain=(full_submod,),
                                 guidance=f"Assign the module to a layer in dimension '{dim.name}' or add it to exhaustive_ignores.",
                                 fingerprint=fp,
                             )
@@ -396,10 +400,12 @@ class LayersContract(BaseContract):
                         and top_submod not in self.exhaustive_ignores
                         and full_submod not in self.exhaustive_ignores
                     ):
+                        loc = graph.get_module_location(full_submod) or graph.get_module_location(c_node)
                         fp = compute_finding_fingerprint(
                             rule_name=self.name,
                             contract_type=self.contract_type,
                             source_module=full_submod,
+                            relative_file_path=loc.file_path.as_posix() if loc else None,
                         )
                         findings.append(
                             Finding(
@@ -408,6 +414,8 @@ class LayersContract(BaseContract):
                                 contract_type=self.contract_type,
                                 severity=self.severity,
                                 message=f"Exhaustive layer breach: module '{full_submod}' does not belong to any configured layer in container '{container}'.",
+                                location=loc,
+                                import_chain=(full_submod,),
                                 guidance="Assign the module to a layer or add it to exhaustive_ignores.",
                                 fingerprint=fp,
                             )

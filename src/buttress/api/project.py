@@ -41,10 +41,12 @@ class Project:
         root: Path,
         config: ButtressConfig,
         config_path: Optional[Path] = None,
+        profile: Optional[str] = None,
     ) -> None:
         self.root = root.resolve()
         self.config = config
         self.config_path = config_path
+        self._profile = profile
         self._analysis_service = AnalysisService()
         self._contract_service = ContractService()
         self._remediation_service = RemediationService(project_root=self.root)
@@ -75,7 +77,7 @@ class Project:
         ctx = ApplicationContext(project_root=root_path, config_path=cfg_path)
         cfg, resolved_path = resolve_project_configuration(ctx, profile=profile)
 
-        return cls(root=root_path, config=cfg, config_path=resolved_path)
+        return cls(root=root_path, config=cfg, config_path=resolved_path, profile=profile)
 
     @property
     def name(self) -> str:
@@ -106,6 +108,13 @@ class Project:
         """Scan project source code and construct the dependency graph."""
         with self._lock:
             if self._cached_scan is None or force:
+                if force and self.config_path and self.config_path.is_file():
+                    reload_ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
+                    reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
+                        reload_ctx, profile=self._profile
+                    )
+                    self.config = reloaded_cfg
+                    self.config_path = resolved_cfg_path
                 cache_dir = (
                     self._safe_project_subpath(self.config.cache_dir, "cache_dir")
                     if self.config.cache_dir
@@ -115,6 +124,8 @@ class Project:
                     project_root=self.root,
                     config_path=self.config_path,
                     cache_dir=cache_dir,
+                    cache_enabled=True,
+                    force_refresh=force,
                 )
                 self._cached_scan = self._analysis_service.scan_project(ctx, self.config)
             return self._cached_scan

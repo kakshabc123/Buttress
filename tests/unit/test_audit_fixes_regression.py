@@ -302,3 +302,245 @@ class TestProjectAndApiAuditFixes:
         )
         proj = scanner.scan_project()
         assert "shared_pkg.util" in proj.modules
+
+    def test_relative_root_without_config_does_not_crash_precedence(
+        self, cli_runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        empty_sub = tmp_path / "plain_dir"
+        empty_sub.mkdir()
+        monkeypatch.chdir(tmp_path)
+        res = cli_runner.invoke(cli, ["-r", "plain_dir", "check"])
+        assert res.exit_code == 0
+        assert "No architectural contracts or module policies configured" in res.output
+
+    def test_acyclic_siblings_cycle_fingerprints_deterministic_across_runs(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
+        from buttress.domain.graph import DependencyGraph
+        from buttress.domain.import_statement import ImportKind, ImportStatement
+        from buttress.domain.module import SourceLocation
+
+        stmts = [
+            ImportStatement("acme.auth.service", "acme.orders.models", SourceLocation(Path("a.py"), 2, 0), ImportKind.DIRECT),
+            ImportStatement("acme.auth.tokens", "acme.shared.types", SourceLocation(Path("t.py"), 2, 0), ImportKind.DIRECT),
+            ImportStatement("acme.shared.utils", "acme.users.models", SourceLocation(Path("u.py"), 2, 0), ImportKind.DIRECT),
+            ImportStatement("acme.users.service", "acme.auth.permissions", SourceLocation(Path("us.py"), 2, 0), ImportKind.DIRECT),
+            ImportStatement("acme.orders.service", "acme.users.service", SourceLocation(Path("o.py"), 2, 0), ImportKind.DIRECT),
+        ]
+        contract = AcyclicSiblingsContract(name="NoSiblingCycles", parent_package="acme")
+        # Construct identical graph in shuffled insertion orders
+        fp_fwd = [f.fingerprint for f in contract.evaluate(DependencyGraph.from_import_statements(stmts)).findings]
+        fp_rev = [f.fingerprint for f in contract.evaluate(DependencyGraph.from_import_statements(list(reversed(stmts)))).findings]
+        assert fp_fwd == fp_rev
+
+    def test_terminal_report_escapes_rich_square_brackets(self) -> None:
+        import io
+
+        from rich.console import Console
+
+        from buttress.application.report_service import ReportService
+        from buttress.domain.contract import EvaluationSummary
+        from buttress.domain.finding import Finding, Severity
+
+        buf = io.StringIO()
+        svc = ReportService(console=Console(file=buf, force_terminal=False, width=200))
+        finding = Finding(
+            id="f_brackets",
+            rule_name="Naming[Rule]",
+            contract_type="custom",
+            severity=Severity.WARNING,
+            message="does not match pattern '^[a-z0-9_]+$'",
+        )
+        svc.print_terminal_report([finding], EvaluationSummary())
+        rendered = buf.getvalue()
+        assert "[a-z0-9_]" in rendered
+
+    def test_impact_service_indexes_sibling_tests_dir_in_src_layout(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "src" / "pkg").mkdir(parents=True)
+        (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "core.py").write_text("VAL = 1\n", encoding="utf-8")
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_core.py").write_text("from pkg.core import VAL\n", encoding="utf-8")
+        (tmp_path / "buttress.toml").write_text(
+            'source_roots = ["src"]\nproject_packages = ["pkg"]\nexclude_patterns = ["tests/**"]\n',
+            encoding="utf-8",
+        )
+
+        subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@e.com"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "config", "user.name", "T"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+
+        (tmp_path / "src" / "pkg" / "core.py").write_text("VAL = 2\n", encoding="utf-8")
+        imp = Project.open(tmp_path).analyze_test_impact(base_ref="HEAD")
+        assert any(p.name == "test_core.py" for p in imp.affected_test_files)
+
+    def test_remediation_convergent_edits_not_self_blocked_and_lazy_skips_nested_imports(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.domain.finding import Finding, Severity
+        from buttress.domain.module import SourceLocation
+        from buttress.remediation.models import FixabilityStatus
+        from buttress.remediation.rules.builtin.lazy_import_wrapper import LazyImportWrapperRule
+
+        pkg = tmp_path / "src" / "app"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "a.py").write_text("import app.b\n\ndef ok() -> int:\n    return 1\n", encoding="utf-8")
+        (pkg / "b.py").write_text("VAL = 1\n", encoding="utf-8")
+        (tmp_path / "buttress.toml").write_text(
+            """source_roots = ["src"]
+project_packages = ["app"]
+
+[[contracts]]
+name = "ForbidAtoB_One"
+type = "forbidden"
+source_modules = ["app.a"]
+forbidden_modules = ["app.b"]
+
+[[contracts]]
+name = "ForbidAtoB_Two"
+type = "forbidden"
+source_modules = ["app.a"]
+forbidden_modules = ["app.b"]
+""",
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        plan_unused = proj.evaluate_remediations()
+        # Both contracts target unused top-level `import app.b` -> must NOT self-block
+        assert len(plan_unused.eligible_proposals) == 1
+        assert plan_unused.eligible_proposals[0].fixability == FixabilityStatus.AUTOMATIC
+
+        # Already function-local import must not be offered for lazy_import_wrapper
+        (pkg / "a.py").write_text("def ok() -> int:\n    from app.b import VAL\n    return VAL\n", encoding="utf-8")
+        proj.scan(force=True)
+        rule = LazyImportWrapperRule()
+        finding_nested = Finding(
+            id="f_nested",
+            rule_name="ForbidAtoB_One",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="Nested import",
+            location=SourceLocation(file_path=Path("src/app/a.py"), line=2, column=4),
+        )
+        assert rule.can_remediate(finding_nested, proj) is False
+
+    def test_project_force_scan_recovers_after_external_cache_deletion(self, tmp_path: Path) -> None:
+        import shutil
+
+        pkg = tmp_path / "src" / "app"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "a.py").write_text("import app.b\n", encoding="utf-8")
+        (pkg / "b.py").write_text("VAL = 1\n", encoding="utf-8")
+        (tmp_path / "buttress.toml").write_text(
+            '[project]\nname = "app"\nsource_roots = ["src"]\n\n[[contracts]]\n'
+            'name = "ForbidB"\ntype = "forbidden"\nsource_modules = ["app.a"]\nforbidden_modules = ["app.b"]\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        active1, _, _ = proj.check()
+        assert len(active1) == 1
+
+        # Simulate external cache clear / branch switch while Project/server stays open
+        cache_dir = tmp_path / ".buttress"
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir)
+        (pkg / "a.py").write_text("VAL = 0\n", encoding="utf-8")
+
+        res = proj.scan(force=True)
+        assert res.files_scanned >= 1
+        active2, _, _ = proj.check()
+        assert len(active2) == 0
+
+    def test_acyclic_siblings_detects_all_distinct_cycles_in_merged_scc(self) -> None:
+        from buttress.contracts.acyclic_siblings import AcyclicSiblingsContract
+        from buttress.domain.graph import DependencyGraph
+        from buttress.domain.import_statement import ImportKind, ImportStatement
+        from buttress.domain.module import SourceLocation
+
+        stmts = [
+            ImportStatement("acme.auth.svc", "acme.orders.mod", SourceLocation(Path("a.py"), 1, 0), ImportKind.DIRECT),
+            ImportStatement("acme.orders.svc", "acme.users.mod", SourceLocation(Path("o.py"), 1, 0), ImportKind.DIRECT),
+            ImportStatement("acme.users.svc", "acme.auth.mod", SourceLocation(Path("u.py"), 1, 0), ImportKind.DIRECT),
+            # Bridge into second sub-cycle (notifications <-> inventory) forming one merged SCC
+            ImportStatement("acme.orders.svc", "acme.notifications.svc", SourceLocation(Path("o.py"), 2, 0), ImportKind.DIRECT),
+            ImportStatement("acme.notifications.svc", "acme.inventory.mod", SourceLocation(Path("n.py"), 1, 0), ImportKind.DIRECT),
+            ImportStatement("acme.inventory.svc", "acme.notifications.svc", SourceLocation(Path("i.py"), 1, 0), ImportKind.DIRECT),
+            ImportStatement("acme.inventory.svc", "acme.users.mod", SourceLocation(Path("i.py"), 2, 0), ImportKind.DIRECT),
+        ]
+        contract = AcyclicSiblingsContract(name="NoSiblingCycles", parent_package="acme")
+        result = contract.evaluate(DependencyGraph.from_import_statements(stmts))
+        chains = [tuple(f.import_chain) for f in result.findings]
+        assert any("acme.auth" in c and "acme.orders" in c and "acme.users" in c for c in chains)
+        assert any("acme.inventory" in c and "acme.notifications" in c for c in chains)
+
+    def test_module_level_findings_include_file_location_for_zero_import_modules(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "src" / "acme"
+        (pkg / "core").mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "core" / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "core" / "mod.py").write_text("import acme.BadLegacy\n", encoding="utf-8")
+        (pkg / "BadLegacy.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (tmp_path / "buttress.toml").write_text(
+            """source_roots = ["src"]
+project_packages = ["acme"]
+
+[[contracts]]
+name = "LayerPolicy"
+type = "layers"
+containers = ["acme"]
+layers = ["core", "low"]
+optional_layers = ["low"]
+exhaustive = true
+
+[[contracts]]
+name = "SnakeCase"
+type = "declarative"
+capability = "naming_convention"
+severity = "warning"
+module_pattern = "acme.*"
+regex_pattern = "^[a-z0-9_]+$"
+
+[[contracts]]
+name = "ZeroDeps"
+type = "declarative"
+capability = "max_dependency_limit"
+module_pattern = "acme.core.*"
+metric = "efferent"
+max_count = 0
+""",
+            encoding="utf-8",
+        )
+
+        active, _, _ = Project.open(tmp_path).check()
+        by_rule = {f.rule_name: f for f in active}
+        assert by_rule["LayerPolicy"].location is not None
+        assert by_rule["LayerPolicy"].location.file_path.as_posix().endswith("src/acme/BadLegacy.py")
+        assert by_rule["LayerPolicy"].import_chain == ("acme.BadLegacy",)
+        assert by_rule["LayerPolicy"].to_dict()["import_chain"] == ["acme.BadLegacy"]
+        assert by_rule["SnakeCase"].location is not None
+        assert by_rule["SnakeCase"].location.file_path.as_posix().endswith("src/acme/BadLegacy.py")
+        assert "acme.BadLegacy" in by_rule["ZeroDeps"].details.get("targets", [])
+
+    def test_contracts_audit_supports_format_json_and_strict_exit(
+        self, cli_runner: CliRunner, sample_repo: Path
+    ) -> None:
+        (sample_repo / "src" / "app" / "web.py").write_text(
+            "import app.domain  # buttress: ignore[NoSuchRule]\n",
+            encoding="utf-8",
+        )
+        res_fmt = cli_runner.invoke(cli, ["-r", str(sample_repo), "contracts", "audit", "-f", "json"])
+        assert res_fmt.exit_code == 0
+        payload = json.loads(res_fmt.output)
+        assert len(payload["stale_suppressions"]) == 1
+
+        res_strict = cli_runner.invoke(cli, ["-r", str(sample_repo), "contracts", "audit", "--strict"])
+        assert res_strict.exit_code == 1

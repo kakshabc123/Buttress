@@ -170,9 +170,9 @@ class TestBrowserAuditAndInteractionMatrix:
 
             for route, _title in self.VIEWS:
                 page.evaluate(f"window.location.hash = '#{route}'")
-                page.wait_for_timeout(280)
-
                 view_elem = page.locator(f"#view-{route}")
+                view_elem.wait_for(state="visible", timeout=5000)
+                page.wait_for_timeout(120)
                 assert view_elem.is_visible(), f"View #view-{route} should be visible"
                 content = view_elem.inner_text()
                 assert "{{" not in content, f"Unrendered template literal found in {route}"

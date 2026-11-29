@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
 
 from buttress.domain.exceptions import CyclicGraphError
@@ -79,12 +80,14 @@ class DependencyGraph:
         self,
         nodes: Optional[set[str]] = None,
         edges: Optional[dict[str, dict[str, DependencyEdge]]] = None,
+        module_paths: Optional[dict[str, Path]] = None,
     ) -> None:
         self._nodes: frozenset[str] = frozenset(nodes or set())
         # Forward adjacency: source -> {target -> edge}
         self._forward: dict[str, dict[str, DependencyEdge]] = edges or {}
         # Reverse adjacency: target -> {source -> edge}
         self._reverse: dict[str, dict[str, DependencyEdge]] = {}
+        self._module_paths: dict[str, Path] = dict(module_paths or {})
         self._total_sites: int = 0
 
         for src, targets in self._forward.items():
@@ -97,14 +100,17 @@ class DependencyGraph:
         cls,
         statements: list[ImportStatement],
         extra_nodes: Optional[set[str]] = None,
+        module_paths: Optional[dict[str, Path]] = None,
     ) -> DependencyGraph:
         """Build an immutable DependencyGraph from a collection of resolved ImportStatements."""
         nodes: set[str] = set(extra_nodes or set())
         edges_map: dict[str, dict[str, list[ImportSite]]] = {}
+        resolved_paths: dict[str, Path] = dict(module_paths or {})
 
         for stmt in statements:
             nodes.add(stmt.source_module)
             nodes.add(stmt.target_module)
+            resolved_paths.setdefault(stmt.source_module, stmt.location.file_path)
 
             site = ImportSite(
                 location=stmt.location,
@@ -130,7 +136,14 @@ class DependencyGraph:
                     sites=tuple(sites),
                 )
 
-        return cls(nodes=nodes, edges=final_edges)
+        return cls(nodes=nodes, edges=final_edges, module_paths=resolved_paths)
+
+    def get_module_location(self, module_name: str, line: int = 1) -> Optional[SourceLocation]:
+        """Return a source file location for module-level findings when source file path is known."""
+        mod_path = self._module_paths.get(module_name)
+        if mod_path is None:
+            return None
+        return SourceLocation(file_path=mod_path, line=line, column=0)
 
     @property
     def nodes(self) -> frozenset[str]:
@@ -355,8 +368,8 @@ class DependencyGraph:
 
         while queue:
             curr, path = queue.popleft()
-            for neighbor in self.direct_dependencies(
-                curr, include_type_checking=include_type_checking
+            for neighbor in sorted(
+                self.direct_dependencies(curr, include_type_checking=include_type_checking)
             ):
                 if neighbor == target:
                     return path + [target]
@@ -390,8 +403,8 @@ class DependencyGraph:
 
         while queue and remaining_targets:
             curr, path = queue.popleft()
-            for neighbor in self.direct_dependencies(
-                curr, include_type_checking=include_type_checking
+            for neighbor in sorted(
+                self.direct_dependencies(curr, include_type_checking=include_type_checking)
             ):
                 if neighbor in remaining_targets:
                     found[neighbor] = path + [neighbor]
@@ -434,6 +447,7 @@ class DependencyGraph:
         self,
         *,
         include_type_checking: bool = True,
+        all_scc_cycles: bool = False,
     ) -> list[list[str]]:
         """Detect and return elementary circular dependency cycles using Tarjan's SCC algorithm (iterative)."""
         index = 0
@@ -448,7 +462,7 @@ class DependencyGraph:
                 continue
 
             call_stack: list[tuple[str, Any]] = [
-                (n, iter(self.direct_dependencies(n, include_type_checking=include_type_checking)))
+                (n, iter(sorted(self.direct_dependencies(n, include_type_checking=include_type_checking))))
             ]
             indices[n] = lowlinks[n] = index
             index += 1
@@ -468,7 +482,7 @@ class DependencyGraph:
                         on_stack.add(neighbor)
                         call_stack.append((
                             neighbor,
-                            iter(self.direct_dependencies(neighbor, include_type_checking=include_type_checking))
+                            iter(sorted(self.direct_dependencies(neighbor, include_type_checking=include_type_checking)))
                         ))
                     elif neighbor in on_stack:
                         lowlinks[node] = min(lowlinks[node], indices[neighbor])
@@ -491,15 +505,25 @@ class DependencyGraph:
                         parent, _ = call_stack[-1]
                         lowlinks[parent] = min(lowlinks[parent], lowlinks[node])
 
-        # For each non-trivial SCC, extract a closed cycle
+        # Extract canonicalized closed cycles for each non-trivial SCC
         cycles: list[list[str]] = []
+        seen_canonical: set[tuple[str, ...]] = set()
         for scc in sccs:
             scc_set = set(scc)
-            start = min(scc)
-            # Find cycle back to start within scc
-            cycle_path = self._find_cycle_path(start, scc_set, include_type_checking)
-            if cycle_path:
-                cycles.append(cycle_path)
+            anchors = sorted(scc) if all_scc_cycles else [min(scc)]
+            for start in anchors:
+                cycle_path = self._find_cycle_path(start, scc_set, include_type_checking)
+                if not cycle_path:
+                    continue
+                core = tuple(cycle_path[:-1]) if len(cycle_path) > 1 and cycle_path[0] == cycle_path[-1] else tuple(cycle_path)
+                if not core:
+                    continue
+                min_idx = min(range(len(core)), key=lambda idx: core[idx])
+                canonical = core[min_idx:] + core[:min_idx] + (core[min_idx],)
+                if canonical in seen_canonical:
+                    continue
+                seen_canonical.add(canonical)
+                cycles.append(list(canonical))
 
         return cycles
 
@@ -517,10 +541,10 @@ class DependencyGraph:
         allowed_nodes: set[str],
         include_type_checking: bool,
     ) -> Optional[list[str]]:
-        """Find a directed path from start returning to start within allowed_nodes."""
+        """Find a directed path from start returning to start within allowed_nodes deterministically."""
         queue: deque[tuple[str, list[str]]] = deque()
-        for neighbor in self.direct_dependencies(
-            start, include_type_checking=include_type_checking
+        for neighbor in sorted(
+            self.direct_dependencies(start, include_type_checking=include_type_checking)
         ):
             if neighbor in allowed_nodes:
                 if neighbor == start:
@@ -535,8 +559,8 @@ class DependencyGraph:
             if curr in visited:
                 continue
             visited.add(curr)
-            for neighbor in self.direct_dependencies(
-                curr, include_type_checking=include_type_checking
+            for neighbor in sorted(
+                self.direct_dependencies(curr, include_type_checking=include_type_checking)
             ):
                 if neighbor in allowed_nodes:
                     if neighbor == start:
@@ -560,7 +584,10 @@ class DependencyGraph:
                 if matched_tgts:
                     filtered_edges[src] = matched_tgts
 
-        return DependencyGraph(nodes=set(filtered_nodes), edges=filtered_edges)
+        filtered_paths = {
+            mod: path for mod, path in self._module_paths.items() if mod in filtered_nodes
+        }
+        return DependencyGraph(nodes=set(filtered_nodes), edges=filtered_edges, module_paths=filtered_paths)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize graph to dictionary for JSON export."""

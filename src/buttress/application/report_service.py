@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from buttress.domain.contract import EvaluationSummary
@@ -57,9 +58,9 @@ class ReportService:
             loc_str = f.formatted_location or "<project>"
             table.add_row(
                 f"[{sev_style}]{f.severity.value.upper()}[/{sev_style}]",
-                f.rule_name,
-                loc_str,
-                f.message,
+                escape(f.rule_name),
+                escape(loc_str),
+                escape(f.message),
             )
 
         self.console.print(table)
@@ -68,13 +69,13 @@ class ReportService:
         if verbose:
             for f in findings:
                 if f.guidance or f.import_chain:
-                    self.console.print(f"\n[bold underline]{f.rule_name}[/bold underline]")
+                    self.console.print(f"\n[bold underline]{escape(f.rule_name)}[/bold underline]")
                     if f.import_chain:
-                        self.console.print(f"  [cyan]Chain:[/cyan] {' -> '.join(f.import_chain)}")
+                        self.console.print(f"  [cyan]Chain:[/cyan] {escape(' -> '.join(f.import_chain))}")
                     if f.guidance:
-                        self.console.print(f"  [green]Remediation:[/green] {f.guidance}")
+                        self.console.print(f"  [green]Remediation:[/green] {escape(f.guidance)}")
                     if f.rationale:
-                        self.console.print(f"  [dim]Rationale: {f.rationale}[/dim]")
+                        self.console.print(f"  [dim]Rationale: {escape(f.rationale)}[/dim]")
 
         self.console.print(
             f"\n[bold red]Summary:[/bold red] {summary.failed_contracts}/{summary.total_contracts} contract(s) failed. "

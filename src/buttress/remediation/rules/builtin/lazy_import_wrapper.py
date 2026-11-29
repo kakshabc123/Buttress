@@ -89,6 +89,11 @@ class LazyImportWrapperRule(BaseRemediationRule):
     supported_capabilities = ("forbidden_dependencies", "allowed_dependencies", "restricted_imports", "module_ownership")
     safety = SafetyClassification.POTENTIAL_SIDE_EFFECTS
 
+    @staticmethod
+    def _is_top_level_import(tree: ast.Module, import_node: ast.stmt) -> bool:
+        """Return True only when import_node sits directly in module top-level body."""
+        return import_node in tree.body
+
     def can_remediate(self, finding: Finding, context: Any = None) -> bool:
         full_path, source = self._get_file_and_source(finding, context)
         if not full_path or not source or not finding.location:
@@ -100,7 +105,7 @@ class LazyImportWrapperRule(BaseRemediationRule):
             return False
 
         node = SourceCodeTransformer.find_import_node_at_line(tree, finding.location.line)
-        if not node:
+        if not node or not self._is_top_level_import(tree, node):
             return False
 
         target_sym = extract_imported_symbol(
@@ -154,6 +159,15 @@ class LazyImportWrapperRule(BaseRemediationRule):
                 fixability=FixabilityStatus.BLOCKED,
                 explanation=f"No import statement found at line {finding.location.line}.",
                 blocked_reason="AST node missing at coordinates.",
+            )
+        if not self._is_top_level_import(tree, node):
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.MANUAL,
+                explanation="Import is already deferred inside a local scope; lazy wrapping cannot resolve this boundary.",
             )
 
         target_sym = extract_imported_symbol(

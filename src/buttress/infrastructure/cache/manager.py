@@ -6,7 +6,7 @@ Coordinates cache retrieval and storage during static analysis workflows.
 from __future__ import annotations
 
 import sqlite3
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Generator, Optional
 
@@ -20,9 +20,10 @@ from buttress.infrastructure.cache.sqlite_store import SqliteCacheStore
 class CacheManager:
     """Manages metadata cache querying, storage, and invalidation."""
 
-    def __init__(self, cache_dir: Path, enabled: bool = True) -> None:
+    def __init__(self, cache_dir: Path, enabled: bool = True, force_refresh: bool = False) -> None:
         self.cache_dir = cache_dir
         self.enabled = enabled
+        self.force_refresh = force_refresh
         self._store: Optional[SqliteCacheStore] = None
 
     @property
@@ -46,7 +47,7 @@ class CacheManager:
 
     def get_cached_file(self, file_path: Path, content_hash: str) -> Optional[CachedFileAnalysis]:
         """Query cache for previously extracted file AST metadata."""
-        if not self.enabled:
+        if not self.enabled or self.force_refresh:
             return None
         try:
             return self.store.get_file(file_path.as_posix(), content_hash)
@@ -83,7 +84,7 @@ class CacheManager:
 
     def get_cached_graph(self, key: str) -> Optional[str]:
         """Retrieve serialized dependency graph JSON if valid."""
-        if not self.enabled:
+        if not self.enabled or self.force_refresh:
             return None
         try:
             return self.store.get_graph(key)
@@ -106,11 +107,23 @@ class CacheManager:
         if not self.enabled:
             yield
             return
+
+        stack = ExitStack()
         try:
-            with self.store.session():
-                yield
+            stack.enter_context(self.store.session())
         except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
             self._recover_corrupt_cache()
+            try:
+                stack.enter_context(self.store.session())
+            except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+                # Allow scan to proceed uncached if SQLite session cannot initialize
+                stack = ExitStack()
+
+        with stack:
+            try:
+                yield
+            except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+                self._recover_corrupt_cache()
 
     def clear(self) -> None:
         """Purge all stored cache entries."""

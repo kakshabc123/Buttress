@@ -149,13 +149,25 @@ class RemediationService:
                 continue
             proposals.append(prop)
 
-        # Deduplicate proposals targeting the same finding
+        # Deduplicate proposals targeting the same finding, plus convergent identical-edit AUTOMATIC fixes
         deduped_proposals: list[RemediationProposal] = []
         seen_finding_ids: set[str] = set()
+        seen_edit_signatures: set[tuple[str, tuple[tuple[int, int, int, int, str], ...]]] = set()
 
         for prop in proposals:
             if prop.finding_id in seen_finding_ids:
                 continue
+            if prop.fixability == FixabilityStatus.AUTOMATIC and prop.file_path and prop.edits:
+                norm_file = str(prop.file_path).replace("\\", "/")
+                edit_sig = tuple(
+                    (e.start_line, e.start_col, e.end_line, e.end_col, e.replacement)
+                    for e in prop.edits
+                )
+                sig_key = (norm_file, edit_sig)
+                if sig_key in seen_edit_signatures:
+                    seen_finding_ids.add(prop.finding_id)
+                    continue
+                seen_edit_signatures.add(sig_key)
             seen_finding_ids.add(prop.finding_id)
             deduped_proposals.append(prop)
 

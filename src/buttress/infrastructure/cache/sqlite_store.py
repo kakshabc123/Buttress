@@ -113,8 +113,9 @@ class SqliteCacheStore:
     def initialize(self) -> None:
         """Ensure schema tables and indices exist without forcing writes on warm reads."""
         with self._init_lock:
-            if self._initialized:
+            if self._initialized and self.db_path.is_file() and self.db_path.stat().st_size > 0:
                 return
+            self._initialized = False
             try:
                 conn = self._get_connection()
                 try:

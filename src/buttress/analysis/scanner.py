@@ -154,10 +154,16 @@ class ProjectScanner:
                         if is_local or (config.include_external and (is_ext or is_std)):
                             all_imports.append(resolved_stmt)
 
-        # 4. Construct unified immutable DependencyGraph
+        # 4. Construct unified immutable DependencyGraph (including zero-import module paths)
+        module_paths = {
+            mod_name: mod.source_files[0].relative_path
+            for mod_name, mod in project.modules.items()
+            if mod.source_files
+        }
         graph = DependencyGraph.from_import_statements(
             statements=all_imports,
             extra_nodes=set(project.modules.keys()),
+            module_paths=module_paths,
         )
 
         return ScanResult(

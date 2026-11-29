@@ -44,11 +44,19 @@ def resolve_project_configuration(
 
     # If source_roots not explicitly configured, discover them
     if not config.source_roots:
-        discovered_roots = discover_source_roots(context.project_root)
-        config.source_roots = [
-            r.relative_to(context.project_root).as_posix() if r != context.project_root else "."
-            for r in discovered_roots
-        ]
+        resolved_root = context.project_root.resolve()
+        discovered_roots = discover_source_roots(resolved_root)
+        rels: list[str] = []
+        for r in discovered_roots:
+            resolved_r = r.resolve()
+            if resolved_r == resolved_root:
+                rels.append(".")
+            else:
+                try:
+                    rels.append(resolved_r.relative_to(resolved_root).as_posix())
+                except ValueError:
+                    rels.append(resolved_r.as_posix())
+        config.source_roots = rels
 
     # If project_packages not configured, discover them from source roots
     if not config.project_packages:

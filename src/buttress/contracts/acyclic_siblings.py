@@ -98,12 +98,12 @@ class AcyclicSiblingsContract(BaseContract):
 
             # Build collapsed quotient graph for this parent
             sibling_edges: dict[str, dict[str, DependencyEdge]] = {}
-            for src_node in all_nodes:
+            for src_node in sorted(all_nodes):
                 if not src_node.startswith(prefix):
                     continue
                 src_sibling = f"{parent}.{src_node[len(prefix):].split('.')[0]}"
 
-                for tgt_node in graph.direct_dependencies(src_node):
+                for tgt_node in sorted(graph.direct_dependencies(src_node)):
                     if not tgt_node.startswith(prefix):
                         continue
                     tgt_sibling = f"{parent}.{tgt_node[len(prefix):].split('.')[0]}"
@@ -116,7 +116,7 @@ class AcyclicSiblingsContract(BaseContract):
                             continue
 
                         edge = graph.get_edge(src_node, tgt_node)
-                        if edge:
+                        if edge and (src_sibling not in sibling_edges or tgt_sibling not in sibling_edges[src_sibling]):
                             sibling_edges.setdefault(src_sibling, {})[tgt_sibling] = edge
 
             if not sibling_edges:
@@ -127,7 +127,7 @@ class AcyclicSiblingsContract(BaseContract):
                 edges=sibling_edges,
             )
 
-            cycles = collapsed_graph.find_cycles()
+            cycles = collapsed_graph.find_cycles(all_scc_cycles=True)
             for cycle in cycles:
                 # Normalize cycle to canonical form to avoid duplicates
                 canonical = tuple(cycle[:-1]) if len(cycle) > 1 and cycle[0] == cycle[-1] else tuple(cycle)
@@ -143,15 +143,16 @@ class AcyclicSiblingsContract(BaseContract):
                 cycle_str = " -> ".join(normalized)
                 first_edge = collapsed_graph.get_edge(normalized[0], normalized[1])
                 loc = first_edge.sites[0].location if first_edge and first_edge.sites else None
+                cycle_id = "__".join(normalized[:-1])
                 fp = compute_finding_fingerprint(
                     rule_name=self.name,
                     contract_type=self.contract_type,
                     source_module=normalized[0],
-                    target_module=normalized[1],
+                    target_module="->".join(normalized[1:]),
                     relative_file_path=loc.file_path.as_posix() if loc else None,
                 )
                 finding = Finding(
-                    id=f"acyclic_siblings_{normalized[0]}_{normalized[1]}",
+                    id=f"acyclic_siblings_{cycle_id}",
                     rule_name=self.name,
                     contract_type=self.contract_type,
                     severity=self.severity,

@@ -489,7 +489,7 @@ export async function renderContracts(container, { isStale, onCleanup }) {
           </div>
           ${audit.conflicts?.length ? `<div class="text-err">Conflicts: ${audit.conflicts.map(escapeHtml).join(" | ")}</div>` : ""}
           ${audit.ineffective?.length ? `<div class="text-warn">Ineffective: ${audit.ineffective.map(escapeHtml).join(" | ")}</div>` : ""}
-          ${(audit.stale_suppressions || []).length ? `<div class="text-warn">Stale inline suppressions: ${audit.stale_suppressions.length}</div>` : ""}
+          ${(audit.stale_suppressions || []).length ? `<div class="text-warn">Stale inline suppressions (${audit.stale_suppressions.length}): ${audit.stale_suppressions.map((s) => `<span class="mono">${escapeHtml(s.rule_name || "ignore")} @ ${escapeHtml(s.file || s.source_module || "")}:${escapeHtml(String(s.line ?? ""))}</span>`).join(", ")}</div>` : ""}
           ${audit.healthy ? `<div class="text-secondary">No contradicting rules, ineffective declarations, or stale suppressions found.</div>` : ""}
         </div>
       `;
