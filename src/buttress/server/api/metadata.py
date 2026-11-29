@@ -18,7 +18,7 @@ else:
 from buttress.version import __version__
 
 REPO_URL = "https://github.com/v3ravani/buttress"
-GITHUB_BLOB_BASE = f"{REPO_URL}/blob/stable"
+GITHUB_BLOB_BASE = f"{REPO_URL}/blob/main"
 
 COMMAND_GROUPS: dict[str, tuple[str, str]] = {
     "buttress init": ("Project Discovery & Setup", "buttress init"),

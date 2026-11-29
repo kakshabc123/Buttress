@@ -1,32 +1,42 @@
-# Security Architecture and Hardening Controls
+# Security Model and Hardening Controls
 
-Buttress performs offline static analysis against local repositories and serves an optional local web dashboard. This document details the threat model and enforced security boundaries.
+Buttress is designed as an offline-first local governance tool. It operates exclusively on local source trees without transmitting source code or telemetry over the network, and exposes an optional loopback-only web interface (`buttress show`). This document specifies every security boundary enforced in code and verified in `tests/unit/test_security_hardening.py` and `tests/unit/test_server.py`.
 
-## 1. Local HTTP Server Security (`buttress show`)
+## 1. Local HTTP Server Threat Model (`buttress show`)
 
-| Control | Implementation | Purpose |
+When launching the Web UI (`src/buttress/server/server.py`, `security.py`, `router.py`), untrusted browser tabs on the developer's machine must be prevented from interacting with the local API or rebinding hostnames.
+
+| Defense Layer | Implementation | Attack Vector Mitigated |
 | --- | --- | --- |
-| Loopback Bind Restriction | `is_loopback_host()` (`src/buttress/server/security.py`) | Refuses non-loopback bind addresses (`127.0.0.1`, `localhost`, `::1` only). |
-| DNS Rebinding Protection | `validate_host()` (`src/buttress/server/server.py`) | Rejects incoming HTTP requests whose `Host` header does not resolve to a loopback hostname matching the bound port with HTTP `403`. |
-| CSRF Origin Enforcement | `validate_origin()` | Rejects requests bearing an `Origin` header from any non-loopback host or mismatched port with HTTP `403`. |
-| Strict CORS Preflight | `Router.dispatch` (`src/buttress/server/router.py`) | Never emits wildcard `Access-Control-Allow-Origin: *` on `OPTIONS`; echoes validated loopback `Origin` with `Vary: Origin`. |
-| Security Response Headers | `ButtressRequestHandler._send_response` | Sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a strict `Content-Security-Policy` (`default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`). |
-| Payload Size Ceiling | `_handle_request` | Rejects HTTP request bodies exceeding 10 MB with `413 PAYLOAD_TOO_LARGE` and malformed `Content-Length` headers with `400`. |
-| API Concurrency Serialization | `ButtressThreadingServer.api_lock` | Serializes concurrent API mutations to prevent race conditions on `buttress.toml` and `.buttress/` artifacts. |
+| Loopback Bind Enforcement | `is_loopback_host()` restricts `--host` to `127.0.0.1`, `localhost`, or `::1`. Non-loopback hosts raise `SecurityError`. | Remote network exposure of workspace inspection or TOML write endpoints. |
+| HTTP `Host` Validation | `validate_host(host_header, port)` rejects non-loopback authorities and mismatched ports with HTTP `403`. | DNS rebinding attacks attempting to proxy commands through custom domains pointing to `127.0.0.1`. |
+| CSRF `Origin` Validation | `validate_origin(origin, host, port)` rejects any browser `Origin` outside loopback + bound port with HTTP `403`. | Cross-site request forgery from third-party websites firing POST/PUT/DELETE requests to localhost. |
+| Strict `OPTIONS` CORS | `Router.dispatch` reflects only validated loopback `Origin` with `Vary: Origin` and never emits `Access-Control-Allow-Origin: *`. | Arbitrary browser cross-origin reads against local project endpoints. |
+| Content Security Policy & Headers | Sets `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`. | Script injection (XSS), clickjacking, MIME sniffing, and referrer leakage. |
+| Request Body Size Bound | Enforces `10 MB` payload limit (`413 PAYLOAD_TOO_LARGE`) and rejects invalid `Content-Length` (`400`). | Memory exhaustion denial-of-service against the local server. |
+| Concurrency Locking | `ButtressThreadingServer.api_lock` (`RLock`) serializes API dispatch against project state and TOML mutations. | Race conditions across concurrent UI requests corrupting `buttress.toml`. |
 
-## 2. Filesystem Sandboxing and Path Traversal Controls
+## 2. Filesystem Sandboxing & Path Traversal Prevention
 
-- **Static Asset Serving:** `_serve_static` normalizes URL paths, blocks null bytes, and resolves paths strictly inside `src/buttress/server/static/` via `verify_sandbox_path`.
-- **Document Reader (`GET /api/v1/docs/{doc_id}`):** Serves only files registered in the static `DOC_CATALOG` allowlist (`src/buttress/server/api/metadata.py`). Arbitrary relative file paths are rejected.
-- **External Dependency Manifest Lookup:** `Project.check_external_dependencies` validates custom `manifest_path` values via `Path.relative_to(project.root)`, raising `SecurityTraversalError` (mapped to HTTP `403` in the API).
-- **Remediation File Access & Rollback:** `TransactionManager._resolve_safe_path` restricts both modified source paths and transaction `backup_path` locations strictly inside `project_root`.
+All filesystem inputs originating from HTTP queries, manifest lookups, or persisted remediation records are confined strictly inside their expected directory boundary:
 
-## 3. Subprocess and Plugin Safety
+- **Static UI Assets (`_serve_static_file`):** Rejects null bytes (`400`), decodes URL segments, and calls `target_file.relative_to(static_dir.resolve())`, returning HTTP `403 FORBIDDEN` on `../` traversal attempts.
+- **External Dependency Manifests (`Project.check_external_dependencies`):** Validates custom `manifest_path` parameters against `project.root` using `Path.relative_to()`. Traversal outside the repository raises `SecurityTraversalError` (HTTP `403` on `/api/v1/dependencies/external?manifest=...`).
+- **Remediation Targets & Backups (`TransactionManager`):** Validates every edited source path and transaction `backup_path` via `_resolve_safe_path()`. Even if `.buttress/remediation_history.json` is tampered with, rollback rejects outside `backup_path` targets with `SecurityTraversalError`.
+- **Documentation Allowlist (`read_local_doc`):** Only reads files listed explicitly in `DOC_CATALOG` inside `src/buttress/server/api/metadata.py`.
 
-- **VCS Subprocess Execution (`GitAdapter`):** Calls `git` using explicit argument arrays (`shell=False`) and validates `base_ref`/`head_ref` via `_validate_git_ref`, rejecting empty references, null bytes, and flag-like prefixes starting with `-` (preventing argument injection such as `--output=...`).
-- **Safe TOML Mutation:** Configuration updates (`PUT /api/v1/settings`, contract CRUD, and `buttress sync`) validate schema keys against an explicit editable allowlist and patch `buttress.toml` via comment-preserving atomic writes rather than arbitrary code execution.
-- **Plugin Loading (`PluginLoader`):** Loads custom contracts (`buttress.contracts`) and remediation rules (`buttress.remediations`) strictly from explicit user-configured paths or installed package entry points in `buttress.toml`.
+## 3. Subprocess, TOML & Plugin Boundaries
 
-## 4. Reporting Security Issues
+### Git Subprocess Safety (`GitAdapter`)
+- Invokes `git` using explicit argument lists (`subprocess.run([git_binary, ...], shell=False)`), eliminating shell metacharacter injection.
+- Validates `base_ref` and `head_ref` via `_validate_git_ref`, rejecting empty strings, null bytes, and flag-prefixed refs starting with `-` (preventing flag injection such as `--output=...` or `-c ...`).
 
-If you discover a security vulnerability in Buttress, please contact the maintainer directly at `ravaniviraj@gmail.com` or open a private advisory report via the repository at `https://github.com/v3ravani`.
+### Configuration Editing (`PUT /api/v1/settings`)
+- Restricts writable keys to an explicit allowlist (`_EDITABLE_SETTING_KEYS`), rejects environment-overridden keys (`BUTTRESS_*`) rather than letting silent overrides mislead users, validates types and directory paths via `validate_configuration_semantics`, and patches TOML through atomic temp-file writes.
+
+### Plugin Execution Trust Model
+- Plugins configured in `buttress.toml` (`plugins = [...]`) or installed via Python entry points (`buttress.contracts`, `buttress.remediations`) run arbitrary Python code inside the developer's Python interpreter. Only load plugins from trusted packages or repository files reviewed by maintainers.
+
+## 4. Reporting Vulnerabilities
+
+If you discover a security bug or bypass, contact the maintainer directly at `ravaniviraj@gmail.com` (`https://github.com/v3ravani`) with reproduction details before public disclosure.

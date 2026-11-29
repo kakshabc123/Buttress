@@ -1,32 +1,67 @@
-# Troubleshooting and Error Codes
+# Troubleshooting and Error Reference
 
-This guide lists common error codes, diagnostic steps, and verified resolutions in Buttress.
+This guide covers typed Buttress error codes, root causes, diagnostic CLI commands, and Web UI recovery procedures.
 
-## 1. Common Configuration and Analysis Error Codes
+## 1. Configuration Errors (Exit Code `3`)
 
-| Error Code | Diagnostic Meaning | Resolution |
-| --- | --- | --- |
-| `CFG_MISSING` | No `buttress.toml` or `[tool.buttress]` section found in the target repository. | Run `buttress init` from the repository root or pass `--config path/to/buttress.toml`. |
-| `CFG_INVALID` | Syntax error in TOML or Pydantic schema validation failure (e.g., invalid `source_roots` or unknown rule type). | Run `buttress config validate` and inspect the reported field path and line error. |
-| `CFG_EXTEND_NOT_FOUND` | A file referenced in `includes` cannot be opened. | Verify paths in `includes` are relative to `buttress.toml` and exist on disk. |
-| `RES_UNRESOLVED` | An internal module import target could not be mapped cleanly under `strict = true`. | Verify `source_roots` and `project_packages` include all internal packages, or set `strict = false` temporarily during migration. |
-| `SEC_TRAVERSAL` | A requested file path, manifest path, backup directory, or static asset escaped the project or server sandbox. | Supply relative paths inside the project root (`manifest` paths must resolve inside `project_root`). |
-| `VCS_FAILED` | Git binary unavailable, path is not a Git working tree, or invalid ref name supplied. | Confirm `git status` succeeds in the repository root and verify `--base-ref` / `--head-ref` do not begin with `-`. |
-| `REM_STALE_FILE` | A file changed on disk between remediation preview planning and atomic apply. | Re-run preview generation (`buttress fix` or reload the Remediation view) before applying fixes. |
-| `REM_ROLLBACK_CONFLICT` | Target file hash changed after remediation was applied. | Review manual edits before overwriting; rollback refuses to clobber unrecorded edits cleanly. |
+### `CFG_MISSING` (No Configuration File Found)
+- **Cause:** Neither `buttress.toml` nor a `[tool.buttress]` section inside `pyproject.toml` was located at `--root` or ancestor directories.
+- **Diagnose:** Run `buttress doctor` or `buttress config show`.
+- **Resolve:** Run `buttress init` from your repository root, or pass an explicit file via `buttress --config path/to/buttress.toml check`.
 
-## 2. Web UI Diagnostic Steps (`buttress show`)
+### `CFG_INVALID` / `CFG_UNKNOWN_CONTRACT_TYPE`
+- **Cause:** Syntax error in TOML, duplicate contract names, missing required contract fields (for example `source_modules` missing on `forbidden`), unrecognized contract type, or nonexistent directory in `source_roots`.
+- **Diagnose:** Run `buttress config validate` and inspect field error details (`buttress config schema` shows valid fields).
+- **Resolve:** Fix invalid TOML structure, ensure custom plugin modules load cleanly via `plugins = [...]`, or use `buttress contracts list`.
 
-- **Port already in use:** Pass an explicit free port via `buttress show --port 8766`, or let port `0` auto-allocate when invoking `ButtressServer` programmatically.
-- **HTTP `403` Forbidden in Browser:** Only loopback authorities (`127.0.0.1`, `localhost`, `::1`) matching the bound port are allowed in `Host` and `Origin` headers. Access the dashboard using the exact URL printed in the terminal.
-- **Stale Cached Graph After Editing External Files:** Click **Scan** in the top navigation bar or run `buttress cache clear` followed by `buttress scan --force`.
+### `CFG_EXTEND_NOT_FOUND`
+- **Cause:** One or more paths listed in `includes = [...]` do not exist relative to `buttress.toml`.
+- **Resolve:** Verify relative paths from the directory containing `buttress.toml`.
 
-## 3. Environment Health Check
+### Environment Variable Lockout in Web UI Settings
+- **Symptom:** Saving a setting in `buttress show` -> Settings returns HTTP `400` mentioning `BUTTRESS_*`.
+- **Cause:** Precedence rules place environment variables above `buttress.toml`. Mutating TOML while e.g. `BUTTRESS_STRICT=true` is exported in your shell would have no runtime effect.
+- **Resolve:** Unset the overriding `BUTTRESS_*` variable in your shell environment and restart `buttress show`.
 
-Run the built-in diagnostic command at any time:
+---
 
-```bash
-buttress doctor
-```
+## 2. Analysis & Graph Errors (Exit Code `4`)
 
-It reports interpreter version, configuration file discovery, `git` availability, cache store status, and registered plugin entry points.
+### `RES_UNRESOLVED` (Strict Import Resolution Failure)
+- **Cause:** With `strict = true`, Buttress encountered a relative import or internal package reference it could not map to a file under `source_roots` / `project_packages`.
+- **Diagnose:** Run `buttress scan --json` and inspect `unresolved_imports` / warnings.
+- **Resolve:** Add missing packages or source directories (`source_roots = ["src", "libs"]`, `project_packages = [...]`), verify `__init__.py` structure, or temporarily set `strict = false` while auditing legacy trees.
+
+### Stale Cached Graph After External File Changes
+- **Symptom:** Graph edges or violations in UI look outdated after pulling commits or switching branches.
+- **Resolve:** Click **Scan** in the Web UI header bar, or run:
+  ```bash
+  buttress cache clear --all
+  buttress scan --force
+  ```
+
+---
+
+## 3. Security, VCS & Remediation Errors (Exit Code `5`)
+
+### `SEC_TRAVERSAL` / HTTP `403` in Web UI
+- **Cause (Filesystem):** A requested static asset, `manifest` query parameter (`buttress check-external`), or remediation `backup_path` resolved outside its sandbox root. Pass paths relative to `project_root`.
+- **Cause (HTTP Host / Origin):** Browser `Host` or `Origin` headers did not match loopback (`127.0.0.1`, `localhost`, `::1`) and the bound server port. Always open the exact `http://127.0.0.1:<port>/` URL printed by `buttress show`.
+
+### `VCS_FAILED`
+- **Cause:** `git` binary missing from `PATH`, current directory is not inside a Git working tree, or `--base-ref` / `--head-ref` began with `-` (blocked by `_validate_git_ref`).
+- **Resolve:** Verify `git rev-parse --is-inside-work-tree` succeeds and pass valid revision names cleanly.
+
+### `REM_STALE_FILE` (Apply Aborted)
+- **Cause:** Source file content changed on disk between preview generation (`plan`) and execution (`apply`).
+- **Resolve:** Re-run `buttress fix` (or click Refresh / reload Auto-Remediation in UI) so AST diffs compute against current source hashes.
+
+### `REM_ROLLBACK_CONFLICT` (Undo Aborted)
+- **Cause:** A source file modified by transaction `tx_id` was edited further after remediation ran (`current_sha256 != file_hashes_after`).
+- **Resolve:** Inspect changes with `git diff`, commit or stash manual edits first, and revert manually if desired rather than clobbering uncommitted edits.
+
+---
+
+## 4. Environment Diagnostics Command
+
+Run `buttress doctor` anytime to get a structured table checking installation version, Python runtime, config discovery, source roots, Grimp backend, cache readability, `git`, and `pytest` plugin availability.

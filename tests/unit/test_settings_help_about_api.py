@@ -259,8 +259,11 @@ class TestHelpAndAboutMetadataEndpoints:
         assert about["developer"]["github_url"] == "https://github.com/v3ravani"
         assert about["developer"]["linkedin_url"] is None
 
-        # Verify every local doc endpoint returns HTTP 200
+        # Verify GitHub URLs target main branch new docs (no legacy prd paths) and local doc endpoints respond 200
+        assert len(about["docs"]) == 14
         for doc in about["docs"]:
+            assert doc["github_url"].startswith("https://github.com/v3ravani/buttress/blob/main/")
+            assert "/prd/" not in doc["github_url"]
             if doc["local_available"]:
                 doc_status, doc_body = _http_json(f"{base_url}{doc['local_api_url'].lstrip('/')}")
                 assert doc_status == 200

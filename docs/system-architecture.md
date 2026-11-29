@@ -1,75 +1,71 @@
 # System Architecture
 
-Buttress is structured as a modular, layered Python application under `src/buttress/`. Boundaries between packages follow strict dependency flow from presentation layers down to pure domain models.
+Buttress is built as a strictly layered modular Python system under `src/buttress/`. Outer delivery interfaces (CLI commands, HTTP server handlers, Python SDK, and CI/pytest integrations) compose cleanly on top of application services, contract/remediation engines, analysis adapters, and a framework-free domain core.
 
-## 1. Component Overview
+## 1. Layered Architecture Diagram
 
 ```
-+-------------------------------------------------------------------+
-| Presentation & Delivery Layers                                    |
-|  - cli/        (Click command groups & Rich formatters)           |
-|  - server/     (Loopback HTTP API, static UI 2.0 assets, security) |
-|  - api/        (Public Python SDK: Project, scan_project, check)  |
-|  - integrations/ (pytest plugin, GitHub Actions SARIF, pre-commit)|
-+-------------------------------------------------------------------+
-                                 |
-                                 v
-+-------------------------------------------------------------------+
-| Application Orchestration Layer                                   |
-|  - application/ (AnalysisService, ContractService, BaselineService,|
-|                  ReportService, SyncService, TestImpactService)   |
-|  - remediation/ (RemediationService, LibCST transformer,          |
-|                  TransactionManager, PostFixVerifier, Conflicts)  |
-+-------------------------------------------------------------------+
-                                 |
-                                 v
-+-------------------------------------------------------------------+
-| Contracts & Configuration Layer                                   |
-|  - contracts/     (7 built-in evaluators, DeclarativeContract,    |
-|                    ContractRegistry, ContractAnalyzer)            |
-|  - configuration/ (Pydantic models, 5-tier precedence, TOML writer)|
-|  - plugins/       (Python entry-point & module plugin loader)     |
-+-------------------------------------------------------------------+
-                                 |
-                                 v
-+-------------------------------------------------------------------+
-| Analysis & Infrastructure Layer                                   |
-|  - analysis/       (AST/LibCST import extraction, deadcode,       |
-|                     manifest parser, external resolver)           |
-|  - infrastructure/ (GrimpAdapter, SQLiteCacheStore, GitAdapter,   |
-|                     exporters: json, sarif, dot, mermaid)         |
-|  - utils/          (path normalization, atomic writes, file locks)|
-+-------------------------------------------------------------------+
-                                 |
-                                 v
-+-------------------------------------------------------------------+
-| Domain Core (Framework-Free)                                      |
-|  - domain/ (ModuleId, DependencyGraph, ImportStatement, Finding,  |
-|             BaseContract, ModulePolicy, Baseline, Suppression,    |
-|             ButtressError exception hierarchy)                    |
-+-------------------------------------------------------------------+
++-------------------------------------------------------------------------+
+| Delivery & Integration Surfaces                                         |
+|  src/buttress/cli/           Click command tree & Rich console output    |
+|  src/buttress/server/        Loopback HTTP API server & UI 2.0 assets   |
+|  src/buttress/api/           Public SDK (`Project` & functional helpers)|
+|  src/buttress/integrations/  Pytest plugin, GitHub Actions, Pre-commit  |
++-------------------------------------------------------------------------+
+                                    |
+                                    v
++-------------------------------------------------------------------------+
+| Application Services & Remediation                                      |
+|  src/buttress/application/   Analysis, Contract, Baseline, Report,      |
+|                              Sync, TestImpact services + Context        |
+|  src/buttress/remediation/   LibCST transformer, 6 built-in rules,      |
+|                              ConflictDetector, TransactionManager,      |
+|                              PostFixVerifier                            |
++-------------------------------------------------------------------------+
+                                    |
+                                    v
++-------------------------------------------------------------------------+
+| Rule Governance, Configuration & Plugin Extensibility                   |
+|  src/buttress/contracts/     7 built-in contracts, DeclarativeContract, |
+|                              ContractRegistry, ContractAnalyzer         |
+|  src/buttress/configuration/ Pydantic v2 schemas, 5-tier precedence,    |
+|                              discovery, migration, TOML patch writer    |
+|  src/buttress/plugins/       Entry-point & file plugin loader           |
++-------------------------------------------------------------------------+
+                                    |
+                                    v
++-------------------------------------------------------------------------+
+| Static Analysis, Graph & Persistence Infrastructure                     |
+|  src/buttress/analysis/      Source discovery, AST/LibCST extractors,   |
+|                              __all__ interfaces, deadcode, manifests    |
+|  src/buttress/infrastructure/ GrimpAdapter, SQLiteCacheStore,           |
+|                              GitAdapter, Exporters (JSON/SARIF/DOT/MMD) |
+|  src/buttress/utils/         Path sandboxing, atomic_write, file locks  |
++-------------------------------------------------------------------------+
+                                    |
+                                    v
++-------------------------------------------------------------------------+
+| Domain Core (Zero External Framework Dependencies)                      |
+|  src/buttress/domain/        ModuleId, DependencyGraph, Finding,        |
+|                              BaseContract, ModulePolicy, Baseline,      |
+|                              Suppression, ButtressError hierarchy       |
++-------------------------------------------------------------------------+
 ```
 
-## 2. Package Responsibilities
+## 2. Subsystem Design Decisions
 
-| Package | Path | Responsibility |
-| --- | --- | --- |
-| `buttress.domain` | `src/buttress/domain/` | Immutable value objects (`ModuleId`, `DependencyEdge`, `Finding`, `Baseline`, `Suppression`, `ModulePolicy`), typed exception hierarchy (`ButtressError`), and `BaseContract` interface. |
-| `buttress.analysis` | `src/buttress/analysis/` | Source discovery, AST/LibCST import extraction, public symbol (`__all__`) analysis, dead-code detection, and `pyproject.toml`/`requirements.txt` manifest parsing. |
-| `buttress.infrastructure` | `src/buttress/infrastructure/` | `GrimpAdapter` graph builder, `SQLiteCacheStore` incremental AST cache, `GitAdapter` subprocess wrapper, and report exporters (JSON, SARIF 2.1.0, Graphviz DOT, Mermaid). |
-| `buttress.configuration` | `src/buttress/configuration/` | `ButtressConfig` Pydantic schema, 5-tier configuration precedence resolution (`CLI -> Env -> buttress.toml -> pyproject.toml -> Defaults`), migration from `tach.toml`, and comment-preserving TOML patching. |
-| `buttress.contracts` | `src/buttress/contracts/` | Evaluators for `forbidden`, `protected`, `layers`, `independence`, `acyclic_siblings`, `module_policy`, `public_interface`, and `custom`/`declarative` rules plus `ContractAnalyzer` conflict auditing. |
-| `buttress.remediation` | `src/buttress/remediation/` | LibCST-based semantic AST transformations, 6 built-in remediation rules, conflict detection, atomic `TransactionManager` backups/rollbacks, and `PostFixVerifier` validation. |
-| `buttress.application` | `src/buttress/application/` | Use-case coordinators unifying caching, analysis, baseline filtering, report formatting, TOML boundary sync, and downstream pytest impact mapping. |
-| `buttress.api` | `src/buttress/api/` | High-level `Project` facade and functional helpers exported as the supported Python SDK. |
-| `buttress.cli` | `src/buttress/cli/` | Click CLI entrypoint with argument reordering, exception-to-exit-code translation, and 23 top-level commands/groups. |
-| `buttress.server` | `src/buttress/server/` | Threaded Python `http.server` serving REST routes under `/api/v1/*` and zero-build ES-module UI 2.0 assets with loopback Host/Origin/CSP security guards. |
-| `buttress.plugins` | `src/buttress/plugins/` | Discovery and instantiation of third-party contracts (`buttress.contracts`) and remediation rules (`buttress.remediations`). |
-| `buttress.integrations` | `src/buttress/integrations/` | Native integrations for `pytest` plugin execution, GitHub Actions workflow output, and `pre-commit` hooks. |
+### Single Orchestration Path (`Project` Facade)
+`src/buttress/api/project.py` acts as the unified stateful coordinator for the CLI, SDK, and HTTP API. It caches the latest `DependencyGraph` in memory alongside `ButtressConfig`, coordinates `cache_dir` overrides, and prevents drift between terminal reports and browser views.
 
-## 3. Architectural Invariants
+### Concurrency & File Integrity
+- **Request Serialization:** `ButtressThreadingServer` wraps a multi-threaded HTTP server (`ThreadingHTTPServer`) with `self.api_lock` (`threading.RLock`), ensuring concurrent browser tabs or rapid UI actions never race on `buttress.toml` or `.buttress/` metadata.
+- **Cross-Platform File Locking:** `.buttress/remediation_history.json` updates acquire `locked_file_transaction` (`src/buttress/utils/file_lock.py`) before reading, mutating, and atomically writing JSON.
+- **Atomic File Writes:** All writes to `buttress.toml`, `pyproject.toml`, `buttress.baseline.json`, and remediated source files stage contents in temporary files in the target directory and replace atomically (`atomic_write`).
 
-1. **Single Analysis Pipeline:** CLI commands, public SDK functions, and the HTTP API server all delegate to `Project` and the `application/` services rather than reimplementing graph or contract logic.
-2. **Thread-Safe Serialization for Mutations:** `ButtressThreadingServer` exposes an `api_lock` protecting concurrent browser API reads/writes against `buttress.toml` and `.buttress/` state.
-3. **Atomic Persistence:** File mutations to `buttress.toml`, `buttress.baseline.json`, and remediation history go through `atomic_write` (temp-file swap) and `locked_file_transaction`.
-4. **Comment-Preserving TOML Edits:** Configuration edits use `patch_toml_keys_preserving_comments` and `atomic_update_toml_preserving_comments` so user comments and formatting in `buttress.toml` survive UI and sync updates.
+### Zero-Build Embedded Frontend (`src/buttress/server/static/`)
+The UI 2.0 dashboard ships directly inside package data (`pyproject.toml` `[tool.setuptools.package-data]`) with no bundler, npm runtime, or third-party script CDNs:
+- **View Lifecycle Hygiene:** `app.js` maintains an `onCleanup` callback queue per active route. Switching views automatically tears down window key/resize handlers and destroys interactive `GraphCanvasController` observers (`canvas.js`) to prevent listener leaks.
+- **Monochrome Canvas Graph Engine:** Package-clustered node layout groups modules cleanly with pan/zoom/search and falls back seamlessly to an accessible HTML table toggle.
+
+### Self-Enforced Internal Architecture
+Buttress validates its own package boundaries (`tests/unit/test_internal_architecture.py`), verifying that low-level domain modules remain decoupled from outer CLI/server layers.

@@ -1,16 +1,17 @@
 # Setup and Installation Guide
 
-This guide covers installing Buttress, configuring development environments with `uv` or `pip`, initializing a project, and verifying the installation.
+This guide walks through installing Buttress, configuring Python development environments with `uv` or `pip`, initializing single-package and multi-package repositories, migrating from legacy `tach.toml` configs, configuring environment variables, and launching the local Web UI.
 
 ## 1. Prerequisites
 
-- Python `3.10` or newer installed and available on `PATH`.
-- Git installed if using diff-based checks or test impact analysis.
-- Optional: `uv` package manager for reproducible environment management.
+- **Python Runtime:** CPython `3.10`, `3.11`, `3.12`, `3.13`, or `3.14` available on `PATH`.
+- **Git (Optional):** Required for differential analysis (`buttress diff`, `buttress architecture diff`), baseline commit comparisons, and `buttress test` blast-radius computation.
+- **Package Manager:** `uv` (recommended for contributors) or standard `pip` / `venv`.
+- **Modern Browser (Optional):** Chromium, Firefox, or WebKit if launching the local Web UI via `buttress show`.
 
 ## 2. Installing Buttress
 
-### Using `uv` (Recommended for Contributors)
+### Option A: Using `uv` (Recommended for Contributors)
 
 ```bash
 git clone https://github.com/v3ravani/buttress.git
@@ -18,15 +19,16 @@ cd buttress
 uv sync --extra dev
 ```
 
-Run commands inside the managed environment using `uv run`:
+Verify execution through the managed environment:
 
 ```bash
 uv run buttress --version
+uv run buttress doctor
 ```
 
-### Standard `pip` Installation
+### Option B: Using Standard `pip` and Virtual Environments
 
-From a local clone (editable or standard):
+Create and activate an isolated virtual environment:
 
 ```bash
 python -m venv .venv
@@ -34,70 +36,120 @@ python -m venv .venv
 source .venv/bin/activate
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
-
-pip install -e ".[dev]"
 ```
 
-For minimal runtime usage without test or lint tooling:
+Install the package depending on your use case:
 
 ```bash
+# 1. Core runtime (CLI, SDK, Static Analyzer, Auto-Remediation, Web UI):
 pip install -e .
-```
 
-To install browser automation binaries for running `tests/e2e/`:
+# 2. Core + Test runner extras (pytest, pytest-cov):
+pip install -e ".[test]"
 
-```bash
+# 3. Core + Headless browser E2E testing (Playwright):
 pip install -e ".[e2e]"
+playwright install chromium
+
+# 4. Full contributor environment (linting, strict typing, unit & E2E tests):
+pip install -e ".[dev]"
 playwright install chromium
 ```
 
-## 3. Quick Project Initialization
+### Installing into an External Target Repository
 
-Navigate to the target Python repository root and run:
+If you want to analyze another local repository while keeping Buttress isolated in its own environment or editable checkout:
+
+```bash
+buttress check --root /path/to/target-repository
+```
+
+Or install Buttress inside the target repository's virtualenv as a dev dependency.
+
+## 3. Project Initialization & Discovery
+
+Navigate to the root of your Python repository and initialize configuration:
 
 ```bash
 buttress init
 ```
 
-This creates a baseline `buttress.toml` configuration file based on discovered source roots and top-level packages. You can also use the interactive configurator:
+`buttress init` inspects your directory layout (both `src/` layouts and flat top-level packages), detects packages containing `__init__.py`, and writes a commented `buttress.toml`.
+
+For an interactive setup wizard covering source roots, exclusions, strictness, and starter contracts:
 
 ```bash
 buttress configure
 ```
 
-To install the Git pre-commit hook configuration:
+### Migrating from `tach.toml` or `pyproject.toml`
+
+If your repository currently uses a legacy `tach.toml` policy file or stores settings in `[tool.buttress]`:
 
 ```bash
-buttress install pre-commit
-```
-
-## 4. Environment Diagnostics
-
-Verify that Buttress, Python, cache storage, and optional tools are functioning properly:
-
-```bash
-buttress doctor
+buttress config migrate --from-tach tach.toml
 buttress config validate
 ```
 
-## 5. Launching the Web UI
+Validate resolved configuration across all precedence tiers at any time:
 
-Start the local monochrome dashboard against the current repository:
+```bash
+buttress config show
+buttress config validate
+```
+
+## 4. Directory Layout & Runtime Artifacts
+
+Once initialized and scanned, Buttress manages these files and directories relative to the project root:
+
+| Artifact | Committed to Git? | Purpose |
+| --- | --- | --- |
+| `buttress.toml` | Yes | Declarative project roots, contracts, module policies, profiles, and plugin paths. |
+| `buttress.baseline.json` | Yes (if used) | Fingerprinted architectural debt snapshot for zero-regression gating. |
+| `.buttress/cache/buttress_cache.db` | No (`.gitignore`) | Incremental SQLite AST & file-hash cache keyed by `cache_dir`. |
+| `.buttress/backups/<tx_id>/` | No (`.gitignore`) | Mirrored pre-remediation `.bak` snapshots for reversible `--undo`. |
+| `.buttress/remediation_history.json` | No (`.gitignore`) | Transactional audit log of applied and rolled-back AST remediations. |
+
+Ensure `.buttress/` and `*.tmp` are listed in your repository's `.gitignore` (see Buttress's `.gitignore` for an example).
+
+## 5. Pre-Commit Hook & Pytest Integration Setup
+
+### Pre-Commit Hook
+
+Install the local Git hook definition into `.pre-commit-config.yaml`:
+
+```bash
+buttress install pre-commit
+pre-commit install
+```
+
+### Pytest Impact Filter
+
+Once Buttress is installed in the test environment, the `pytest11` plugin entry point activates automatically when requested:
+
+```bash
+pytest --buttress-impact --buttress-base HEAD~1
+```
+
+## 6. Launching and Using the Local Web UI
+
+Start the local server bound strictly to loopback (`127.0.0.1`):
 
 ```bash
 buttress show
 ```
 
-By default `buttress show` binds to `127.0.0.1` on port `8765` (or the next free port) and opens the browser. Use `--no-browser` in headless terminals or specify a custom port with `--port`:
+Useful launch flags:
 
-```bash
-buttress show --port 8765 --no-browser
-```
+- `buttress show --port 8765`: Bind a predictable port for bookmarked local development.
+- `buttress show --no-browser`: Start the HTTP server without spawning a browser tab (useful inside SSH/WSL or devcontainers).
+- `buttress show --root /path/to/repo`: Inspect a repository located outside the current working directory.
 
-Only loopback bind hosts (`127.0.0.1`, `localhost`, `::1`) are permitted.
+Only loopback interfaces (`127.0.0.1`, `localhost`, `::1`) are allowed for `--host`.
 
-## 6. Next Steps
+## 7. Next Steps
 
-- Define rules in [contracts.md](contracts.md).
-- Review CLI options in [cli.md](cli.md).
-- Inspect the test suite instructions in [testing.md](testing.md).
+- Understand environment constraints in [requirements.md](requirements.md).
+- Configure architectural rules in [contracts.md](contracts.md).
+- Explore every CLI flag in [cli.md](cli.md).
+- Read [testing.md](testing.md) before opening pull requests.

@@ -1,51 +1,107 @@
-# Automated Remediation Engine
+# Automated Remediation Engine & Rollback Architecture
 
-Buttress includes a Concrete Syntax Tree (LibCST) auto-remediation engine that proposes exact, comment-preserving source transformations, verifies fixes against project contracts, and logs atomic backups for reversible rollback.
+Buttress goes beyond passive architecture checks by generating concrete syntax tree (`libcst`) source patches, verifying conflict-free edits, checking post-fix compliance automatically, and preserving reversible snapshot backups on disk.
 
-## 1. Built-in Remediation Rules
+## 1. End-to-End Remediation Lifecycle
 
-Registered automatically by `RemediationService` (`src/buttress/remediation/service.py`):
-
-| Rule ID | Class | Behavior |
-| --- | --- | --- |
-| `remove_unused_forbidden_import` | `RemoveUnusedForbiddenImportRule` | Removes an import violating a contract when static reference analysis confirms the imported symbol is unused in the file. |
-| `wrap_type_checking_guard` | `WrapTypeCheckingGuardRule` | Moves type-annotation-only violating imports behind `if TYPE_CHECKING:` (adding `from typing import TYPE_CHECKING` if absent) when `include_type_checking = false` or runtime decoupling applies. |
-| `replace_with_public_facade` | `ReplaceWithPublicFacadeRule` | Rewrites imports reaching into a package's private submodules to import through the declared public facade module. |
-| `module_policy_deprecation` | `ModulePolicyDeprecationRule` | Generates guided remediation or migration notes for deprecated dependencies declared in module policies. |
-| `lazy_import_wrapper` | `LazyImportWrapperRule` | Converts module-level runtime imports involved in cycles or forbidden startup paths into scoped function-level imports where safe. |
-| `remove_stale_ignore_comment` | `RemoveStaleIgnoreCommentRule` | Strips obsolete `# buttress: ignore` comments whose associated contract violation no longer triggers. |
-
-External rules can also be registered via Python entry points under group `buttress.remediations` by subclassing `CustomRemediationRule`.
-
-## 2. Proposal Classification and Conflict Detection
-
-Each `RemediationProposal` is evaluated in memory using LibCST (`SourceCodeTransformer`) without touching source files:
-
-- **Fixability (`FixabilityStatus`):** `automatic`, `requires_input`, `manual_only`, or `blocked`.
-- **Safety (`SafetyClassification`):** `safe`, `review_recommended`, or `destructive`.
-- **Conflict Detection (`ConflictDetector`):** Detects overlapping line ranges or multi-rule mutations touching the same file within a plan and blocks conflicting secondary edits rather than producing corrupted AST output.
-
-## 3. Atomic Transactions and Post-Fix Verification
-
-When applying proposals via `buttress fix` or the Web UI **Auto-Remediation** workbench:
-
-1. **Stale Hash Protection:** `TransactionManager` checks each file's SHA-256 content hash against `source_hash_before` from the preview (`StaleFileError` aborts execution if a file changed on disk since planning).
-2. **Sandbox Enforcement:** Target source paths and backup directories must resolve inside `project_root`; path traversal raises `SecurityTraversalError`.
-3. **Mirrored Snapshots:** Original contents are written to `.buttress/backups/<tx_id>/<relative_path>.bak` before modifying any project files.
-4. **Atomic File Replacement:** Modified AST contents are written through temporary files using `atomic_write`.
-5. **Post-Fix Verification (`PostFixVerifier`):** Re-scans and re-evaluates contracts immediately after apply to confirm target violations dropped without introducing syntax or unintended regressions.
-6. **Transactional Ledger:** Records metadata in `.buttress/remediation_history.json` under `locked_file_transaction`.
-
-## 4. Undo / Rollback Workflow
-
-Transactions can be reverted from either CLI or UI:
-
-```bash
-buttress fix --history
-buttress fix --undo tx_1700000000_abcd1234
+```
+Active Findings ---> Rule Matching (RemediationRuleRegistry)
+                          |
+                          v
+                   In-Memory CST Diffing (SourceCodeTransformer)
+                          |
+                          v
+                   Conflict Detection (ConflictDetector)
+                          |
+                          v
+                   Preview / Diff Plan (CLI or UI 3-Pane Workbench)
+                          |
+       [User Approves]    v
+                   Pre-Edit SHA-256 Guard + Sandbox Path Validation
+                          |
+                          v
+                   Mirrored Backup Snapshot (.buttress/backups/<tx_id>/)
+                          |
+                          v
+                   Atomic File Replacement (atomic_write)
+                          |
+                          v
+                   Post-Fix Verification (PostFixVerifier) + Ledger Log
 ```
 
-Before restoring backups:
-- `TransactionManager.rollback_transaction` validates that `record.backup_path` resides within `project_root`.
-- Each target file's current hash is compared against `record.file_hashes_after`. If the developer manually edited the file after applying the remediation, rollback aborts cleanly with `RollbackConflictError` rather than silently overwriting manual edits.
-- If restoring one file in a multi-file transaction fails mid-way, previously restored files revert back to their pre-rollback snapshot cleanly.
+## 2. Built-in Remediation Rules
+
+`RemediationService` (`src/buttress/remediation/service.py`) registers six built-in rules by default:
+
+| Rule ID | Class | Applicability & Exact Behavior |
+| --- | --- | --- |
+| `remove_unused_forbidden_import` | `RemoveUnusedForbiddenImportRule` | Matches violating imports where CST symbol reference tracking confirms the imported alias/name is never referenced in runtime or annotation expressions cleanly removing dead imports. |
+| `wrap_type_checking_guard` | `WrapTypeCheckingGuardRule` | Matches imports referenced exclusively inside type annotations or quoted types, wrapping them cleanly under `if TYPE_CHECKING:` and injecting `from typing import TYPE_CHECKING` if absent. |
+| `replace_with_public_facade` | `ReplaceWithPublicFacadeRule` | Rewrites imports targeting private internal submodules to import directly from the module's public facade when a public export mapping exists. |
+| `module_policy_deprecation` | `ModulePolicyDeprecationRule` | Flags deprecated dependencies configured in `[[modules]]` / global `deprecated_dependencies` and suggests or applies migration replacements when structured guidance is supplied. |
+| `lazy_import_wrapper` | `LazyImportWrapperRule` | Relocates module-level violating imports into local function scopes when symbol usage is confined cleanly to function bodies, breaking module-load import cycles. |
+| `remove_stale_ignore_comment` | `RemoveStaleIgnoreCommentRule` | Removes obsolete `# buttress: ignore` inline comments whose underlying violation no longer fires cleanly keeping codebases free of dead exemptions. |
+
+## 3. Proposal Classification & Conflict Resolution
+
+Every generated `RemediationProposal` (`src/buttress/remediation/models.py`) carries two orthogonal classifications:
+
+- **Fixability (`FixabilityStatus`):**
+  - `automatic`: Safe, unambiguous LibCST edit ready for single-click or batch application.
+  - `requires_input`: Multiple candidate replacements or configuration choices exist.
+  - `manual_only`: Architectural refactoring requires human design (for example splitting tightly coupled runtime cycles across modules).
+  - `blocked`: Edit conflicts with another proposal touching overlapping source lines (`ConflictDetector`).
+- **Safety (`SafetyClassification`):**
+  - `safe`: Strictly semantics-preserving change (such as removing unused forbidden imports or stale ignores).
+  - `review_recommended`: Runtime behavior or import timing changes (such as lazy import wrapping).
+  - `destructive`: Broad structural modification requiring manual confirmation.
+
+`ConflictDetector` (`src/buttress/remediation/conflicts.py`) checks overlapping `FileEdit` spans (`start_line` through `end_line`) per file before any edit batch runs so two rules never produce mangled syntax.
+
+## 4. Transactional Execution & Safety Guarantees (`TransactionManager`)
+
+`TransactionManager` (`src/buttress/remediation/transaction.py`) enforces strict transactional safety around every disk mutation:
+
+1. **Project-Root Sandboxing:** `_resolve_safe_path` resolves target source paths strictly relative to `project_root` (raising `SecurityTraversalError` on escape attempts).
+2. **Stale Preview Rejection:** Before editing any file, current SHA-256 content hashes are compared against `proposal.source_hash_before`. If an editor or git checkout changed the file after preview planning, execution aborts with `StaleFileError`.
+3. **Mirrored Backups:** Original source files are saved to `.buttress/backups/<tx_id>/<relative_path>.bak` mirroring directory hierarchy so identical filenames in different packages (`a/views.py` and `b/views.py`) never overwrite one another.
+4. **Atomic Writes:** Transformed file contents are written to temporary files and swapped into place using `atomic_write`.
+5. **Post-Fix Verification (`PostFixVerifier`):** Re-parses modified files and re-evaluates contracts immediately, reporting `target_violations_resolved`, `target_violations_remaining`, and any unintended `new_violations`.
+6. **File-Locked History Ledger:** Appends `TransactionRecord` atomically under `locked_file_transaction` into `.buttress/remediation_history.json`.
+
+## 5. CLI & Web UI Workflows
+
+### Terminal CLI (`buttress fix`)
+
+```bash
+# Preview proposals across the entire repository
+buttress fix
+
+# Narrow scope to one file, contract, or rule
+buttress fix --scope file --file src/ecommerce/domain.py
+buttress fix --rule remove_unused_forbidden_import
+
+# Apply eligible automatic fixes atomically
+buttress fix --apply
+
+# Inspect ledger and roll back a specific transaction
+buttress fix --history
+buttress fix --undo tx_1700000000_ab12cd34
+```
+
+### Web UI Workbench (`buttress show` -> Auto-Remediation)
+
+- **AST Fixes Tab:** Browse proposals filtered by scope (`project`, `file`, `contract`), inspect syntax-highlighted unified CST diffs, view added/removed line counts, and click **Apply Selected Fix** or **Apply All Safe**.
+- **Boundary Sync Tab:** Compute and apply `[[modules]]` `depends_on` additions/removals directly into `buttress.toml`.
+- **History & Undo Tab:** Inspect chronological `TransactionRecord` snapshots and trigger one-click verified rollback.
+
+### Rollback Conflict Safeguards
+
+During `rollback_transaction(tx_id)`:
+- `record.backup_path` is sandbox-checked against `project_root` (`SecurityTraversalError` if tampered).
+- Every modified file's current hash is compared against `record.file_hashes_after`. If the user modified the file manually after remediation, rollback refuses cleanly with `RollbackConflictError` rather than destroying newer code.
+- If restoring multiple files encounters an unexpected IO error partway through, restored files are reverted back to their pre-rollback state automatically.
+
+## 6. Authoring Custom Remediation Rules
+
+Extend `CustomRemediationRule` (`src/buttress/remediation/rules/custom.py`) and register via `[project.entry-points."buttress.remediations"]` to automatically resolve organization-specific custom contract findings cleanly through the exact same diff, transaction, and undo pipeline.

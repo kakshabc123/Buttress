@@ -1,67 +1,144 @@
 # CLI Command Reference
 
-The `buttress` CLI (`src/buttress/cli/entrypoint.py`) supports flexible placement of global flags before or after subcommands (`buttress check --root ./repo` and `buttress --root ./repo check` behave identically).
+The `buttress` CLI (`src/buttress/cli/entrypoint.py`) is powered by Click and Rich. Global flags such as `--root`, `--config`, `--verbose`, and `--no-cache` are automatically reordered so they behave identically whether placed before or after subcommands:
 
-## 1. Global Options
+```bash
+buttress --root ./services/billing check --json
+buttress check --root ./services/billing --json
+```
 
-| Flag | Description |
-| --- | --- |
-| `-c`, `--config PATH` | Explicit path to `buttress.toml` or `pyproject.toml`. |
-| `-r`, `--root PATH` | Project root directory (defaults to current working directory). |
-| `-v`, `--verbose` | Enable verbose output and diagnostic stack traces on errors. |
-| `-q`, `--quiet` | Suppress non-essential console output; display only violations or errors. |
-| `--no-cache` | Bypass reading or writing `.buttress/cache` during the invocation. |
-| `--cache-dir PATH` | Override cache directory location. |
-| `--version` | Show installed Buttress version (`0.2.0a1`) and exit. |
-| `-h`, `--help` | Show CLI help for the root command or subcommand. |
+## 1. Global Root Options
 
-## 2. Standard Exit Codes
-
-| Exit Code | Meaning | Triggering Condition |
+| Flag | Default | Description |
 | --- | --- | --- |
-| `0` | Success | Command completed cleanly without blocking architectural violations. |
-| `1` | Architectural Violation | Active contract or module boundary violations detected (respects `treat_warnings_as_errors` and baseline filtering). |
-| `2` | Invalid CLI Usage | Missing arguments, unknown flags, or Click parameter validation failure. |
-| `3` | Configuration Error | Malformed TOML, missing configuration, invalid contract syntax, or semantic validation error (`ConfigurationError`). |
-| `4` | Analysis Incomplete / Failed | Source parse error, graph construction failure, or evaluation error (`SourceAnalysisError`, `ResolutionError`, `GraphError`, `ContractEvaluationError`). |
-| `5` | Operational Error | Infrastructure, VCS, IO, remediation transaction, or unexpected failure (`InfrastructureError`, `ButtressError`). |
-| `130` | Interrupted | Execution cancelled via `KeyboardInterrupt` (Ctrl+C). |
+| `-c`, `--config PATH` | Auto-discovered | Explicit path to `buttress.toml` or `pyproject.toml`. |
+| `-r`, `--root PATH` | Current working directory | Target project root directory. |
+| `-v`, `--verbose` | Disabled | Enable detailed progress output and stack traces on failures. |
+| `-q`, `--quiet` | Disabled | Suppress informational output; print only violations and errors. |
+| `--no-cache` | Disabled | Bypass reading or writing `.buttress/cache` SQLite entries for this run. |
+| `--cache-dir PATH` | `.buttress/cache` | Override cache directory path relative to root. |
+| `--version` | N/A | Print `buttress version 0.2.0a1` and exit `0`. |
+| `-h`, `--help` | N/A | Show help for root command or any subcommand. |
 
-## 3. Core Commands
+## 2. Deterministic Exit Codes
 
-| Command | Summary | Key Flags |
+CI/CD pipelines can rely on exact exit status semantics tested by `tests/unit/test_cli_exit_codes.py`:
+
+| Exit Code | Category | Meaning |
 | --- | --- | --- |
-| `buttress init` | Auto-discover Python source roots and initialize `buttress.toml`. | `--force`, `--root` |
-| `buttress configure` | Interactive guided configuration builder for project roots and contracts. | `--root` |
-| `buttress scan` | Scan source files, extract imports, and report graph inventory metrics. | `--force`, `--json` |
-| `buttress check` | Evaluate all architectural contracts and module policies against the dependency graph. | `--json`, `--baseline`, `--diff`, `--base-ref`, `--head-ref`, `--profile` |
-| `buttress check-external` | Verify Python imports against declared dependencies in `pyproject.toml` / requirements files. | `--manifest`, `--include-dev`, `--include-optional`, `--strict-conditional`, `--json` |
-| `buttress explain` | Explain contract rule semantics or diagnose a specific finding or import edge. | `--source`, `--target`, `--json` |
-| `buttress show` | Launch the local loopback web UI server and REST API (`UI 2.0`). | `--host` (loopback only), `--port`, `--no-browser` |
-| `buttress doctor` | Verify Python environment, configuration validity, cache health, and installed plugins. | `--json` |
+| `0` | Success | Command completed without active violations above failure thresholds. |
+| `1` | Architectural Violation | Active contract or module boundary violations detected (filtered by `treat_warnings_as_errors` and `--baseline` if active). |
+| `2` | Invalid CLI Usage | Unknown subcommands, invalid options, or missing required arguments. |
+| `3` | Configuration Error | Missing config, malformed TOML syntax, unknown contract type, or Pydantic validation error (`ConfigurationError`). |
+| `4` | Analysis Incomplete | Unrecoverable source syntax failure, unresolved strict import, or graph/contract evaluation failure. |
+| `5` | Operational Error | IO error, Git subprocess error (`VcsError`), path traversal rejection, or remediation transaction failure. |
+| `130` | User Interrupted | Clean termination upon `KeyboardInterrupt` (`Ctrl+C`). |
 
-## 4. Architecture, Graph, and Dependency Commands
+## 3. Discovery, Setup & Configuration Commands
 
-| Command | Summary |
-| --- | --- |
-| `buttress architecture layers` | Render layered architecture topology tree for declared `layers` contracts. |
-| `buttress architecture diff` | Compare dependency graph differences across Git revisions (`--base-ref`, `--head-ref`). |
-| `buttress diff` | Show import graph additions, removals, and net violation drift relative to Git references. |
-| `buttress graph` | Output module dependency topology in DOT, Mermaid, or JSON (`--format dot|mermaid|json`). |
-| `buttress map` | Inspect module dependency mappings, coupling metrics, and package containment. |
-| `buttress report` | Generate architecture compliance reports (`json`, `sarif`, `dot`, `mermaid`, `plain`, or output file). |
-| `buttress deadcode scan` | Detect unreferenced modules or orphaned Python source files across project packages. |
-| `buttress test` | Compute affected downstream modules and minimal `pytest` targets from working-tree or ref diffs. |
+### `buttress init`
+Discovers Python source roots and top-level packages and writes `buttress.toml`.
+```bash
+buttress init --root .
+buttress init --force
+```
 
-## 5. Remediation, Sync, Baseline, Config, and Maintenance Groups
+### `buttress configure`
+Interactive terminal wizard configuring source roots, exclusion globs, strictness flags, and starter contracts.
 
-| Group / Command | Subcommands / Flags | Description |
-| --- | --- | --- |
-| `buttress fix` | `--scope`, `--apply`, `--rule`, `--history`, `--undo TX_ID`, `--json` | Preview LibCST auto-remediation diffs, apply atomic transactions, list history, or roll back by `TX_ID`. |
-| `buttress mod` | Interactive / declarative helper | Manage explicit `[[modules]]` dependency boundaries in `buttress.toml`. |
-| `buttress sync` | `--apply`, `--prune`, `--add` | Synchronize actual detected imports with `[[modules]]` `depends_on` declarations in `buttress.toml`. |
-| `buttress contracts` | `list`, `audit` (`--json`) | List configured contracts and audit for rule conflicts, ineffective rules, or stale inline ignores. |
-| `buttress baseline` | `create`, `update`, `diff`, `inspect` | Create, refresh, diff against, or inspect the fingerprinted `buttress.baseline.json` file. |
-| `buttress config` | `show`, `validate`, `schema`, `migrate` | Inspect resolved configuration, validate semantics, print JSON schema, or migrate from `tach.toml`. |
-| `buttress cache` | `status`, `verify`, `clear` | Inspect `.buttress/cache` SQLite store statistics, verify integrity, or purge cached AST entries. |
-| `buttress install` | `pre-commit` | Write or verify Buttress hook definitions inside `.pre-commit-config.yaml`. |
+### `buttress config`
+Inspect, validate, export schema, or migrate configuration files:
+- `buttress config show`: Display merged 5-tier configuration JSON/table including active env overrides.
+- `buttress config validate`: Validate TOML syntax, directory existence, and semantic contract schemas.
+- `buttress config schema`: Print the JSON Schema for `ButtressConfig`.
+- `buttress config migrate --from-tach tach.toml`: Convert a legacy `tach.toml` file into `buttress.toml`.
+
+### `buttress doctor`
+Runs environment diagnostics covering Buttress version, Python runtime, config discovery, source roots, Grimp backend, cache readability, `git` binary, and `pytest` plugin visibility.
+
+## 4. Scanning & Contract Checking Commands
+
+### `buttress scan`
+Parses source files into the dependency graph and warms `.buttress/cache`:
+```bash
+buttress scan --full
+buttress scan --json
+```
+
+### `buttress check`
+Evaluates configured built-in contracts, declarative custom rules, and `[[modules]]` boundaries:
+```bash
+buttress check
+buttress check --json
+buttress check --baseline
+buttress check --diff --base-ref main --head-ref HEAD
+buttress check --profile ci
+```
+
+### `buttress check-external`
+Cross-checks imported third-party modules against declared requirements in `pyproject.toml` / requirements files:
+```bash
+buttress check-external --include-optional
+buttress check-external --manifest requirements.txt --json
+```
+
+### `buttress contracts`
+- `buttress contracts list`: Print configured contracts, types, and severity levels.
+- `buttress contracts audit [--json]`: Detect conflicting contracts, ineffective patterns matching zero modules, and stale `# buttress: ignore` comments.
+
+## 5. Inspection, Graph & Reporting Commands
+
+### `buttress explain`
+Explains rule semantics or inspects the shortest dependency chain between two modules:
+```bash
+buttress explain myapp.domain myapp.web --json
+```
+
+### `buttress graph` & `buttress map`
+- `buttress graph --format mermaid`: Emit dependency graph as `dot`, `mermaid`, or `json`.
+- `buttress map --direction both`: Print afferent/efferent module coupling maps.
+
+### `buttress architecture` & `buttress diff`
+- `buttress architecture layers`: Render structured layer hierarchy trees.
+- `buttress architecture diff --base HEAD~1`: Compare topology additions and removals across Git commits.
+- `buttress diff --base HEAD~1`: Summarize import edge changes and net compliance deltas.
+
+### `buttress deadcode scan` & `buttress report`
+- `buttress deadcode scan [--format table|json]`: Identify orphaned/unimported Python source modules.
+- `buttress report --format sarif --output buttress.sarif`: Export findings in `json`, `sarif`, `dot`, `mermaid`, or `plain`.
+
+## 6. Auto-Remediation, Boundary Sync, Baselines & Tests
+
+### `buttress fix`
+Preview, execute, audit, or undo LibCST source fixes:
+```bash
+buttress fix --scope project
+buttress fix --apply --scope file --file src/myapp/domain.py
+buttress fix --history
+buttress fix --undo tx_1700000000_abcd1234
+```
+
+### `buttress sync` & `buttress mod`
+- `buttress sync [--apply] [--prune]`: Align `[[modules]]` `depends_on` arrays with observed imports.
+- `buttress mod <module> ...`: Manage explicit module boundary policies directly.
+
+### `buttress baseline`
+- `buttress baseline create`: Capture active findings into `buttress.baseline.json`.
+- `buttress baseline inspect`: Inspect saved baseline entries.
+- `buttress baseline diff`: Compare current state against saved baseline (`new`, `existing`, `resolved`).
+- `buttress baseline update`: Refresh baseline snapshot cleanly.
+
+### `buttress test` & `buttress install pre-commit`
+- `buttress test --base HEAD~1`: Compute downstream impacted modules and affected `pytest` files.
+- `buttress install pre-commit`: Add Buttress hook entry to `.pre-commit-config.yaml`.
+
+### `buttress cache`
+- `buttress cache status`: Report cached file entries and SQLite DB size.
+- `buttress cache verify`: Verify cache schema and file hash integrity.
+- `buttress cache clear [--all]`: Purge cached analysis state cleanly.
+
+### `buttress show`
+Launch the local Web UI (`http://127.0.0.1:8765`) bound strictly to loopback:
+```bash
+buttress show . --port 8765 --no-browser
+```

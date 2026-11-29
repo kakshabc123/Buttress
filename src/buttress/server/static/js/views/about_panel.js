@@ -18,12 +18,7 @@ export async function renderAboutSection(host, { isStale }) {
     <div>
       <div class="about-brand-header">
         <div class="about-logo-mark" aria-hidden="true">
-          <svg viewBox="0 0 20 20" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="2.5" y="2.5" width="6" height="6" rx="1"></rect>
-            <rect x="11.5" y="2.5" width="6" height="6" rx="1"></rect>
-            <rect x="7" y="11.5" width="6" height="6" rx="1"></rect>
-            <path d="M5.5 8.5v1.5h9V8.5M10 10v1.5"></path>
-          </svg>
+          <img src="/img/logo.png" alt="Buttress logo" class="about-logo-img">
         </div>
         <div>
           <h2 class="page-title" style="font-size:17px;">${escapeHtml(prod.name || "Buttress")}</h2>

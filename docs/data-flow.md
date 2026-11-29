@@ -1,49 +1,51 @@
 # Data Flow and Execution Pipelines
 
-This document traces end-to-end data flows across static analysis, contract verification, auto-remediation, and web API synchronization.
+This document traces data transformation through Buttress from raw Python source files on disk to dependency graphs, compliance findings, baseline deltas, LibCST patches, and Web UI state.
 
-## 1. Static Scan and Dependency Graph Pipeline
+## 1. Static Analysis & Incremental Cache Pipeline
 
 ```mermaid
 flowchart LR
-    Config["Configuration Loader (5-Tier Precedence)"] --> Discovery["SourceInventoryScanner (respects exclude_patterns)"]
-    Discovery --> CacheCheck["SQLiteCacheStore Hash Lookup"]
-    CacheCheck -- "Cache Hit" --> CachedAST["Cached ImportStatement Records"]
-    CacheCheck -- "Cache Miss" --> Parser["AST / LibCST Import Extractor + __all__ Analyzer"]
-    Parser --> CacheWrite["Persist File Hash & Imports"]
-    CachedAST --> GraphBuilder["GrimpAdapter + DependencyGraph Builder"]
-    CacheWrite --> GraphBuilder
-    GraphBuilder --> Metrics["Ca / Ce / Instability / Cycles / Test Impact"]
+    CLI_UI["CLI / SDK / Web API Request"] --> Config["5-Tier Precedence Config"]
+    Config --> Discovery["SourceInventoryScanner (.py discovery + exclude_patterns)"]
+    Discovery --> CacheLookup["SQLiteCacheStore (SHA-256 hash lookup)"]
+    CacheLookup -- "Hit (Unchanged Hash)" --> Cached["Cached ImportStatement + Interface Records"]
+    CacheLookup -- "Miss (New / Modified)" --> Extract["AST / LibCST Extractor + __all__ Parser"]
+    Extract --> Store["Atomic SQLite Cache Update"]
+    Cached --> Graph["GrimpAdapter + DependencyGraph"]
+    Store --> Graph
+    Graph --> Outputs["Check / Diff / Sync / Remediation / Export"]
 ```
 
-### Pipeline Stages
+### Execution Steps
+1. **Configuration Resolution:** `resolve_project_configuration()` merges defaults, `pyproject.toml`, `buttress.toml`, `BUTTRESS_*` environment variables, and explicit CLI/runtime overrides into `ButtressConfig`.
+2. **Inventory Discovery:** `SourceInventoryScanner` (`src/buttress/analysis/discovery.py`) walks configured `source_roots`, filters excluded paths with `pathspec` (`exclude_patterns`), and maps filesystem paths cleanly to dotted `ModuleId` identifiers.
+3. **Cache Validation:** `CacheManager` checks file modification times and SHA-256 hashes against `SQLiteCacheStore`. Only modified or new files trigger AST/LibCST parsing unless `--no-cache` or `force=True` is supplied.
+4. **AST & Public Interface Extraction:** `extractor.py` distinguishes runtime module-level imports, conditional imports inside `if TYPE_CHECKING:` blocks, dynamic imports, and `# buttress: ignore` inline comments; `interfaces.py` extracts exported `__all__` symbols.
+5. **Graph Construction:** `GrimpAdapter` builds the full directed graph, calculates per-module coupling metrics (`Ca`, `Ce`, `Instability = Ce / (Ca + Ce)`), detects Strongly Connected Components via iterative Tarjan SCC decomposition, and indexes reverse dependents.
 
-1. **Configuration Resolution (`configuration/precedence.py`):** Merges CLI arguments, `BUTTRESS_*` environment variables, `buttress.toml`, `pyproject.toml`, and model defaults into a validated `ButtressConfig` instance.
-2. **Inventory Discovery (`analysis/discovery.py`):** Resolves `source_roots`, filters ignored directories and `exclude_patterns` using `pathspec`, and maps `.py` files to dotted `ModuleId` values.
-3. **Incremental Cache Check (`infrastructure/cache/sqlite_store.py`):** Computes SHA-256 content hashes for discovered files and retrieves unchanged parse entries from `.buttress/cache/buttress_cache.db` (or configured `cache_dir`).
-4. **AST & CST Extraction (`analysis/extractor.py`, `analysis/interfaces.py`):** Parses runtime imports, `TYPE_CHECKING`-guarded imports (controlled by `include_type_checking`), dynamic imports, `# buttress: ignore` inline suppressions, and `__all__` public interfaces.
-5. **Graph Construction (`infrastructure/grimp_adapter.py`, `domain/graph.py`):** Builds directed edges, resolves transitive reachability, computes strongly connected components (cycles), and calculates afferent (`Ca`), efferent (`Ce`), and instability (`I`) metrics.
+## 2. Contract Evaluation & Suppression Flow
 
-## 2. Contract Evaluation and Baseline Flow
+1. `ContractRegistry` instantiates built-in evaluators, `DeclarativeContract` custom rules, explicit `ModulePolicyContract` policies from `[[modules]]`, and any plugin contracts registered via `buttress.contracts`.
+2. Each contract queries `DependencyGraph` (edges, shortest paths, transitive reachability, or exported symbols) and emits immutable `Finding` records with deterministic SHA-256 fingerprints (`compute_finding_fingerprint`).
+3. Inline `# buttress: ignore[rule]` comments extracted during scanning match against findings matching file and line scope, partitioning results into `active_violations` and `suppressed_violations`.
+4. If `apply_baseline=True`, `BaselineService` compares active fingerprints against `buttress.baseline.json` so existing acknowledged debt does not fail CI while net-new regressions trigger Exit Code `1`.
 
-1. `ContractRegistry` instantiates configured built-in contracts, declarative custom contracts, explicit `[[modules]]` policies, and entry-point plugins (`buttress.contracts`).
-2. Each contract evaluates the `DependencyGraph` (and optionally external dependencies or filesystem paths) to emit deterministic `Finding` records.
-3. `InlineSuppression` markers (`# buttress: ignore[rule]`) are matched against findings, separating `active_violations` from `suppressed_violations`. Unused suppression comments can be flagged during `contracts audit`.
-4. If a baseline (`buttress.baseline.json`) exists, `BaselineService` compares fingerprints (`compute_finding_fingerprint`) to classify regressions into `new_violations`, `existing_violations`, and `resolved_violations`.
+## 3. Auto-Remediation Transaction Data Flow
 
-## 3. Auto-Remediation Transaction Pipeline
+1. **Proposal Generation:** Active findings pass through `RemediationRuleRegistry.find_candidates()`, filtering by `supported_contract_types`, `supported_capabilities`, and `rule.can_remediate(finding)`.
+2. **In-Memory Diffing & Conflict Guard:** Rules invoke `SourceCodeTransformer` (LibCST) to generate `FileEdit` spans and unified diff lines in memory; `ConflictDetector` marks overlapping edits in the same file as `blocked`.
+3. **Transactional Commit (`TransactionManager.apply_plan`):**
+   - Validates `source_hash_before` matches current disk content (`StaleFileError` on mismatch).
+   - Writes backups to `.buttress/backups/<tx_id>/<relative_path>.bak`.
+   - Applies changes via `atomic_write`.
+   - Runs `PostFixVerifier` to verify reduced violation counts without syntax regressions.
+   - Appends `TransactionRecord` under `locked_file_transaction` into `.buttress/remediation_history.json`.
 
-1. **Planning (`RemediationService.plan`):** Maps active findings through `RemediationRuleRegistry` (built-in rules + `buttress.remediations` entry points), runs LibCST dry-run edits in memory, detects edit overlaps (`ConflictDetector`), and classifies each proposal's fixability and safety.
-2. **Transaction Execution (`TransactionManager.apply_plan`):**
-   - Verifies each target path resides inside `project_root`.
-   - Checks `source_hash_before` to reject stale previews (`StaleFileError`).
-   - Snapshots original source contents to `.buttress/backups/<tx_id>/`.
-   - Applies edits via `atomic_write` (write temp file then atomic replace).
-3. **Verification & Ledger Recording (`PostFixVerifier`):** Re-scans modified files, verifies violation count decreased without introducing unintended errors, and records the `TransactionRecord` atomically under `locked_file_transaction` into `.buttress/remediation_history.json`.
-4. **Rollback (`TransactionManager.rollback_transaction`):** Verifies backup directory sandboxing and ensures target files were not modified externally after remediation (`RollbackConflictError`) before restoring mirrored `.bak` files atomically.
+## 4. Test Impact & Git Differential Pipeline
 
-## 4. Local Web UI Synchronization Flow
-
-1. Browser requests hit `ButtressRequestHandler` on loopback (`127.0.0.1` / `localhost` / `::1`).
-2. `ButtressRequestHandler` validates loopback `Host` and `Origin` headers, rejects payloads above 10 MB, and acquires `ButtressThreadingServer.api_lock`.
-3. JSON responses flow back to `src/buttress/server/static/js/core/state.js`; mutation endpoints (`POST /api/v1/contracts`, `PUT /api/v1/settings`, `POST /api/v1/remediations/apply`, `POST /api/v1/remediations/undo`) invalidate cached UI state and optionally re-trigger project scan or checks.
+When `buttress test` or `pytest --buttress-impact` runs:
+1. `GitAdapter` validates refs via `_validate_git_ref` and runs `git diff --name-only` + `git status --porcelain` with `shell=False`.
+2. Modified `.py` paths map to changed `ModuleId` nodes inside `DependencyGraph`.
+3. Reverse graph traversal (`get_transitive_dependents`) collects every downstream module and test file reachable from modified modules.
+4. Changes to non-Python root files (such as `buttress.toml` or `pyproject.toml`) trigger conservative full-run fallback (`is_full_run_required = True`) so indirect dependency edits never skip required tests.

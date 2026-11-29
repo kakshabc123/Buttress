@@ -509,13 +509,18 @@ class TestBrowserAuditAndInteractionMatrix:
         page.click("[data-help-tab='troubleshoot']")
         assert "CFG_MISSING" in page.locator("#help-ts-list").inner_text()
         page.click("[data-help-tab='docs']")
-        if page.locator(".btn-read-local-doc").count() > 0:
-            page.locator(".btn-read-local-doc").first.click()
-            page.wait_for_selector("#help-doc-reader", state="visible")
+        assert page.locator(".btn-read-local-doc").count() == 0
+        gh_links = page.locator(".btn-github-doc")
+        assert gh_links.count() == 14
+        for idx in range(gh_links.count()):
+            href = gh_links.nth(idx).get_attribute("href") or ""
+            assert href.startswith("https://github.com/v3ravani/buttress/blob/main/")
+            assert "/prd/" not in href
 
-        # 6. About section: verified version, repo, and developer metadata
+        # 6. About section: verified version, logo, repo, and developer metadata
         page.click("[data-set-tab='about']")
         page.wait_for_selector(".about-brand-header", state="visible")
+        assert page.locator(".about-logo-img").count() == 1
         about_text = page.locator("#settings-panel-host").inner_text()
         assert "0.2.0a1" in about_text
         assert "viraj ravani" in about_text

@@ -37,15 +37,24 @@
 }
 
 .brand-mark {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--radius-sm);
-  background-color: var(--text-strong);
-  color: #FFFFFF;
+  background-color: #FFFFFF;
+  border: 1px solid var(--border-default);
+  overflow: hidden;
+  padding: 2px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.brand-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .brand-wordmark {

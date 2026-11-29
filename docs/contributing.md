@@ -1,54 +1,72 @@
 # Contributing Guide
 
-Thank you for contributing to Buttress. Buttress is licensed under Apache License 2.0 and maintained by viraj ravani (`ravaniviraj@gmail.com`).
+We welcome contributions to Buttress, including core analysis improvements, new built-in contract capabilities, remediation rules, CLI refinements, Web UI enhancements, and documentation updates.
 
-## 1. Development Workflow
+## 1. Repository & Development Setup
 
-1. Fork or branch from the development branch. Do not develop directly on release branches without review.
-2. Install development dependencies:
+Clone the repository and install all contributor dependencies (`pytest`, `mypy`, `ruff`, `playwright`):
 
-   ```bash
-   uv sync --extra dev
-   ```
+```bash
+git clone https://github.com/v3ravani/buttress.git
+cd buttress
+uv sync --extra dev
+playwright install chromium
+```
 
-3. Keep changes focused, modular, and compliant with existing architectural boundaries (for example, presentation layers under `cli/` and `server/` must route core analysis through `api/` and `application/`).
+Or using `pip`:
 
-## 2. Code Quality Gates
+```bash
+python -m venv .venv
+source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+playwright install chromium
+```
 
-All pull requests must pass:
+Verify everything passes before making edits:
 
-1. **Linting (`ruff`):** Zero lint warnings across both `src/` and `tests/`:
+```bash
+uv run ruff check src tests
+uv run mypy src/buttress
+uv run pytest tests/unit -q
+```
 
-   ```bash
-   uv run ruff check src tests
-   ```
+## 2. Architectural & Coding Standards
 
-2. **Strict Type Checking (`mypy`):** Must pass with `strict = true` targeting Python `>=3.10`:
+### Layer Boundaries
+Buttress enforces clean architecture internally (tested by `tests/unit/test_internal_architecture.py`):
+- Keep `src/buttress/domain/` strictly free of CLI (`click`, `rich`), HTTP (`http.server`), or UI concerns.
+- Route CLI commands, REST handlers, and Python SDK helpers cleanly through `Project` and `src/buttress/application/` services rather than duplicating analysis logic.
+- Preserve comment formatting in `buttress.toml` and `pyproject.toml` edits by routing configuration writes through `src/buttress/configuration/writer.py`.
 
-   ```bash
-   uv run mypy src/buttress
-   ```
+### Python & Typing Standards
+- Target Python `>= 3.10` (`from __future__ import annotations`).
+- Strict `mypy` (`strict = true` in `pyproject.toml`) must pass with zero errors across `src/buttress`.
+- `ruff check src tests` must pass cleanly (rules `E`, `F`, `W`, `B`, `I`).
+- Write concise, descriptive docstrings for public classes and functions, and keep comments focused on why invariants exist.
 
-3. **Unit, Integration, and Security Tests (`pytest`):**
+### Embedded Frontend (`src/buttress/server/static/`) Standards
+- Zero build step: write standard modular ES6 JavaScript (`static/js/`), HTML, and CSS custom properties (`static/css/`).
+- Preserve strict monochrome visual styling, zero-badge policies, and strict CSP compatibility (no external CDN scripts, no inline `<script>` blocks).
+- Always register event listener teardown callbacks through `onCleanup(...)` inside view renderers so navigation never leaks window/document listeners.
 
-   ```bash
-   uv run pytest
-   ```
+## 3. Writing Extensions & Tests
 
-4. **Browser E2E Tests (When Touching `server/` or Static UI Assets):**
+- **Custom Contract Evaluator:** Subclass `BaseContract` (`src/buttress/domain/contract.py`) cleanly and include unit tests validating pass cases, violation edge cases, indirect paths, and `ContractAnalyzer` compatibility.
+- **Custom Remediation Rule:** Subclass `CustomRemediationRule` (`src/buttress/remediation/rules/custom.py`), use LibCST transforms via `SourceCodeTransformer`, and verify idempotency and rollback safety.
+- **Security Changes:** Any modification to `src/buttress/server/`, subprocess wrappers (`git_adapter.py`), or filesystem path handling requires corresponding negative/adversarial unit tests in `tests/unit/test_security_hardening.py`.
 
-   ```bash
-   pytest tests/e2e/test_browser_audit.py -v
-   ```
+## 4. Pull Request Checklist
 
-## 3. UI and Design Constraints
+Before opening a pull request against `main`:
 
-- The Web UI (`src/buttress/server/static/`) uses vanilla ES modules with zero build step and a strict monochrome light theme.
-- Do not introduce external CDN dependencies, badge/pill components, or inline framework scripts blocked by the `Content-Security-Policy` header (`script-src 'self'`).
-- Whenever adding a new view or DOM event listener in `static/js/views/`, register teardown hooks cleanly through `onCleanup` so listeners never leak across navigation switches.
+1. Ensure `uv run ruff check src tests` exits `0`.
+2. Ensure `uv run mypy src/buttress` exits `0` (`Success: no issues found`).
+3. Ensure `uv run pytest tests/unit -q` passes 100%.
+4. If touching UI assets, server routes, or metadata, run `pytest tests/e2e/test_browser_audit.py -v` and confirm all live Chromium checks pass with zero console or HTTP errors.
+5. Keep generated cache/artifacts (`.buttress/`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, local `buttress.toml` test outputs) out of commits.
 
-## 4. Extending Contracts or Remediation Rules
+## 5. Contact & License
 
-- **Custom Contract Plugins:** Subclass `BaseContract` (`src/buttress/domain/contract.py`) and register under `[project.entry-points."buttress.contracts"]` or configure `plugins` in `buttress.toml`.
-- **Custom Remediation Rules:** Subclass `CustomRemediationRule` (`src/buttress/remediation/rules/custom.py`) and register under `[project.entry-points."buttress.remediations"]`.
-- Include unit tests covering both pass and violation cases as well as negative/edge inputs.
+- Maintainer: **viraj ravani** (`ravaniviraj@gmail.com`, `https://github.com/v3ravani`)
+- Repository: `https://github.com/v3ravani/buttress`
+- License: **Apache License 2.0**

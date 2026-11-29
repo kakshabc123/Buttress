@@ -1,55 +1,68 @@
 # Testing, Linting, and Verification Guide
 
-Buttress enforces automated verification across unit tests, security hardening tests, CLI command tests, static type checking (`mypy --strict`), linting (`ruff`), and headless browser E2E tests (`playwright`).
+Buttress enforces comprehensive automated quality gates combining unit tests, contract/remediation mutation suites, security hardening checks, CLI exit code verification, strict static typing (`mypy --strict`), formatting/linting (`ruff`), scale benchmarks, and live headless Chromium E2E testing (`playwright`).
 
-## 1. Running the Full Verification Suite
+## 1. Quick Verification Commands
 
-With `uv` (recommended):
+Using `uv` (recommended):
 
 ```bash
-uv run pytest
+# 1. Lint & import order checks (src and tests)
 uv run ruff check src tests
+
+# 2. Strict type checking targeting Python >= 3.10
 uv run mypy src/buttress
+
+# 3. Full unit & security test suite
+uv run pytest tests/unit -q
+
+# 4. Dependency compatibility check
+uv pip check
 ```
 
-Or inside an activated `.venv`:
+Inside an activated virtualenv:
 
 ```bash
-pytest
 ruff check src tests
 mypy src/buttress
+pytest tests/unit -q
 ```
 
-## 2. Test Suite Organization
+## 2. Test Suite Organization & Coverage Map
 
-| Directory / File | Scope |
+| Test Suite / Module | What It Verifies |
 | --- | --- |
-| `tests/unit/` | Fast isolated unit and integration suites for analysis, contracts, remediation, configuration, CLI, caching, exporters, plugins, server endpoints, and security hardening. |
-| `tests/unit/test_security_hardening.py` | DNS rebinding (`Host`), CSRF (`Origin`), strict `OPTIONS` CORS headers, CSP verification, manifest path traversal, VCS flag injection rejection, sandboxed rollback, and error states. |
-| `tests/unit/test_cli_exit_codes.py` | Exhaustive verification of CLI exit codes `0`, `1`, `2`, `3`, `4`, `5`, and `130`. |
-| `tests/unit/test_large_repo_benchmark.py` | Scale benchmark against 1,000+ synthetic modules and 3,000+ edges. |
-| `tests/e2e/test_browser_audit.py` | Headless Chromium verification via Playwright across all 11 UI views, 7 responsive viewports, graph clustering, contract CRUD, settings editing, Help/About views, and remediation preview/apply/undo. |
+| `tests/unit/test_security_hardening.py` | Loopback `Host` validation (DNS rebinding guard), CSRF `Origin` checks, strict non-wildcard `OPTIONS` CORS, CSP headers, manifest path traversal (`403`), invalid remediation scope (`400`), VCS `-` flag injection rejection, sandboxed backup rollback, configured `cache_dir` scanning, and malformed TOML errors. |
+| `tests/unit/test_server.py` | Complete HTTP endpoint contract testing (`/api/v1/*`), traversal guards, oversized payloads (`413`), contract CRUD, baselines, sync, and test impact APIs. |
+| `tests/unit/test_settings_help_about_api.py` | Comment-preserving TOML patching (`buttress.toml` & `[tool.buttress]`), environment override blocking, validation error isolation, 1:1 Click CLI introspection parity, and verified product/developer metadata. |
+| `tests/unit/test_contracts.py` & domain tests | Evaluators for `forbidden`, `protected`, `layers`, `independence`, `acyclic_siblings`, `module_policy`, `public_interface`, and `DeclarativeContract`. |
+| `tests/unit/test_remediation_*.py` | LibCST AST transforms, all 6 built-in rules, conflict detection, SHA-256 stale file checks, atomic multi-file backup snapshots, post-fix verification, and rollback conflict rejection. |
+| `tests/unit/test_cli_commands.py` & `test_cli_exit_codes.py` | Click CLI command execution and exact mapping to exit codes `0`, `1`, `2`, `3`, `4`, `5`, and `130`. |
+| `tests/unit/test_large_repo_benchmark.py` | Scale benchmarks simulating 1,000+ modules and 3,000+ edges to verify graph traversal latency and recursion safety. |
+| `tests/e2e/test_browser_audit.py` | Headless Chromium Playwright verification across all 11 Web UI views, zero console/HTTP errors, 7 responsive desktop/tablet/mobile viewports, monochrome visual rules, zero-badge checks, graph clustering, contract CRUD, live settings editing, Help GitHub docs links, About metadata, and full Remediation preview/apply/history/undo. |
 
-## 3. Running Specific Test Subsets
+## 3. Running Live Browser E2E Tests
 
-Run security and server tests only:
-
-```bash
-uv run pytest tests/unit/test_security_hardening.py tests/unit/test_server.py -v
-```
-
-Run live Chromium E2E tests (requires `playwright` browser binaries installed):
+Ensure Playwright extra and Chromium binary are installed:
 
 ```bash
+pip install -e ".[e2e]"
+playwright install chromium
 pytest tests/e2e/test_browser_audit.py -v
 ```
 
-Run with coverage reporting:
+Run a targeted browser test case cleanly:
 
 ```bash
-uv run pytest --cov=buttress --cov-report=term-missing
+pytest tests/e2e/test_browser_audit.py -k "test_09_settings" -v
 ```
 
-## 4. Continuous Integration Workflow
+## 4. Measuring Coverage
 
-CI checks are configured in `.github/workflows/ci.yml` and validate every push and pull request against `pytest` and `mypy --strict src/buttress` (plus `ruff check` during contributor verification).
+```bash
+uv run pytest tests/unit --cov=buttress --cov-report=term-missing
+```
+
+## 5. Continuous Integration Gates
+
+`.github/workflows/ci.yml` executes automated checks on pushes and pull requests (`pytest`, `mypy --strict src/buttress`). Always ensure `ruff check src tests`, `mypy src/buttress`, `pytest tests/unit`, and `pytest tests/e2e/test_browser_audit.py` pass before tagging or merging release branches.

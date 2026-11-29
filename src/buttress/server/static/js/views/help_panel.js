@@ -363,8 +363,7 @@ export async function renderHelpSection(host, { isStale }) {
                 <td class="text-strong" style="font-weight:600;">${escapeHtml(d.title)}<div class="mono text-muted" style="font-size:11px;">${escapeHtml(d.rel_path)}</div></td>
                 <td class="text-secondary">${escapeHtml(d.topic)}</td>
                 <td style="text-align:right; white-space:nowrap;">
-                  ${d.local_available ? `<button class="btn btn-secondary btn-sm btn-read-local-doc" data-doc-id="${escapeHtml(d.id)}" type="button">Read Here</button>` : ""}
-                  <a class="btn btn-secondary btn-sm" href="${escapeHtml(d.github_url)}" target="_blank" rel="noopener noreferrer" style="margin-left:6px;">GitHub</a>
+                  <a class="btn btn-secondary btn-sm btn-github-doc" href="${escapeHtml(d.github_url)}" target="_blank" rel="noopener noreferrer">GitHub</a>
                 </td>
               </tr>
             `
@@ -374,29 +373,6 @@ export async function renderHelpSection(host, { isStale }) {
         </table>
       </div>
     `;
-
-    bodyEl.querySelectorAll(".btn-read-local-doc").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const docId = btn.getAttribute("data-doc-id");
-        readerEl.hidden = false;
-        readerEl.innerHTML = `<div class="panel-body text-muted">Loading document…</div>`;
-        try {
-          const doc = await API.getLocalDoc(docId);
-          readerEl.innerHTML = `
-            <div class="panel-header">
-              <span class="panel-title mono">${escapeHtml(doc.rel_path)} — ${escapeHtml(doc.title)}</span>
-              <button id="btn-close-doc-reader" class="btn btn-secondary btn-sm" type="button">Close</button>
-            </div>
-            <div class="panel-body"><pre class="code-preview-box">${escapeHtml(doc.content)}</pre></div>
-          `;
-          document.getElementById("btn-close-doc-reader")?.addEventListener("click", () => {
-            readerEl.hidden = true;
-          });
-        } catch (err) {
-          readerEl.innerHTML = `<div class="panel-body text-err">${escapeHtml(err.message)}</div>`;
-        }
-      });
-    });
   }
 
   function drawHelpTab() {
