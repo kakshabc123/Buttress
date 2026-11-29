@@ -140,9 +140,13 @@ class TestPerformanceBenchmarksAcrossTiers:
         src.mkdir(parents=True)
         (src / "__init__.py").write_text("", encoding="utf-8")
 
+        body_template = "\n".join(
+            f"def compute_{k}(x: int) -> int:\n    return x + {k}\n"
+            for k in range(25)
+        )
         for i in range(100):
             prev = f"import pkg100.mod_{i-1}\n" if i > 0 else ""
-            (src / f"mod_{i}.py").write_text(f"{prev}data = 'item_{i}'\n", encoding="utf-8")
+            (src / f"mod_{i}.py").write_text(f"{prev}data = 'item_{i}'\n{body_template}", encoding="utf-8")
 
         (tmp_path / "buttress.toml").write_text('source_roots = ["src"]\nproject_packages = ["pkg100"]\n', encoding="utf-8")
 

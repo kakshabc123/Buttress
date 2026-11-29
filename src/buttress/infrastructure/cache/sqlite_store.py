@@ -33,9 +33,17 @@ class SqliteCacheStore:
     def _session_conn(self, conn: Optional[sqlite3.Connection]) -> None:
         self._local.session_conn = conn
 
+    @property
+    def _session_cache(self) -> Optional[dict[str, CachedFileAnalysis]]:
+        return getattr(self._local, "session_cache", None)
+
+    @_session_cache.setter
+    def _session_cache(self, cache: Optional[dict[str, CachedFileAnalysis]]) -> None:
+        self._local.session_cache = cache
+
     @contextmanager
     def session(self) -> Generator[None, None, None]:
-        """Hold a per-thread SQLite connection and transaction open across batch operations."""
+        """Hold a per-thread SQLite connection, batch cache, and transaction across scan ops."""
         if self._session_conn is not None:
             yield
             return
@@ -43,12 +51,36 @@ class SqliteCacheStore:
         conn = self._get_connection()
         self._session_conn = conn
         try:
+            # Batch-load cached file entries once per scan session to avoid N+1 SQLite round-trips
+            preloaded: dict[str, CachedFileAnalysis] = {}
+            cur = conn.execute(
+                "SELECT file_path, content_hash, mtime, size_bytes, data_json FROM file_cache;"
+            )
+            for row in cur:
+                try:
+                    data = json.loads(row["data_json"])
+                except json.JSONDecodeError:
+                    continue
+                preloaded[row["file_path"]] = CachedFileAnalysis(
+                    file_path=row["file_path"],
+                    content_hash=row["content_hash"],
+                    mtime=row["mtime"],
+                    size_bytes=row["size_bytes"],
+                    raw_imports=data.get("raw_imports", []),
+                    suppressions=data.get("suppressions", []),
+                    public_symbols=data.get("public_symbols", []),
+                )
+            self._session_cache = preloaded
+
             yield
-            conn.commit()
+            if conn.in_transaction:
+                conn.commit()
         except Exception:
-            conn.rollback()
+            if conn.in_transaction:
+                conn.rollback()
             raise
         finally:
+            self._session_cache = None
             self._session_conn = None
             conn.close()
 
@@ -79,13 +111,26 @@ class SqliteCacheStore:
             ) from exc
 
     def initialize(self) -> None:
-        """Ensure schema tables and indices exist."""
+        """Ensure schema tables and indices exist without forcing writes on warm reads."""
         with self._init_lock:
             if self._initialized:
                 return
             try:
                 conn = self._get_connection()
                 try:
+                    # Skip DDL and write transaction when schema already matches
+                    try:
+                        ver_row = conn.execute(
+                            "SELECT val FROM cache_meta WHERE key = 'schema_version';"
+                        ).fetchone()
+                        if ver_row is not None and ver_row["val"] == self.SCHEMA_VERSION:
+                            conn.execute("SELECT 1 FROM file_cache LIMIT 1;").fetchone()
+                            conn.execute("SELECT 1 FROM graph_cache LIMIT 1;").fetchone()
+                            self._initialized = True
+                            return
+                    except sqlite3.DatabaseError:
+                        pass
+
                     with conn:
                         conn.execute("""
                             CREATE TABLE IF NOT EXISTS file_cache (
@@ -130,6 +175,13 @@ class SqliteCacheStore:
 
     def get_file(self, file_path: str, content_hash: str) -> Optional[CachedFileAnalysis]:
         """Retrieve cached analysis if the file path and content hash match."""
+        session_cache = self._session_cache
+        if session_cache is not None:
+            cached = session_cache.get(file_path)
+            if cached is not None and cached.content_hash == content_hash:
+                return cached
+            return None
+
         self.initialize()
         conn = self._session_conn or self._get_connection()
         owns_conn = self._session_conn is None
@@ -200,6 +252,8 @@ class SqliteCacheStore:
                         time.time(),
                     ),
                 )
+            if self._session_cache is not None:
+                self._session_cache[analysis.file_path] = analysis
         finally:
             if owns_conn:
                 conn.close()
@@ -236,6 +290,8 @@ class SqliteCacheStore:
     def clear(self) -> None:
         """Purge all entries from the cache database."""
         self.initialize()
+        if self._session_cache is not None:
+            self._session_cache.clear()
         conn = self._get_connection()
         try:
             with conn:

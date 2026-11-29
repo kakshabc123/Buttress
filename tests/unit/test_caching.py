@@ -139,3 +139,29 @@ class TestCacheManager:
         file_a.write_text("y = 2\n", encoding="utf-8")
         res3 = scanner.scan(project_root, config)
         assert not res3.graph.has_edge("pkg.a", "pkg.b")
+
+    def test_warm_session_preloads_cache_without_writes(self, tmp_path: Path) -> None:
+        db_path = tmp_path / "metadata.sqlite3"
+        store1 = SqliteCacheStore(db_path)
+        for i in range(10):
+            store1.put_file(
+                CachedFileAnalysis(
+                    file_path=f"src/mod_{i}.py",
+                    content_hash=f"hash_{i}",
+                    mtime=1.0,
+                    size_bytes=10,
+                )
+            )
+
+        # Fresh store simulating a new Project.open() invocation
+        store2 = SqliteCacheStore(db_path)
+        db_mod_time_before = db_path.stat().st_mtime_ns
+        with store2.session():
+            for i in range(10):
+                hit = store2.get_file(f"src/mod_{i}.py", f"hash_{i}")
+                assert hit is not None
+                assert hit.content_hash == f"hash_{i}"
+            assert store2.get_file("src/mod_0.py", "wrong_hash") is None
+
+        assert store2._initialized is True
+        assert db_path.stat().st_mtime_ns == db_mod_time_before
