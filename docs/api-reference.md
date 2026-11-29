@@ -113,3 +113,38 @@ The local server enforces loopback `Host` validation, loopback `Origin` CSRF val
 | `GET /api/v1/help/cli` | None | Live introspected Click CLI commands, flags, examples, and troubleshooting catalog |
 | `GET /api/v1/about` | None | Verified package metadata (`version`, `license`, `git_commit`, developer links, GitHub docs URLs) |
 | `GET /api/v1/docs/{doc_id}` | Path: `doc_id` | Read cataloged repository documentation markdown content (`DOC_CATALOG` allowlist) |
+
+### Response & Error Envelopes
+
+Successful API calls return HTTP `200` (or `201` on creation / `204` on preflight) with UTF-8 JSON payloads. Rejections use a structured error envelope:
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Cross-origin request rejected for security."
+  }
+}
+```
+
+Example `POST /api/v1/check` response:
+
+```json
+{
+  "passed": false,
+  "active_count": 1,
+  "suppressed_count": 0,
+  "violations": [
+    {
+      "id": "f4a9c2b1...",
+      "rule_name": "Clean Layered Architecture",
+      "contract_type": "layers",
+      "severity": "error",
+      "importer": "ecommerce.domain",
+      "imported": "ecommerce.web",
+      "message": "Module 'ecommerce.domain' cannot import upward layer 'ecommerce.web'.",
+      "is_suppressed": false
+    }
+  ]
+}
+```

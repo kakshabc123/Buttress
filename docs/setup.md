@@ -131,7 +131,28 @@ Once Buttress is installed in the test environment, the `pytest11` plugin entry 
 pytest --buttress-impact --buttress-base HEAD~1
 ```
 
-## 6. Launching and Using the Local Web UI
+## 6. Monorepo & Multi-Package Workspace Setup
+
+For monorepos organizing services or internal libraries across distinct directories, declare explicit `[[workspaces]]` entries alongside global `source_roots` in `buttress.toml`:
+
+```toml
+source_roots = ["packages/core/src", "packages/billing/src"]
+project_packages = ["core_kernel", "billing_service"]
+
+[[workspaces]]
+name = "core"
+path = "packages/core"
+packages = ["core_kernel"]
+source_roots = ["src"]
+
+[[workspaces]]
+name = "billing"
+path = "packages/billing"
+packages = ["billing_service"]
+source_roots = ["src"]
+```
+
+## 7. Launching and Using the Local Web UI
 
 Start the local server bound strictly to loopback (`127.0.0.1`):
 
@@ -147,7 +168,7 @@ Useful launch flags:
 
 Only loopback interfaces (`127.0.0.1`, `localhost`, `::1`) are allowed for `--host`.
 
-## 7. Next Steps
+## 8. Next Steps
 
 - Understand environment constraints in [requirements.md](requirements.md).
 - Configure architectural rules in [contracts.md](contracts.md).
