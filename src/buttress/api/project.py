@@ -5,9 +5,10 @@ Adheres strictly to API.md Section 5.
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Optional, Sequence, cast
 
 from buttress.analysis.manifest_parser import ManifestParser
 from buttress.analysis.scanner import ScanResult
@@ -495,6 +496,281 @@ class Project:
             include_dev=include_dev,
             strict_conditional=strict_conditional,
         )
+
+    _ENV_OVERRIDE_MAP = {
+        "strict": "BUTTRESS_STRICT",
+        "include_type_checking": "BUTTRESS_INCLUDE_TYPE_CHECKING",
+        "treat_warnings_as_errors": "BUTTRESS_TREAT_WARNINGS_AS_ERRORS",
+        "cache_dir": "BUTTRESS_CACHE_DIR",
+    }
+
+    _EDITABLE_SETTING_KEYS = {
+        "source_roots",
+        "project_packages",
+        "exclude_patterns",
+        "include_type_checking",
+        "include_external",
+        "strict",
+        "treat_warnings_as_errors",
+        "cache_dir",
+        "baseline_file",
+        "includes",
+        "plugins",
+    }
+
+    _RESCAN_REQUIRED_KEYS = {
+        "source_roots",
+        "project_packages",
+        "exclude_patterns",
+        "include_type_checking",
+        "include_external",
+        "plugins",
+        "includes",
+    }
+
+    def _active_env_overrides(self) -> dict[str, dict[str, Any]]:
+        overrides: dict[str, dict[str, Any]] = {}
+        for key, env_name in self._ENV_OVERRIDE_MAP.items():
+            if env_name in os.environ:
+                raw_val = os.environ[env_name]
+                effective: Any = raw_val if key == "cache_dir" else raw_val.lower() in ("1", "true", "yes")
+                overrides[key] = {"env_var": env_name, "value": effective}
+        return overrides
+
+    def _safe_project_subpath(self, rel_or_abs: str, field_name: str) -> Path:
+        raw = Path(rel_or_abs)
+        resolved = raw.resolve() if raw.is_absolute() else (self.root / raw).resolve()
+        try:
+            resolved.relative_to(self.root)
+        except ValueError as exc:
+            from buttress.domain.exceptions import ConfigurationError
+
+            raise ConfigurationError(
+                f"Setting '{field_name}' path '{rel_or_abs}' must stay within project root '{self.root}'.",
+                resource=str(rel_or_abs),
+                remediation="Use a relative path inside the project repository.",
+            ) from exc
+        return resolved
+
+    def get_settings_payload(self) -> dict[str, Any]:
+        """Return effective settings, TOML persisted values, env overrides, and read-only metadata."""
+        from buttress.configuration.loader import extract_buttress_section, load_raw_toml
+
+        cfg_file = self.config_path or (self.root / "buttress.toml")
+        config_exists = cfg_file.is_file()
+        raw_section: dict[str, Any] = {}
+        if config_exists:
+            try:
+                raw_data = load_raw_toml(cfg_file)
+                raw_section = extract_buttress_section(raw_data, cfg_file)
+            except Exception:
+                raw_section = {}
+
+        persisted_values = {
+            "source_roots": list(raw_section.get("source_roots", [])) if isinstance(raw_section.get("source_roots"), list) else [],
+            "project_packages": list(raw_section.get("project_packages", [])) if isinstance(raw_section.get("project_packages"), list) else [],
+            "exclude_patterns": list(raw_section.get("exclude_patterns", self.config.exclude_patterns)),
+            "include_type_checking": bool(raw_section.get("include_type_checking", True)),
+            "include_external": bool(raw_section.get("include_external", False)),
+            "strict": bool(raw_section.get("strict", True)),
+            "treat_warnings_as_errors": bool(raw_section.get("treat_warnings_as_errors", False)),
+            "cache_dir": raw_section.get("cache_dir"),
+            "baseline_file": raw_section.get("baseline_file"),
+            "includes": list(raw_section.get("includes", [])),
+            "plugins": list(raw_section.get("plugins", [])),
+        }
+
+        return {
+            "config_file": str(cfg_file),
+            "config_format": "pyproject.toml" if cfg_file.name == "pyproject.toml" else "buttress.toml",
+            "config_exists": config_exists,
+            "env_overrides": self._active_env_overrides(),
+            "values": {
+                "source_roots": list(self.config.source_roots),
+                "project_packages": list(self.config.project_packages),
+                "exclude_patterns": list(self.config.exclude_patterns),
+                "include_type_checking": bool(self.config.include_type_checking),
+                "include_external": bool(self.config.include_external),
+                "strict": bool(self.config.strict),
+                "treat_warnings_as_errors": bool(self.config.treat_warnings_as_errors),
+                "cache_dir": self.config.cache_dir,
+                "baseline_file": self.config.baseline_file,
+                "includes": list(self.config.includes),
+                "plugins": list(self.config.plugins),
+            },
+            "persisted_values": persisted_values,
+            "readonly": {
+                "project_name": self.name,
+                "project_root": str(self.root),
+                "source_roots_auto_discovered": not bool(raw_section.get("source_roots")),
+                "packages_auto_discovered": not bool(raw_section.get("project_packages")),
+                "cache_enabled": True,
+                "contracts_count": len(self.config.contracts or []),
+                "modules_count": len(self.config.modules or []),
+                "profiles": sorted(list((self.config.profiles or {}).keys())),
+                "analysis_engine": "AST + LibCST + Tarjan SCC",
+                "remediation_backup_dir": ".buttress/backups",
+                "remediation_history_file": ".buttress/remediation_history.json",
+            },
+        }
+
+    def update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
+        """Validate and persist editable Buttress configuration settings cleanly to TOML."""
+        from buttress.configuration.loader import (
+            apply_env_overrides,
+            extract_buttress_section,
+            load_config,
+            load_raw_toml,
+        )
+        from buttress.configuration.validator import validate_configuration_semantics
+        from buttress.configuration.writer import (
+            atomic_update_toml_preserving_comments,
+            patch_toml_keys_preserving_comments,
+        )
+        from buttress.contracts.registry import ContractRegistry
+        from buttress.domain.exceptions import ConfigurationError
+
+        if not isinstance(updates, dict) or len(updates) == 0:
+            raise ConfigurationError("At least one editable configuration setting must be provided.")
+
+        unknown_or_ro = [k for k in updates.keys() if k not in self._EDITABLE_SETTING_KEYS]
+        if unknown_or_ro:
+            raise ConfigurationError(
+                f"Setting(s) {unknown_or_ro} are read-only or unsupported and cannot be modified here."
+            )
+
+        with self._lock:
+            env_overrides = self._active_env_overrides()
+            current_snapshot = self.get_settings_payload()
+            current_vals = current_snapshot["values"]
+
+            normalized: dict[str, Any] = {}
+            bool_keys = {"strict", "include_type_checking", "include_external", "treat_warnings_as_errors"}
+            list_keys = {"source_roots", "project_packages", "exclude_patterns", "includes", "plugins"}
+            opt_str_keys = {"cache_dir", "baseline_file"}
+
+            for key, raw_val in updates.items():
+                if key in bool_keys:
+                    if not isinstance(raw_val, bool):
+                        raise ConfigurationError(f"Setting '{key}' must be a boolean true/false value.")
+                    if key in env_overrides and raw_val != env_overrides[key]["value"]:
+                        env_name = env_overrides[key]["env_var"]
+                        raise ConfigurationError(
+                            f"Setting '{key}' is currently overridden by environment variable '{env_name}'."
+                        )
+                    normalized[key] = raw_val
+                elif key in list_keys:
+                    if not isinstance(raw_val, list) or not all(isinstance(item, str) for item in raw_val):
+                        raise ConfigurationError(f"Setting '{key}' must be a list of strings.")
+                    cleaned = [item.strip() for item in raw_val if item.strip()]
+                    if key == "source_roots":
+                        for root_entry in cleaned:
+                            resolved_dir = self._safe_project_subpath(root_entry, "source_roots")
+                            if not resolved_dir.is_dir():
+                                raise ConfigurationError(
+                                    f"Source root directory '{root_entry}' does not exist under project root."
+                                )
+                    elif key == "includes":
+                        for inc_entry in cleaned:
+                            resolved_inc = self._safe_project_subpath(inc_entry, "includes")
+                            if not resolved_inc.is_file():
+                                raise ConfigurationError(
+                                    f"Included configuration file '{inc_entry}' does not exist."
+                                )
+                    normalized[key] = cleaned
+                elif key in opt_str_keys:
+                    if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+                        cleaned_str: Optional[str] = None
+                    elif isinstance(raw_val, str):
+                        cleaned_str = raw_val.strip()
+                        self._safe_project_subpath(cleaned_str, key)
+                    else:
+                        raise ConfigurationError(f"Setting '{key}' must be a string path or null.")
+                    if key in env_overrides and cleaned_str != env_overrides[key]["value"]:
+                        env_name = env_overrides[key]["env_var"]
+                        raise ConfigurationError(
+                            f"Setting '{key}' is currently overridden by environment variable '{env_name}'."
+                        )
+                    normalized[key] = cleaned_str
+
+            # Determine which keys actually changed relative to current effective values
+            changed_keys = {k for k, v in normalized.items() if current_vals.get(k) != v}
+            rescan_required = any(k in self._RESCAN_REQUIRED_KEYS for k in changed_keys)
+
+            cfg_file = self.config_path or (self.root / "buttress.toml")
+            is_pyproject = cfg_file.name == "pyproject.toml"
+            original_text = cfg_file.read_text(encoding="utf-8") if cfg_file.is_file() else ""
+
+            # Validate patched TOML before persisting to disk
+            import sys
+            if sys.version_info >= (3, 11):
+                import tomllib
+            else:
+                import tomli as tomllib
+
+            patched_text = patch_toml_keys_preserving_comments(
+                original_text,
+                normalized,
+                is_pyproject=is_pyproject,
+            )
+            parsed_toml = cast(dict[str, Any], tomllib.loads(patched_text) if patched_text.strip() else {})
+            section_dict = extract_buttress_section(parsed_toml, cfg_file) if (is_pyproject and parsed_toml) else parsed_toml
+            # Simulate includes/profiles resolution cleanly
+            merged_sim = dict(section_dict)
+            if "includes" in normalized and cfg_file.parent.is_dir():
+                for inc_str in normalized["includes"]:
+                    inc_p = (cfg_file.parent / inc_str).resolve()
+                    if inc_p.resolve() == cfg_file.resolve():
+                        raise ConfigurationError(f"Configuration file cannot include itself: '{inc_str}'.")
+                    load_raw_toml(inc_p)
+            merged_sim = apply_env_overrides(merged_sim)
+            candidate_cfg = ButtressConfig(**merged_sim)
+
+            test_registry = ContractRegistry(discover_entrypoints=True)
+            if candidate_cfg.plugins:
+                from buttress.plugins.loader import PluginLoader
+                loader = PluginLoader(registry=test_registry, project_root=self.root)
+                loader.load_all(candidate_cfg.plugins)
+
+            validate_configuration_semantics(candidate_cfg, config_path=cfg_file, registry=test_registry)
+
+            # Persist atomically preserving comments and unrelated TOML sections
+            atomic_update_toml_preserving_comments(cfg_file, normalized)
+
+            # Reload active runtime project config cleanly
+            self.config_path = cfg_file
+            reloaded_cfg = load_config(cfg_file)
+            if not reloaded_cfg.source_roots:
+                ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
+                reloaded_cfg, cfg_file = resolve_project_configuration(ctx)
+            elif not reloaded_cfg.project_packages:
+                from buttress.configuration.discovery import discover_project_packages
+
+                s_paths = [self.root / r if r != "." else self.root for r in reloaded_cfg.source_roots]
+                reloaded_cfg.project_packages = discover_project_packages(s_paths)
+
+            self.config = reloaded_cfg
+            self.config_path = cfg_file
+
+            if "plugins" in changed_keys:
+                self._contract_service = ContractService()
+                self._remediation_service = RemediationService(project_root=self.root)
+                if self.config.plugins:
+                    self._contract_service.load_plugins(
+                        self.config.plugins,
+                        project_root=self.root,
+                        remediation_registry=self._remediation_service.registry,
+                    )
+
+            if rescan_required:
+                self._cached_scan = None
+
+            return {
+                "status": "saved",
+                "rescan_required": rescan_required,
+                "changed_keys": sorted(list(changed_keys)),
+                "settings": self.get_settings_payload(),
+            }
 
 
 

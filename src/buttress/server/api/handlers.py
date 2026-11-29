@@ -6,12 +6,13 @@ import json
 from typing import Any
 
 from buttress.api.project import Project
-from buttress.domain.exceptions import ConfigurationError
+from buttress.domain.exceptions import ButtressError, ConfigurationError, PluginError
 from buttress.remediation.transaction import (
     RemediationTransactionError,
     RollbackConflictError,
     StaleFileError,
 )
+from buttress.server.api.metadata import get_about_metadata, get_cli_reference, read_local_doc
 from buttress.server.router import (
     Request,
     Response,
@@ -774,4 +775,64 @@ def register_api_routes(router: Router, project: Project) -> None:
             return error_response(f"Rollback failed: {exc}", status_code=400, code="ROLLBACK_FAILED")
         except Exception as exc:
             return error_response(f"Rollback failed: {exc}", status_code=500)
+
+    # ==========================================
+    # Settings, Help & About Endpoints
+    # ==========================================
+
+    @router.get("/api/v1/settings")
+    def get_settings(req: Request) -> Response:
+        """Return editable settings, raw TOML values, env overrides, and read-only metadata."""
+        try:
+            return json_response(project.get_settings_payload())
+        except Exception as exc:
+            return error_response(f"Failed to load settings: {exc}", status_code=500)
+
+    @router.put("/api/v1/settings")
+    def put_settings(req: Request) -> Response:
+        """Validate and persist editable Buttress configuration values cleanly to TOML."""
+        try:
+            try:
+                body = req.json()
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                return error_response(f"Invalid JSON request body: {exc}", status_code=400, code="BAD_REQUEST")
+            if not isinstance(body, dict):
+                return error_response("Request body must be a JSON object.", status_code=400, code="BAD_REQUEST")
+
+            result = project.update_settings(body)
+            return json_response(result, status_code=200)
+        except (ConfigurationError, PluginError, ValueError) as exc:
+            return error_response(str(exc), status_code=400, code=getattr(exc, "error_code", "CFG_INVALID"))
+        except ButtressError as exc:
+            return error_response(exc.message, status_code=400, code=exc.error_code)
+        except Exception as exc:
+            return error_response(f"Failed to save settings: {exc}", status_code=500)
+
+    @router.get("/api/v1/help/cli")
+    def get_help_cli(req: Request) -> Response:
+        """Return dynamic CLI command reference introspected from the live Click registry."""
+        try:
+            return json_response(get_cli_reference())
+        except Exception as exc:
+            return error_response(f"Failed to introspect CLI reference: {exc}", status_code=500)
+
+    @router.get("/api/v1/about")
+    def get_about(req: Request) -> Response:
+        """Return verified product, version, docs, and developer metadata."""
+        try:
+            return json_response(get_about_metadata(project_root=project.root))
+        except Exception as exc:
+            return error_response(f"Failed to load application metadata: {exc}", status_code=500)
+
+    @router.get("/api/v1/docs/{doc_id}")
+    def get_local_doc(req: Request) -> Response:
+        """Return markdown content of a repository documentation file if available locally."""
+        try:
+            doc_id = req.path_params.get("doc_id", "")
+            doc_payload = read_local_doc(doc_id)
+            if not doc_payload:
+                return error_response(f"Documentation '{doc_id}' not found locally.", status_code=404, code="NOT_FOUND")
+            return json_response(doc_payload)
+        except Exception as exc:
+            return error_response(f"Failed to read documentation: {exc}", status_code=500)
 

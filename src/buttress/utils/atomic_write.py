@@ -103,6 +103,20 @@ def interprocess_file_lock(
                 pass
 
 
+@contextmanager
+def locked_file_transaction(
+    file_path: Path,
+    *,
+    timeout: float = 15.0,
+) -> Generator[None, None, None]:
+    """Acquire both in-process thread lock and OS-level interprocess lock for a file."""
+    target = file_path.resolve()
+    lock_path = target.with_suffix(target.suffix + ".lock")
+    with _get_path_lock(target):
+        with interprocess_file_lock(lock_path, timeout=timeout):
+            yield
+
+
 def update_toml_transaction(
     config_path: Path,
     modifier: Callable[[dict[str, Any]], None],

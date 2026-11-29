@@ -413,10 +413,103 @@ class TestBrowserAuditAndInteractionMatrix:
             href = export_links.nth(i).get_attribute("href")
             assert href is not None and "/api/v1/reports/export?format=" in href
 
-        # 7. Settings sub-tabs
+        # 7. Settings 7 sub-tabs
         page.evaluate("window.location.hash = '#settings'")
         page.wait_for_timeout(300)
         page.click("[data-set-tab='analysis']")
-        assert "CONFIGURATION PRECEDENCE HIERARCHY" in page.locator("#settings-panel-host").inner_text().upper()
+        assert "STATIC ANALYSIS" in page.locator("#settings-panel-host").inner_text().upper()
+
+        context.close()
+
+    def test_09_settings_editing_help_and_about_workflows(
+        self, audit_project: tuple[ButtressServer, str, Path], browser: Browser
+    ) -> None:
+        """Verify live Settings editing, discard, validation preservation, Help CLI/copy, and About metadata."""
+        _, url, root = audit_project
+        context = browser.new_context(
+            viewport={"width": 1440, "height": 900},
+            permissions=["clipboard-read", "clipboard-write"],
+        )
+        page = context.new_page()
+        page.goto(f"{url}#settings", wait_until="networkidle")
+
+        # 1. Verify all 7 Settings nav tabs exist
+        nav_tabs = page.locator(".settings-tab-btn")
+        assert nav_tabs.count() == 7
+
+        # 2. Verify Project read-only values vs editable inputs + Discard flow
+        assert root.name in page.locator("#settings-panel-host").inner_text()
+        cache_input = page.locator("#set-cache-dir")
+        cache_input.fill(".buttress/temp_cache")
+        cache_input.dispatch_event("input")
+        assert page.locator("#settings-unsaved-bar").is_visible()
+        page.click("#btn-settings-discard")
+        assert not page.locator("#settings-unsaved-bar").is_visible()
+        assert page.locator("#set-cache-dir").input_value() == ""
+
+        # 3. Modify boolean & string settings, save, reload, and verify persistence
+        page.click("[data-set-tab='analysis']")
+        page.uncheck("#set-strict")
+        page.check("#set-include-ext")
+        page.click("[data-set-tab='project']")
+        page.fill("#set-cache-dir", ".buttress/cache_e2e")
+        page.locator("#set-cache-dir").dispatch_event("input")
+        assert page.locator("#settings-unsaved-bar").is_visible()
+
+        page.click("#btn-settings-save")
+        page.wait_for_selector("#settings-rescan-banner", state="visible")
+
+        # Reload browser page to confirm TOML durability
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#set-cache-dir", state="visible")
+        assert page.locator("#set-cache-dir").input_value() == ".buttress/cache_e2e"
+        page.click("[data-set-tab='analysis']")
+        assert not page.is_checked("#set-strict")
+        assert page.is_checked("#set-include-ext")
+
+        # 4. Verify backend validation rejection preserves user input without losing edits
+        page.click("[data-set-tab='project']")
+        page.fill("#set-source-roots", "nonexistent_source_root_xyz")
+        page.locator("#set-source-roots").dispatch_event("input")
+        page.click("#btn-settings-save")
+        page.wait_for_selector("#settings-error-banner", state="visible")
+        assert "does not exist" in page.locator("#settings-error-banner").inner_text()
+        assert page.locator("#set-source-roots").input_value() == "nonexistent_source_root_xyz"
+        page.click("#btn-settings-discard")
+
+        # Restore defaults cleanly for subsequent inspection
+        page.click("[data-set-tab='analysis']")
+        page.check("#set-strict")
+        page.uncheck("#set-include-ext")
+        page.click("[data-set-tab='project']")
+        page.fill("#set-cache-dir", "")
+        page.locator("#set-cache-dir").dispatch_event("input")
+        page.click("#btn-settings-save")
+        page.wait_for_timeout(300)
+
+        # 5. Help section: CLI command search, copy example, Troubleshooting, Docs
+        page.click("[data-set-tab='help']")
+        page.wait_for_selector("#help-cli-search", state="visible")
+        page.fill("#help-cli-search", "check")
+        assert page.locator("[data-cli-cmd='buttress check']").is_visible()
+        page.locator("[data-cli-cmd='buttress check'] .btn-copy-cli").click()
+
+        page.click("[data-help-tab='troubleshoot']")
+        assert "CFG_MISSING" in page.locator("#help-ts-list").inner_text()
+        page.click("[data-help-tab='docs']")
+        if page.locator(".btn-read-local-doc").count() > 0:
+            page.locator(".btn-read-local-doc").first.click()
+            page.wait_for_selector("#help-doc-reader", state="visible")
+
+        # 6. About section: verified version, repo, and developer metadata
+        page.click("[data-set-tab='about']")
+        page.wait_for_selector(".about-brand-header", state="visible")
+        about_text = page.locator("#settings-panel-host").inner_text()
+        assert "0.2.0a1" in about_text
+        assert "viraj ravani" in about_text
+        assert "ravaniviraj@gmail.com" in about_text
+        assert page.locator("a[href='mailto:ravaniviraj@gmail.com']").count() == 1
+        assert page.locator("a[href='https://github.com/v3ravani']").count() == 1
+        assert "linkedin" not in about_text.lower()
 
         context.close()

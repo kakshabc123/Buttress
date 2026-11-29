@@ -18,7 +18,10 @@ async function request(method, path, body = undefined, expectText = false) {
     let msg = `HTTP ${res.status} (${res.statusText})`;
     try {
       const errData = await res.json();
-      msg = errData.message || errData.error || msg;
+      msg =
+        (errData.error && typeof errData.error === "object" ? errData.error.message : errData.error) ||
+        errData.message ||
+        msg;
     } catch (_ignore) {
       try {
         const textErr = await res.text();
@@ -105,4 +108,11 @@ export const API = {
   createBaseline: () => request("POST", "/api/v1/baseline"),
   getBaselineDiff: () => request("GET", "/api/v1/baseline/diff"),
   exportReport: (format = "json") => request("GET", `/api/v1/reports/export?format=${encodeURIComponent(format)}`, undefined, format !== "json"),
+
+  // Settings, Help & About
+  getSettings: () => request("GET", "/api/v1/settings"),
+  updateSettings: (payload) => request("PUT", "/api/v1/settings", payload),
+  getHelpCli: () => request("GET", "/api/v1/help/cli"),
+  getAbout: () => request("GET", "/api/v1/about"),
+  getLocalDoc: (docId) => request("GET", `/api/v1/docs/${encodeURIComponent(docId)}`),
 };

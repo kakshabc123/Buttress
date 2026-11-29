@@ -51,6 +51,10 @@ table {
   width: 100%;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 code, pre, .mono {
   font-family: var(--font-mono);
 }
