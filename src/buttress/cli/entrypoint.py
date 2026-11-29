@@ -97,7 +97,7 @@ def _reorder_global_args(args: Optional[Sequence[str]]) -> Optional[list[str]]:
     if not args:
         return list(args)
 
-    global_options_with_value = {"--root", "-r", "--config", "--cache-dir"}
+    global_options_with_value = {"--root", "-r", "--config", "-c", "--cache-dir"}
     global_flags = {"--verbose", "-v", "--quiet", "-q", "--no-cache"}
 
     extracted: list[str] = []
@@ -209,7 +209,7 @@ class ButtressCLI(click.Group):
     "-c",
     "--config",
     "config_path",
-    type=click.Path(exists=True, file_okay=True, dir_okay=False, path_type=Path),
+    type=click.Path(file_okay=True, dir_okay=False, path_type=Path),
     help="Path to buttress.toml or pyproject.toml configuration file.",
 )
 @click.option(
@@ -260,11 +260,17 @@ def cli(
 ) -> None:
     """Buttress — Enterprise-grade Python architecture analysis and enforcement."""
     resolved_root = project_root.resolve()
-    resolved_config = config_path.resolve() if config_path else None
+    if config_path is None:
+        resolved_config = None
+    elif config_path.is_absolute():
+        resolved_config = config_path
+    else:
+        resolved_config = config_path.resolve() if config_path.exists() else (resolved_root / config_path).resolve()
     app_context = ApplicationContext(
         project_root=resolved_root,
         config_path=resolved_config,
         cache_dir=cache_dir or (resolved_root / ".buttress" / "cache"),
+        cache_dir_explicit=cache_dir is not None,
         cache_enabled=not no_cache,
         verbose=verbose,
         quiet=quiet,

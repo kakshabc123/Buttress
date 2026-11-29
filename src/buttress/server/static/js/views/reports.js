@@ -66,13 +66,15 @@ export async function renderReports(container, { isStale }) {
   `;
 
   let currentOutput = "";
+  let requestSeq = 0;
 
   async function loadPreview(fmt) {
+    const mySeq = ++requestSeq;
     const pre = document.getElementById("report-preview-code");
     const title = document.getElementById("rep-preview-title");
     const meta = FORMATS.find((f) => f.id === fmt) || FORMATS[0];
-    title.textContent = `Live Output Preview (${meta.label})`;
-    pre.textContent = "Generating report output…";
+    if (title) title.textContent = `Live Output Preview (${meta.label})`;
+    if (pre) pre.textContent = "Generating report output…";
 
     container.querySelectorAll("tr[data-fmt-row]").forEach((row) => {
       row.classList.toggle("row-selected", row.getAttribute("data-fmt-row") === fmt);
@@ -80,20 +82,16 @@ export async function renderReports(container, { isStale }) {
 
     try {
       const payload = await API.exportReport(fmt);
-      if (isStale()) return;
+      if (isStale() || mySeq !== requestSeq) return;
       currentOutput = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
-      pre.textContent = currentOutput;
+      if (pre) pre.textContent = currentOutput;
     } catch (err) {
-      pre.textContent = `Error exporting ${fmt}: ${err.message}`;
+      if (isStale() || mySeq !== requestSeq) return;
+      if (pre) pre.textContent = `Error exporting ${fmt}: ${err.message}`;
     }
   }
 
-  const project = await store.ensureProject();
-  if (!isStale() && project) {
-    document.getElementById("rep-summary-meta").textContent =
-      `${project.total_modules} modules · ${project.total_edges} edges · ${project.total_contracts} contracts`;
-  }
-
+  // Attach interactive listeners before awaiting async fetches so fast clicks never drop
   container.querySelectorAll(".btn-preview-report").forEach((btn) => {
     btn.addEventListener("click", () => loadPreview(btn.getAttribute("data-fmt")));
   });
@@ -102,5 +100,14 @@ export async function renderReports(container, { isStale }) {
     if (currentOutput) copyToClipboard(currentOutput, "Report output copied");
   });
 
-  await loadPreview("json");
+  const [project] = await Promise.all([
+    store.ensureProject(),
+    loadPreview("json"),
+  ]);
+  if (!isStale() && project) {
+    const metaEl = document.getElementById("rep-summary-meta");
+    if (metaEl) {
+      metaEl.textContent = `${project.total_modules} modules · ${project.total_edges} edges · ${project.total_contracts} contracts`;
+    }
+  }
 }

@@ -921,3 +921,41 @@ class TestPrePyPIReleaseAuditFixes:
         SyncService().apply_sync(cfg_sync, {"pkg.added": ["pkg.shared"]})
         txt = cfg_sync.read_text(encoding="utf-8")
         assert "pkg.existing" in txt and "pkg.added" in txt
+
+    def test_utility_module_policy_missing_config_exit_3_and_configured_cache_dir(self, cli_runner: CliRunner, tmp_path: Path) -> None:
+        from buttress.contracts.module_policy import ModulePolicyContract
+        from buttress.domain.graph import DependencyGraph
+        from buttress.domain.import_statement import ImportKind, ImportStatement
+        from buttress.domain.module import SourceLocation
+
+        # 1. is_utility allows implicit imports unless cannot_depend_on explicitly forbids
+        stmts = [
+            ImportStatement("app.orders", "app.utils", SourceLocation(Path("o.py"), 1, 0), ImportKind.DIRECT),
+            ImportStatement("app.blocked", "app.utils", SourceLocation(Path("b.py"), 1, 0), ImportKind.DIRECT),
+        ]
+        graph = DependencyGraph.from_import_statements(stmts)
+        mp = ModulePolicyContract(
+            policies=[
+                {"path": "app.utils", "depends_on": [], "is_utility": True},
+                {"path": "app.orders", "depends_on": []},
+                {"path": "app.blocked", "depends_on": [], "cannot_depend_on": ["app.utils"]},
+            ]
+        )
+        res = mp.evaluate(graph)
+        assert [f.import_chain[0] for f in res.findings] == ["app.blocked"]
+
+        # 2. Missing explicit -c config exits with code 3 (ConfigurationError), and -c works after subcommand
+        app = tmp_path / "app"
+        (app / "src" / "pkg").mkdir(parents=True)
+        (app / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        r_missing = cli_runner.invoke(cli, ["-r", str(app), "-c", "nonexistent.toml", "check"])
+        assert r_missing.exit_code == 3
+
+        custom_cfg = app / "custom.toml"
+        custom_cfg.write_text('source_roots = ["src"]\nproject_packages = ["pkg"]\ncache_dir = ".custom_cache"\n', encoding="utf-8")
+        r_scan = cli_runner.invoke(cli, ["scan", "-r", str(app), "-c", str(custom_cfg)])
+        assert r_scan.exit_code == 0
+        assert (app / ".custom_cache" / "metadata.sqlite3").is_file()
+        r_cache = cli_runner.invoke(cli, ["-r", str(app), "-c", str(custom_cfg), "cache", "status"])
+        collapsed_output = "".join(r_cache.output.split()).replace("│", "")
+        assert r_cache.exit_code == 0 and ".custom_cache" in collapsed_output

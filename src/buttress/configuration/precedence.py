@@ -81,5 +81,13 @@ def resolve_project_configuration(
         # Ignore non-configuration domain discovery errors (e.g. unreadable paths)
         pass
 
+    # Apply configured cache_dir when CLI --cache-dir was not explicitly supplied
+    raw_cache_dir = config.cache_dir
+    if not getattr(context, "cache_dir_explicit", False) and raw_cache_dir:
+        cfg_cache = Path(raw_cache_dir)
+        if not cfg_cache.is_absolute():
+            cfg_cache = context.project_root / cfg_cache
+        context.cache_dir = cfg_cache
+
     return config, config_file
 

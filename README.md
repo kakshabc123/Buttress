@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/buttress/"><img src="https://img.shields.io/pypi/v/buttress?color=18181b&style=flat-square" alt="PyPI" /></a>
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-18181b?style=flat-square&logo=python&logoColor=white" alt="Python >=3.10" />
   <img src="https://img.shields.io/badge/version-0.2.0a1-18181b?style=flat-square" alt="Version 0.2.0a1" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-18181b?style=flat-square" alt="License Apache-2.0" />
@@ -58,15 +59,19 @@
 Requires **Python `>= 3.10`**.
 
 ```bash
-# Using pip
-pip install -e .
+# Install from PyPI
+pip install buttress
+
+# Or isolate globally as a CLI tool with uv
+uv tool install buttress
 
 # Optional extras
-pip install -e ".[test]"   # pytest + coverage
-pip install -e ".[dev]"    # pytest, mypy, ruff, playwright
+pip install "buttress[test]"   # pytest + coverage + networkx test helpers
+pip install "buttress[e2e]"    # playwright browser automation
+pip install "buttress[dev]"    # full contributor toolchain (test, e2e, mypy, ruff)
 ```
 
-Or with `uv`:
+Or install from source for local development:
 
 ```bash
 git clone https://github.com/v3ravani/buttress.git
@@ -204,6 +209,7 @@ In GitHub Actions, run `buttress check` and export SARIF via `buttress check -f 
 | [Testing Guide](docs/testing.md) | Unit tests, `mypy --strict`, `ruff`, benchmarks, and Playwright E2E |
 | [Security Model](docs/security.md) | Loopback isolation, Host/Origin/CSP checks, sandboxing, and VCS safety |
 | [Troubleshooting](docs/troubleshooting.md) | Error codes (`CFG_*`, `RES_*`, `SEC_*`, `VCS_*`, `REM_*`) and fixes |
+| [Contributing Guide](CONTRIBUTING.md) | Development workflow, verification checklist, and AI contribution rules |
 
 ---
 

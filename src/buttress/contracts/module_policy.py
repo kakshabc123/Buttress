@@ -161,8 +161,10 @@ class ModulePolicyContract(BaseContract):
                                 )
                             )
 
-                    # 3. Check depends_on (allowed dependencies)
-                    if not policy.allows_dependency(tgt_node):
+                    # 3. Check depends_on (utility targets may be imported without explicit declaration unless forbidden)
+                    target_policy = self._find_matching_policy(tgt_node)
+                    is_target_utility = bool(target_policy and target_policy.is_utility)
+                    if not is_target_utility and not policy.allows_dependency(tgt_node):
                         fp = compute_finding_fingerprint(
                             rule_name=self.name,
                             contract_type=self.contract_type,
@@ -186,8 +188,7 @@ class ModulePolicyContract(BaseContract):
                             )
                         )
 
-                    # 3. Check target module's visibility constraints
-                    target_policy = self._find_matching_policy(tgt_node)
+                    # 4. Check target module's visibility constraints
                     if target_policy and not target_policy.allows_dependent(src_node):
                         fp = compute_finding_fingerprint(
                             rule_name=self.name,

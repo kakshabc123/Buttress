@@ -10,9 +10,21 @@ from rich.console import Console
 from rich.table import Table
 
 from buttress.application.context import ApplicationContext
+from buttress.configuration.precedence import resolve_project_configuration
+from buttress.domain.exceptions import ConfigurationError
 from buttress.infrastructure.cache.manager import CacheManager
 
 console = Console()
+
+
+def _resolve_cache_dir(ctx: ApplicationContext) -> None:
+    """Resolve config-specified cache_dir when --cache-dir was not passed explicitly."""
+    if getattr(ctx, "cache_dir_explicit", False):
+        return
+    try:
+        resolve_project_configuration(ctx)
+    except ConfigurationError:
+        pass
 
 
 @click.group(name="cache")
@@ -25,6 +37,7 @@ def cache_group() -> None:
 @click.pass_obj
 def cache_status(ctx: ApplicationContext) -> None:
     """Display cache location, entry counts, and disk space usage."""
+    _resolve_cache_dir(ctx)
     cache_dir = ctx.cache_dir
     console.print("\n[bold cyan]Buttress Analysis Cache Status[/bold cyan]\n")
 
@@ -41,7 +54,7 @@ def cache_status(ctx: ApplicationContext) -> None:
 
     table = Table(header_style="bold cyan")
     table.add_column("Property", style="yellow")
-    table.add_column("Value")
+    table.add_column("Value", overflow="fold")
 
     table.add_row("Cache Directory", str(cache_dir))
     table.add_row("Cached Source Files (SQLite)", str(stats.get("file_count", 0)))
@@ -65,6 +78,7 @@ def cache_status(ctx: ApplicationContext) -> None:
 @click.pass_obj
 def cache_clear(ctx: ApplicationContext, clear_all: bool) -> None:
     """Safely purge cached analysis artifacts."""
+    _resolve_cache_dir(ctx)
     cache_dir = ctx.cache_dir
     if cache_dir.exists():
         try:
@@ -81,6 +95,7 @@ def cache_clear(ctx: ApplicationContext, clear_all: bool) -> None:
 @click.pass_obj
 def cache_verify(ctx: ApplicationContext) -> None:
     """Check cache file integrity, directory permissions, and SQLite database consistency."""
+    _resolve_cache_dir(ctx)
     cache_dir = ctx.cache_dir
     console.print(f"\n[bold cyan]Verifying Cache Integrity: {cache_dir}[/bold cyan]\n")
 

@@ -41,7 +41,10 @@ source .venv/bin/activate
 Install the package depending on your use case:
 
 ```bash
-# 1. Core runtime (CLI, SDK, Static Analyzer, Auto-Remediation, Web UI):
+# 1. Core runtime from PyPI (CLI, SDK, Static Analyzer, Auto-Remediation, Web UI):
+pip install buttress
+
+# 2. Or editable install from a local git clone:
 pip install -e .
 
 # 2. Core + Test runner extras (pytest, pytest-cov):
