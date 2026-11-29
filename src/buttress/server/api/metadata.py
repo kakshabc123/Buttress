@@ -299,7 +299,7 @@ def get_about_metadata(project_root: Optional[Path] = None) -> dict[str, Any]:
     pkg_root = _find_package_root()
     author_name: Optional[str] = None
     author_email: Optional[str] = None
-    description = "Enterprise-grade Python architecture analysis and enforcement"
+    description = "Python architecture governance, dependency graph analysis, and LibCST auto-remediation."
     requires_python = ">=3.10"
     license_name = "Apache-2.0"
 
