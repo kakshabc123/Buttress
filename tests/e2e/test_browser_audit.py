@@ -511,10 +511,10 @@ class TestBrowserAuditAndInteractionMatrix:
         page.click("[data-help-tab='docs']")
         assert page.locator(".btn-read-local-doc").count() == 0
         gh_links = page.locator(".btn-github-doc")
-        assert gh_links.count() == 14
+        assert gh_links.count() == 13
         for idx in range(gh_links.count()):
             href = gh_links.nth(idx).get_attribute("href") or ""
-            assert href.startswith("https://github.com/v3ravani/buttress/blob/main/")
+            assert href.startswith("https://github.com/v3ravani/buttress/blob/main/docs/")
             assert "/prd/" not in href
 
         # 6. About section: verified version, logo, repo, and developer metadata

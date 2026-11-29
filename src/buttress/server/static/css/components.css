@@ -824,13 +824,12 @@
 }
 
 .about-logo-mark {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-md);
-  background-color: #FFFFFF;
-  border: 1px solid var(--border-default);
-  overflow: hidden;
-  padding: 3px;
+  width: 64px;
+  height: 64px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -12,7 +12,6 @@ export async function renderAboutSection(host, { isStale }) {
 
   const prod = data.product || {};
   const dev = data.developer || {};
-  const docs = data.docs || [];
 
   host.innerHTML = `
     <div>
@@ -40,8 +39,8 @@ export async function renderAboutSection(host, { isStale }) {
               : ""
           }
           ${
-            docs[0]
-              ? `<div class="kv-row"><span class="kv-key">Documentation</span><span class="kv-val"><a class="mono" style="text-decoration:underline;" href="${escapeHtml(docs[0].github_url)}" target="_blank" rel="noopener noreferrer">README &amp; Architecture Docs</a></span></div>`
+            prod.repository_url
+              ? `<div class="kv-row"><span class="kv-key">Documentation</span><span class="kv-val"><a class="mono" style="text-decoration:underline;" href="${escapeHtml(prod.repository_url)}#documentation" target="_blank" rel="noopener noreferrer">README &amp; Architecture Docs</a></span></div>`
               : ""
           }
         </div>

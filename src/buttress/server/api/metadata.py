@@ -57,20 +57,19 @@ COMMAND_GROUPS: dict[str, tuple[str, str]] = {
 }
 
 DOC_CATALOG: list[dict[str, str]] = [
-    {"id": "readme", "title": "Overview & Quickstart", "rel_path": "README.md", "topic": "Installation & Quickstart"},
-    {"id": "setup", "title": "Setup & Installation", "rel_path": "docs/setup.md", "topic": "Prerequisites & First Scan"},
-    {"id": "requirements", "title": "System Requirements", "rel_path": "docs/requirements.md", "topic": "Runtime, Dependencies & Security"},
+    {"id": "api", "title": "API Reference", "rel_path": "docs/api-reference.md", "topic": "Python SDK & HTTP Endpoints"},
     {"id": "cli", "title": "CLI Command Reference", "rel_path": "docs/cli.md", "topic": "Commands, Flags & Exit Codes"},
-    {"id": "api", "title": "REST API Reference", "rel_path": "docs/api-reference.md", "topic": "HTTP Endpoints & Schemas"},
-    {"id": "contracts", "title": "Contracts & Plugins", "rel_path": "docs/contracts.md", "topic": "Built-in, Declarative & Python Rules"},
-    {"id": "remediation", "title": "Auto-Remediation Guide", "rel_path": "docs/remediation.md", "topic": "Diffs, Safety & Rollback"},
-    {"id": "architecture", "title": "System Architecture", "rel_path": "docs/system-architecture.md", "topic": "Components & Boundaries"},
-    {"id": "dataflow", "title": "Data Flow", "rel_path": "docs/data-flow.md", "topic": "End-to-End Pipelines"},
-    {"id": "entities", "title": "Entity Relationships", "rel_path": "docs/entity-relationship.md", "topic": "Domain Models & Persistence"},
-    {"id": "security", "title": "Security & Threat Model", "rel_path": "docs/security.md", "topic": "Sandboxes, CSRF & Plugin Trust"},
-    {"id": "testing", "title": "Testing & Quality", "rel_path": "docs/testing.md", "topic": "Unit, E2E & Verification Suite"},
-    {"id": "troubleshooting", "title": "Troubleshooting", "rel_path": "docs/troubleshooting.md", "topic": "Diagnostics & Resolution"},
-    {"id": "contributing", "title": "Contributing", "rel_path": "docs/contributing.md", "topic": "Workflow & Standards"},
+    {"id": "contracts", "title": "Contracts & Policies", "rel_path": "docs/contracts.md", "topic": "Built-in, Declarative & Custom Rules"},
+    {"id": "contributing", "title": "Contributing Guide", "rel_path": "docs/contributing.md", "topic": "Workflow, Standards & Plugins"},
+    {"id": "dataflow", "title": "Data Flow", "rel_path": "docs/data-flow.md", "topic": "Scan, Check, Remediation & Impact Pipelines"},
+    {"id": "entities", "title": "Entity Relationships", "rel_path": "docs/entity-relationship.md", "topic": "Domain Models & Persistence Schemas"},
+    {"id": "remediation", "title": "Auto-Remediation Guide", "rel_path": "docs/remediation.md", "topic": "LibCST Rules, Diffs & Rollback"},
+    {"id": "requirements", "title": "System Requirements", "rel_path": "docs/requirements.md", "topic": "Runtime, Dependencies & Constraints"},
+    {"id": "security", "title": "Security & Threat Model", "rel_path": "docs/security.md", "topic": "Sandboxes, Host/Origin/CSP & Subprocess Safety"},
+    {"id": "setup", "title": "Setup & Installation", "rel_path": "docs/setup.md", "topic": "Installation, Monorepos & Web UI Startup"},
+    {"id": "architecture", "title": "System Architecture", "rel_path": "docs/system-architecture.md", "topic": "Components, Layers & Concurrency"},
+    {"id": "testing", "title": "Testing & Verification", "rel_path": "docs/testing.md", "topic": "Unit, Security, Benchmark & E2E Suites"},
+    {"id": "troubleshooting", "title": "Troubleshooting", "rel_path": "docs/troubleshooting.md", "topic": "Error Codes, Diagnostics & Recovery"},
 ]
 
 TROUBLESHOOTING_ITEMS: list[dict[str, str]] = [
