@@ -103,3 +103,50 @@ export function severityDotHtml(severity) {
   const label = sev.charAt(0).toUpperCase() + sev.slice(1);
   return `<span class="status-indicator ${cls}"><span class="status-dot"></span>${escapeHtml(label)}</span>`;
 }
+
+export function mountProgressLoader(container, label = "Loading…") {
+  if (!container) return { setProgress: () => {}, done: () => {} };
+  let pct = 14;
+  container.innerHTML = `
+    <div class="panel panel-body" style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; font-size:12.5px;">
+        <span class="text-secondary">${escapeHtml(label)}</span>
+        <span class="mono text-strong" data-progress-pct style="font-weight:600;">${pct}%</span>
+      </div>
+      <div class="bar-track" style="height:6px;">
+        <div class="bar-fill" data-progress-bar style="width:${pct}%;"></div>
+      </div>
+    </div>
+  `;
+
+  const pctEl = () => container.querySelector("[data-progress-pct]");
+  const barEl = () => container.querySelector("[data-progress-bar]");
+
+  function setProgress(nextPct, nextLabel) {
+    pct = Math.max(0, Math.min(100, Math.round(nextPct)));
+    const pe = pctEl();
+    const be = barEl();
+    if (pe) pe.textContent = `${pct}%`;
+    if (be) be.style.width = `${pct}%`;
+    if (nextLabel && container.querySelector(".text-secondary")) {
+      container.querySelector(".text-secondary").textContent = nextLabel;
+    }
+  }
+
+  const timer = setInterval(() => {
+    if (pct < 88) {
+      setProgress(pct + Math.max(3, Math.round((90 - pct) * 0.25)));
+    }
+  }, 160);
+
+  return {
+    setProgress,
+    done() {
+      clearInterval(timer);
+      setProgress(100);
+    },
+    stop() {
+      clearInterval(timer);
+    },
+  };
+}

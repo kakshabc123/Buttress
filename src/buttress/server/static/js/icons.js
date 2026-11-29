@@ -12,7 +12,7 @@ const ICONS = {
   impact: `<svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14.5h12M5 11.5V7.5M9 11.5V4M13 11.5V9"/></svg>`,
   baselines: `<svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="4.5" r="1.5"/><circle cx="5" cy="13.5" r="1.5"/><circle cx="13" cy="7.5" r="1.5"/><path d="M5 6v6M6.5 4.5h3a2 2 0 0 1 2 2v1"/></svg>`,
   reports: `<svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v8M6 8l3 3 3-3M3.5 13v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V13"/></svg>`,
-  settings: `<svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.2"/><path d="M9 2.5v1.6M9 13.9v1.6M4.4 4.4l1.1 1.1M12.5 12.5l1.1 1.1M2.5 9h1.6M13.9 9h1.6M4.4 13.6l1.1-1.1M12.5 5.5l1.1-1.1"/></svg>`,
+  settings: `<svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.25"/><path d="M14.5 9a5.5 5.5 0 0 0-.08-.93l1.38-1.08-1.3-2.25-1.66.44a5.53 5.53 0 0 0-1.6-.93L10.8 2.5H8.2l-.44 1.75c-.58.2-1.12.52-1.6.93l-1.66-.44-1.3 2.25 1.38 1.08a5.5 5.5 0 0 0 0 1.86l-1.38 1.08 1.3 2.25 1.66-.44c.48.41 1.02.73 1.6.93l.44 1.75h2.6l.44-1.75c.58-.2 1.12-.52 1.6-.93l1.66.44 1.3-2.25-1.38-1.08c.05-.3.08-.61.08-.93z" transform="translate(-0.5, 0)"/></svg>`,
 };
 
 export function renderIcon(name) {

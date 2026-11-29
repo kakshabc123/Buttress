@@ -206,11 +206,12 @@
 }
 
 .nav-item {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 7px 10px;
+  padding: 7px 10px 7px 12px;
   border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 500;
@@ -228,7 +229,16 @@
   background-color: var(--bg-subtle);
   color: var(--text-strong);
   font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--text-strong);
+}
+
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  background-color: var(--text-strong);
 }
 
 .nav-icon {
@@ -469,6 +479,8 @@
 .view-wrapper.view-full {
   max-width: none;
   height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 .icon-btn.mobile-only {

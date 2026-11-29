@@ -39,27 +39,6 @@ function normalizeViewKey(raw) {
   return VIEW_REGISTRY[clean] ? clean : "overview";
 }
 
-function updateHeaderStatus(checkResult) {
-  const indicator = document.getElementById("header-status-indicator");
-  const textEl = document.getElementById("header-status-text");
-  if (!indicator || !textEl) return;
-
-  if (!checkResult) {
-    indicator.className = "topbar-status";
-    textEl.textContent = "Ready";
-    return;
-  }
-
-  if (checkResult.passed && (checkResult.active_count || 0) === 0) {
-    indicator.className = "topbar-status pass";
-    textEl.textContent = "Passing (0)";
-  } else {
-    const count = checkResult.active_count || 0;
-    indicator.className = `topbar-status ${checkResult.passed ? "warn" : "err"}`;
-    textEl.textContent = `${count} Violation${count === 1 ? "" : "s"}`;
-  }
-}
-
 function hydrateWorkspaceMeta(project) {
   if (!project) return;
   const name = project.project_name || "Workspace";
@@ -298,21 +277,33 @@ async function init() {
 
   bindGlobalSearch();
 
-  // Force scan button
+  // Force scan button with progress percentage
   const scanBtn = document.getElementById("btn-global-scan");
+  const scanLabel = document.getElementById("btn-global-scan-label");
   scanBtn?.addEventListener("click", async () => {
     scanBtn.disabled = true;
+    let pct = 15;
+    if (scanLabel) scanLabel.textContent = `Scanning ${pct}%`;
+    const timer = setInterval(() => {
+      if (pct < 90) {
+        pct = Math.min(90, pct + 15);
+        if (scanLabel) scanLabel.textContent = `Scanning ${pct}%`;
+      }
+    }, 150);
     try {
       const scanRes = await API.scanProject(true);
       store.invalidateCache();
-      const [project, checkRes] = await Promise.all([store.ensureProject(true), store.ensureCheck(true)]);
+      if (scanLabel) scanLabel.textContent = "Scanning 95%";
+      const [project] = await Promise.all([store.ensureProject(true), store.ensureCheck(true)]);
       hydrateWorkspaceMeta(project);
-      updateHeaderStatus(checkRes);
+      if (scanLabel) scanLabel.textContent = "100%";
       showToast("Scan complete", `${scanRes.total_modules} modules, ${scanRes.total_edges} dependencies indexed.`, "pass");
       await switchView(store.get().activeView);
     } catch (err) {
       showToast("Scan failed", err.message, "err");
     } finally {
+      clearInterval(timer);
+      if (scanLabel) scanLabel.textContent = "Scan";
       scanBtn.disabled = false;
     }
   });
@@ -321,11 +312,10 @@ async function init() {
     switchView(window.location.hash);
   });
 
-  // Initial metadata + check hydration
+  // Initial metadata hydration
   try {
-    const [project, checkRes] = await Promise.all([store.ensureProject(true), store.ensureCheck(true)]);
+    const [project] = await Promise.all([store.ensureProject(true), store.ensureCheck(true)]);
     hydrateWorkspaceMeta(project);
-    updateHeaderStatus(checkRes);
   } catch (err) {
     showToast("Workspace load error", err.message, "err");
   }

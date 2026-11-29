@@ -206,6 +206,24 @@
   gap: var(--space-4);
 }
 
+.bento-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+@media (max-width: 1120px) {
+  .bento-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .bento-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
 .split-workbench {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);

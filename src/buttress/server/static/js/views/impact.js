@@ -3,7 +3,7 @@
  */
 import { API } from "../core/api.js";
 import { store } from "../core/state.js";
-import { copyToClipboard, emptyStateHtml, escapeHtml } from "../core/dom.js";
+import { copyToClipboard, emptyStateHtml, escapeHtml, mountProgressLoader } from "../core/dom.js";
 
 export async function renderTestImpact(container, { isStale }) {
   container.innerHTML = `
@@ -28,10 +28,11 @@ export async function renderTestImpact(container, { isStale }) {
   async function loadImpact() {
     const body = document.getElementById("impact-body");
     const copyBtn = document.getElementById("btn-copy-pytest");
-    body.innerHTML = `<div class="panel panel-body text-muted">Computing transitive blast radius…</div>`;
+    const loader = mountProgressLoader(body, "Computing transitive blast radius…");
 
     try {
       const [impact, project] = await Promise.all([API.getTestImpact(), store.ensureProject()]);
+      loader.done();
       if (isStale()) return;
 
       lastTests = impact.impacted_tests || [];
