@@ -55,13 +55,18 @@ class ProtectedContract(BaseContract):
 
         protected_nodes = expand_module_patterns(self.packages, all_nodes)
         allowed_nodes = expand_module_patterns(self.allowed_importers, all_nodes)
+        protected_groups = [expand_module_patterns((pkg,), all_nodes) for pkg in self.packages]
 
         for target in sorted(protected_nodes):
             importers = graph.direct_dependents(target)
             for importer in sorted(importers):
-                # An importer inside the protected package itself is allowed
+                # An importer inside the same protected package/glob is allowed
                 is_internal = any(
-                    importer == pkg or importer.startswith(f"{pkg}.")
+                    (importer in group and target in group)
+                    for group in protected_groups
+                ) or any(
+                    (importer == pkg or importer.startswith(f"{pkg}."))
+                    and (target == pkg or target.startswith(f"{pkg}."))
                     for pkg in self.packages
                 )
                 if is_internal:

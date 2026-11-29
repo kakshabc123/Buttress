@@ -97,6 +97,16 @@ class ModulePolicyDeprecationRule(BaseRemediationRule):
                 blocked_reason=str(exc),
             )
 
+        if not edits:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.MANUAL,
+                explanation=f"No automatic import replacement could be constructed for '{finding.target_module}' at line {finding.location.line}.",
+            )
+
         diff = DiffGenerator.compute_diff(
             file_path=rel_path.as_posix(),
             original_content=source,

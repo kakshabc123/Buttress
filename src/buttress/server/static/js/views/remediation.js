@@ -150,11 +150,10 @@ export async function renderRemediation(container, { isStale }) {
           <div class="kv-row"><span class="kv-key">Added Lines</span><span class="kv-val text-pass">+${proposal.diff?.added_lines ?? 0}</span></div>
           <div class="kv-row"><span class="kv-key">Removed Lines</span><span class="kv-val text-err">-${proposal.diff?.removed_lines ?? 0}</span></div>
         </div>
-        ${
-          proposal.blocked_reason
-            ? `<div class="panel-surface panel-body text-err" style="font-size:12px; padding:10px;">Blocked: ${escapeHtml(proposal.blocked_reason)}</div>`
-            : ""
-        }
+        ${proposal.blocked_reason
+        ? `<div class="panel-surface panel-body text-err" style="font-size:12px; padding:10px;">Blocked: ${escapeHtml(proposal.blocked_reason)}</div>`
+        : ""
+      }
       </div>
     `;
   }
@@ -172,10 +171,12 @@ export async function renderRemediation(container, { isStale }) {
       const order = { automatic: 0, requires_input: 1, blocked: 2, manual: 3 };
       const proposals = rawProposals.slice().sort((a, b) => (order[a.fixability] ?? 9) - (order[b.fixability] ?? 9));
       const eligibleCount = currentPlan.eligible_proposals_count || 0;
+      const safeProposals = proposals.filter((p) => p.fixability === "automatic" && p.safety === "safe" && !p.blocked_reason);
+      const safeCount = currentPlan.safe_eligible_proposals_count ?? safeProposals.length;
       document.getElementById("rem-plan-stats").textContent =
-        `${proposals.length} proposal${proposals.length === 1 ? "" : "s"} · ${eligibleCount} auto-fixable across ${currentPlan.total_files || 0} file(s)`;
-      btnFixAll.textContent = `Apply All Safe (${eligibleCount})`;
-      btnFixAll.disabled = eligibleCount === 0;
+        `${proposals.length} proposal${proposals.length === 1 ? "" : "s"} · ${safeCount} safe (${eligibleCount} auto-fixable) across ${currentPlan.total_files || 0} file(s)`;
+      btnFixAll.textContent = `Apply All Safe (${safeCount})`;
+      btnFixAll.disabled = safeCount === 0;
 
       if (proposals.length === 0) {
         suggestionsList.innerHTML = emptyStateHtml("Zero Active Proposals", "All contracts are clean or have no actionable violations.");
@@ -219,7 +220,7 @@ export async function renderRemediation(container, { isStale }) {
       const res = await API.getSyncPreview();
       if (isStale()) return;
       const entries = Object.entries(res.proposals || {});
-      if (entries.length === 0) {
+      if (entries.length === 0 || res.changed === false) {
         panel.innerHTML = emptyStateHtml("Boundaries Synchronized", "Declared module dependencies in buttress.toml match actual static imports.");
         return;
       }
@@ -229,16 +230,16 @@ export async function renderRemediation(container, { isStale }) {
             <thead><tr><th scope="col">Module</th><th scope="col">Detected Dependencies</th><th scope="col">Status</th></tr></thead>
             <tbody>
               ${entries
-                .map(
-                  ([mod, deps]) => `
+          .map(
+            ([mod, deps]) => `
                 <tr>
                   <td class="mono text-strong" style="font-weight:600;">${escapeHtml(mod)}</td>
                   <td class="mono text-secondary">${escapeHtml((deps || []).join(", ") || "(none)")}</td>
                   <td><span class="status-indicator warn"><span class="status-dot"></span>Pending Sync</span></td>
                 </tr>
               `
-                )
-                .join("")}
+          )
+          .join("")}
             </tbody>
           </table>
         </div>
@@ -272,9 +273,9 @@ export async function renderRemediation(container, { isStale }) {
             </thead>
             <tbody>
               ${txs
-                .map((t) => {
-                  const dt = new Date((t.timestamp || 0) * 1000).toLocaleString();
-                  return `
+          .map((t) => {
+            const dt = new Date((t.timestamp || 0) * 1000).toLocaleString();
+            return `
                   <tr>
                     <td class="mono text-strong">${escapeHtml(t.tx_id)}</td>
                     <td class="mono text-secondary">${escapeHtml(dt)}</td>
@@ -285,8 +286,8 @@ export async function renderRemediation(container, { isStale }) {
                     </td>
                   </tr>
                 `;
-                })
-                .join("")}
+          })
+          .join("")}
             </tbody>
           </table>
         </div>
@@ -336,10 +337,14 @@ export async function renderRemediation(container, { isStale }) {
   });
 
   btnFixAll.addEventListener("click", async () => {
-    if (!currentPlan || !currentPlan.eligible_proposals_count) return;
+    const safeProposals = (currentPlan?.proposals || []).filter(
+      (p) => p.fixability === "automatic" && p.safety === "safe" && !p.blocked_reason
+    );
+    const safeCount = currentPlan?.safe_eligible_proposals_count ?? safeProposals.length;
+    if (!currentPlan || safeCount === 0) return;
     const ok = await openConfirmModal({
       title: "Apply All Safe Remediations",
-      bodyHtml: `Apply all <strong>${currentPlan.eligible_proposals_count}</strong> auto-fixable patches atomically? Every transaction can be rolled back later.`,
+      bodyHtml: `Apply all <strong>${safeCount}</strong> safe auto-fixable patches atomically? Every transaction can be rolled back later.`,
       confirmLabel: "Apply All Safe",
     });
     if (!ok) return;
@@ -347,6 +352,8 @@ export async function renderRemediation(container, { isStale }) {
       const res = await API.applyRemediation({
         scope: scopeSelect.value,
         include_stale: Boolean(includeStaleCheck?.checked),
+        safe_only: true,
+        selected_proposal_ids: safeProposals.map((p) => p.proposal_id),
       });
       store.invalidateCache();
       showToast("Batch fix applied", `${res.transaction?.tx_id}: ${res.verification?.message || "Verified"}`, "pass");

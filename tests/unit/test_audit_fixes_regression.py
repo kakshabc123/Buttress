@@ -666,3 +666,258 @@ exclusive_interface = true
             import_chain=("acme.billing.service", "acme.shipping._carrier"),
         )
         assert rule.can_remediate(finding, proj) is False
+
+
+class TestPrePyPIReleaseAuditFixes:
+    """Regression suite covering bugs fixed during pre-PyPI audit."""
+
+    def test_domain_discovery_under_dot_prefixed_parent_and_recursive_includes(self, tmp_path: Path) -> None:
+        from buttress.configuration.domain import DomainConfigDiscovery
+        from buttress.configuration.loader import load_config
+
+        repo = tmp_path / ".dot_workspace" / "repo"
+        dom = repo / "src" / "pkg" / "billing"
+        dom.mkdir(parents=True)
+        (dom / "domain.toml").write_text(
+            'name = "billing"\n[[modules]]\npath = "pkg.billing"\ndepends_on = ["pkg.shared"]\n',
+            encoding="utf-8",
+        )
+        assert len(DomainConfigDiscovery.discover_domains(repo)) == 1
+
+        inc2 = repo / "base.toml"
+        inc2.write_text(
+            'source_roots = ["alt"]\n[[contracts]]\nname = "RuleA"\ntype = "forbidden"\nsource_modules = ["a"]\nforbidden_modules = ["b"]\n',
+            encoding="utf-8",
+        )
+        inc1 = repo / "mid.toml"
+        inc1.write_text('includes = ["base.toml"]\n', encoding="utf-8")
+        main_cfg = repo / "buttress.toml"
+        main_cfg.write_text(
+            'includes = ["mid.toml"]\nsource_roots = ["src"]\n[[contracts]]\nname = "RuleA"\ntype = "forbidden"\nsource_modules = ["c"]\nforbidden_modules = ["d"]\n',
+            encoding="utf-8",
+        )
+        cfg = load_config(main_cfg)
+        assert cfg.source_roots == ["src"]
+        assert len(cfg.contracts) == 1
+        assert cfg.contracts[0]["source_modules"] == ["c"]
+
+    def test_protected_glob_module_policy_empty_interface_and_global_deprecation(self, tmp_path: Path) -> None:
+        from buttress.application.contract_service import ContractService
+        from buttress.configuration.models import ModuleConfig
+        from buttress.contracts.module_policy import ModulePolicyContract
+        from buttress.contracts.protected import ProtectedContract
+        from buttress.contracts.registry import ContractRegistry
+        from buttress.domain.finding import Severity
+        from buttress.domain.graph import DependencyGraph
+        from buttress.domain.import_statement import ImportKind, ImportStatement
+        from buttress.domain.module import SourceLocation
+
+        stmts = [
+            ImportStatement("acme.shipping.svc", "acme.shipping._car", SourceLocation(Path("s.py"), 1, 0), ImportKind.DIRECT),
+            ImportStatement("acme.billing.svc", "acme.shipping._car", SourceLocation(Path("b.py"), 1, 0), ImportKind.DIRECT),
+            ImportStatement("acme.unconfigured", "acme.legacy", SourceLocation(Path("u.py"), 1, 0), ImportKind.DIRECT),
+        ]
+        graph = DependencyGraph.from_import_statements(stmts)
+
+        prot = ProtectedContract("ProtGlob", packages=["acme.shipping.*"], allowed_importers=[])
+        assert [f.import_chain[0] for f in prot.evaluate(graph).findings] == ["acme.billing.svc"]
+
+        mp_empty = ModulePolicyContract(
+            policies=[
+                {"path": "acme.billing", "depends_on": ["*"]},
+                {"path": "acme.shipping", "depends_on": ["*"], "public_interface": [], "exclusive_interface": True},
+            ]
+        )
+        assert len(mp_empty.evaluate(graph).findings) >= 1
+
+        svc = ContractService()
+        contracts = svc.build_contracts(
+            contract_dicts=[],
+            module_policies=[ModuleConfig(path="acme.billing", depends_on=["*"])],
+            deprecated_dependencies=[{"source": "*", "target": "acme.legacy", "reason": "Use v2"}],
+        )
+        active, _, _ = svc.evaluate_all(graph, contracts)
+        assert any("acme.unconfigured" in f.message for f in active)
+
+        reg = ContractRegistry(discover_entrypoints=False)
+        fc = reg.create_contract({
+            "name": "UIS",
+            "type": "forbidden",
+            "source_modules": ["a"],
+            "forbidden_modules": ["b"],
+            "unmatched_ignore_severity": "error",
+        })
+        assert fc.unmatched_ignore_severity == Severity.ERROR
+
+    def test_sarif_gha_pytest_plugin_and_remediation_edge_fixes(self, tmp_path: Path) -> None:
+        from unittest.mock import MagicMock, patch
+
+        from buttress.application.test_impact_service import TestImpactResult
+        from buttress.domain.finding import Finding, Severity
+        from buttress.domain.module import SourceLocation
+        from buttress.infrastructure.exporters.sarif import export_sarif
+        from buttress.integrations.github_actions import format_github_annotation
+        from buttress.integrations.pytest_plugin import pytest_collection_modifyitems
+        from buttress.remediation.conflicts import ConflictDetector
+        from buttress.remediation.models import (
+            FileEdit,
+            FixabilityStatus,
+            RemediationPlan,
+            RemediationProposal,
+            RemediationScope,
+            SafetyClassification,
+        )
+        from buttress.remediation.rules.builtin.lazy_import_wrapper import LazyImportWrapperRule
+        from buttress.remediation.rules.builtin.type_checking_guard import WrapTypeCheckingGuardRule
+        from buttress.remediation.transaction import TransactionManager
+        from buttress.remediation.transformer import SourceCodeTransformer
+
+        finding = Finding(
+            id="f1",
+            rule_name="R",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="m",
+            location=SourceLocation(file_path=tmp_path / "src" / "a.py", line=3, column=0),
+            import_chain=("a", "b"),
+            fingerprint="fp",
+        )
+        sarif_data = json.loads(export_sarif([finding]))
+        assert sarif_data["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["region"]["startColumn"] >= 1
+        assert "col=1" in format_github_annotation(finding, tmp_path)
+
+        # Pytest plugin zero affected deselection
+        cfg = MagicMock()
+        cfg.getoption.side_effect = lambda opt, default=None: True if opt == "--buttress-impact" else default
+        cfg.rootpath = tmp_path
+        items = [MagicMock(path=tmp_path / "tests" / "test_a.py")]
+        mock_svc = MagicMock()
+        mock_svc.compute_affected_tests.return_value = TestImpactResult([], set(), set(), [], is_full_run_required=False)
+        with patch("buttress.integrations.pytest_plugin.TestImpactService", return_value=mock_svc):
+            pytest_collection_modifyitems(session=MagicMock(), config=cfg, items=items)
+        assert items == []
+
+        # Zero-width conflict detection
+        e1 = FileEdit(Path("a.py"), 1, 0, 1, 0, "import x\n", "")
+        e2 = FileEdit(Path("a.py"), 1, 0, 1, 0, "import y\n", "")
+        p1 = RemediationProposal(
+            proposal_id="p1",
+            finding_id="f1",
+            rule_id="r",
+            rule_name="R",
+            fixability=FixabilityStatus.AUTOMATIC,
+            explanation="e1",
+            safety=SafetyClassification.SAFE,
+            file_path="a.py",
+            source_hash_before="h",
+            edits=(e1,),
+        )
+        p2 = RemediationProposal(
+            proposal_id="p2",
+            finding_id="f2",
+            rule_id="r",
+            rule_name="R",
+            fixability=FixabilityStatus.AUTOMATIC,
+            explanation="e2",
+            safety=SafetyClassification.SAFE,
+            file_path="a.py",
+            source_hash_before="h",
+            edits=(e2,),
+        )
+        assert len(ConflictDetector.detect_conflicts([p1, p2])) > 0
+
+        # Submodule prefix preservation & not TYPE_CHECKING guard avoidance
+        mod, _ = SourceCodeTransformer.replace_module_target(Path("a.py"), "from app.legacy.crypto import hash_pw\n", 1, "app.legacy", "app.v2")
+        assert "from app.v2.crypto import hash_pw" in mod
+
+        src_not_tc = "from typing import TYPE_CHECKING\nif not TYPE_CHECKING:\n    x = 1\nfrom b import B\ny: B\n"
+        mod_tc, _ = SourceCodeTransformer.wrap_in_type_checking(Path("a.py"), src_not_tc, 4)
+        assert "if not TYPE_CHECKING:\n    from b import B" not in mod_tc
+
+        # WrapTypeCheckingGuard skips already-guarded import & LazyImportWrapper returns MANUAL on single-line def
+        guarded = tmp_path / "guarded.py"
+        guarded.write_text("from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from b import B\ny: 'B'\n", encoding="utf-8")
+        ctx = type("Ctx", (), {"project_root": tmp_path})()
+        f_g = Finding("fg", "R", "forbidden", Severity.ERROR, "m", SourceLocation(Path("guarded.py"), 3, 4), ("a", "b"), "fp")
+        assert WrapTypeCheckingGuardRule().can_remediate(f_g, ctx) is False
+
+        oneline = tmp_path / "oneline.py"
+        oneline.write_text("from b import foo\ndef run(): return foo()\n", encoding="utf-8")
+        f_ol = Finding("fol", "R", "forbidden", Severity.ERROR, "m", SourceLocation(Path("oneline.py"), 1, 0), ("a", "b"), "fp")
+        assert LazyImportWrapperRule().evaluate(f_ol, ctx).fixability == FixabilityStatus.MANUAL
+
+        # CRLF preservation + external backup_dir rollback
+        crlf_file = tmp_path / "crlf.py"
+        crlf_file.write_bytes(b"import bad\r\nx = 1\r\n")
+        ext_backup = tmp_path.parent / f"ext_bkp_{tmp_path.name}"
+        tm = TransactionManager(project_root=tmp_path, backup_dir=ext_backup)
+        h_before = tm.compute_file_hash(crlf_file.read_text(encoding="utf-8"))
+        plan = RemediationPlan(
+            "pl",
+            1.0,
+            RemediationScope.PROJECT,
+            proposals=(
+                RemediationProposal(
+                    proposal_id="p",
+                    finding_id="f",
+                    rule_id="r",
+                    rule_name="R",
+                    fixability=FixabilityStatus.AUTOMATIC,
+                    explanation="rm",
+                    safety=SafetyClassification.SAFE,
+                    file_path="crlf.py",
+                    source_hash_before=h_before,
+                    edits=(FileEdit(Path("crlf.py"), 1, 0, 2, 0, ""),),
+                ),
+            ),
+        )
+        assert "safe_eligible_proposals_count" in plan.to_dict()
+        rec = tm.apply_plan(plan)
+        assert b"\r\n" in crlf_file.read_bytes()
+        rb = tm.rollback_transaction(rec.tx_id)
+        assert rb.rolled_back and crlf_file.read_bytes() == b"import bad\r\nx = 1\r\n"
+
+    def test_cli_zero_contracts_external_json_exit_deadcode_doctor_init_sync(self, cli_runner: CliRunner, tmp_path: Path) -> None:
+        from buttress.application.sync_service import SyncService
+
+        # 1. check -f json with 0 contracts
+        empty_dir = tmp_path / "empty_p"
+        empty_dir.mkdir()
+        r0 = cli_runner.invoke(cli, ["-r", str(empty_dir), "check", "-f", "json"])
+        assert r0.exit_code == 0
+        assert json.loads(r0.output)["total_contracts"] == 0
+
+        # 2. check-external -f json exits 1 on undeclared import
+        app = tmp_path / "ext_app"
+        (app / "src" / "pkg").mkdir(parents=True)
+        (app / "pyproject.toml").write_text('[project]\nname="pkg"\nversion="0.1"\ndependencies=[]\n', encoding="utf-8")
+        (app / "buttress.toml").write_text('source_roots = ["src"]\nproject_packages = ["pkg"]\n', encoding="utf-8")
+        (app / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (app / "src" / "pkg" / "mod.py").write_text("import click\n", encoding="utf-8")
+        r_ext = cli_runner.invoke(cli, ["-r", str(app), "check-external", "-f", "json"])
+        assert r_ext.exit_code == 1
+
+        # 3. deadcode scan -o in terminal mode
+        dc_file = tmp_path / "dc.txt"
+        r_dc = cli_runner.invoke(cli, ["-r", str(app), "deadcode", "scan", "-o", str(dc_file)])
+        assert r_dc.exit_code == 0 and dc_file.is_file()
+
+        # 4. doctor broken config exits 1
+        (app / "buttress.toml").write_text("bad = [", encoding="utf-8")
+        r_doc = cli_runner.invoke(cli, ["-r", str(app), "doctor"])
+        assert r_doc.exit_code == 1
+
+        # 5. buttress init writes relative source_roots
+        fresh = tmp_path / "fresh"
+        (fresh / "src" / "myapp").mkdir(parents=True)
+        (fresh / "src" / "myapp" / "__init__.py").write_text("", encoding="utf-8")
+        r_init = cli_runner.invoke(cli, ["-r", str(fresh), "init"])
+        assert r_init.exit_code == 0
+        assert 'source_roots = [\n    "src",\n]' in (fresh / "buttress.toml").read_text(encoding="utf-8")
+
+        # 6. SyncService preserves unproposed [[modules]] entries
+        cfg_sync = tmp_path / "sync.toml"
+        cfg_sync.write_text('[[modules]]\npath = "pkg.existing"\ndepends_on = []\n', encoding="utf-8")
+        SyncService().apply_sync(cfg_sync, {"pkg.added": ["pkg.shared"]})
+        txt = cfg_sync.read_text(encoding="utf-8")
+        assert "pkg.existing" in txt and "pkg.added" in txt

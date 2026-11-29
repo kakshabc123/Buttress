@@ -25,16 +25,15 @@ All runtime packages are declared in `pyproject.toml` under `[project.dependenci
 | `tomli-w` | `>= 1.0.0` | Canonical TOML writing for `init`, configuration templates, and schema serialization. |
 | `tomli` | `>= 2.0.0` (`py < 3.11`) | Backport TOML parser for Python 3.10 (`tomllib` from stdlib is used on Python 3.11+). |
 | `pathspec` | `>= 0.11.0` | Gitignore-style glob evaluation for `exclude_patterns` during source discovery. |
-| `networkx` | `>= 3.0` | Strongly connected components, coupling centrality, and topological layering analysis. |
 | `packaging` | `>= 21.0` | PEP 508 requirement parsing when cross-checking third-party imports in `buttress check-external`. |
 
 ## 3. Optional Extra Dependencies
 
 | Extra Group | Included Packages | Intended Audience |
 | --- | --- | --- |
-| `test` | `pytest >= 7.0.0`, `pytest-cov >= 4.0.0` | Running unit, regression, security, and coverage suites. |
+| `test` | `pytest >= 7.0.0`, `pytest-cov >= 4.0.0`, `networkx >= 3.0` | Running unit, regression, SCC oracle verification, security, and coverage suites. |
 | `e2e` | `playwright >= 1.40.0` | Running live Chromium UI tests in `tests/e2e/test_browser_audit.py`. |
-| `dev` | `pytest`, `pytest-cov`, `playwright`, `ruff`, `mypy` | Full contributor setup matching CI gates (`ruff check`, `mypy --strict`, `pytest`, Playwright). |
+| `dev` | `pytest`, `pytest-cov`, `networkx`, `playwright`, `ruff`, `mypy` | Full contributor setup matching CI gates (`ruff check`, `mypy --strict`, `pytest`, Playwright). |
 
 ## 4. Storage, Memory & Performance Characteristics
 

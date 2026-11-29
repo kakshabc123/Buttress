@@ -103,9 +103,8 @@ export async function renderViolations(container, { isStale }) {
             <div class="kv-row"><span class="kv-key">Location</span><span class="kv-val mono">${escapeHtml(detail.location?.file ? String(detail.location.file).replace(/\\/g, "/") : "—")}${detail.location?.line ? `:${detail.location.line}` : ""}</span></div>
           </div>
 
-          ${
-            chain.length > 0
-              ? `
+          ${chain.length > 0
+          ? `
             <div>
               <div style="font-size:11px; font-weight:600; text-transform:uppercase; color:var(--text-muted); margin-bottom:4px;">Dependency Chain</div>
               <div class="panel-surface panel-body mono" style="padding:10px; font-size:11.5px; display:flex; flex-direction:column; gap:4px;">
@@ -113,19 +112,18 @@ export async function renderViolations(container, { isStale }) {
               </div>
             </div>
           `
-              : ""
-          }
+          : ""
+        }
 
-          ${
-            detail.remediation_hint
-              ? `
+          ${detail.remediation_hint
+          ? `
             <div>
               <div style="font-size:11px; font-weight:600; text-transform:uppercase; color:var(--text-muted); margin-bottom:4px;">Remediation Guidance</div>
               <div class="text-secondary" style="font-size:12px;">${escapeHtml(detail.remediation_hint)}</div>
             </div>
           `
-              : ""
-          }
+          : ""
+        }
 
           <div style="display:flex; flex-direction:column; gap:6px; padding-top:4px;">
             <button id="vio-open-rem" class="btn btn-primary btn-sm" type="button">Preview Fix in Remediation</button>
@@ -198,11 +196,11 @@ export async function renderViolations(container, { isStale }) {
           </thead>
           <tbody>
             ${pageRows
-              .map((v) => {
-                const normFile = v.location?.file ? String(v.location.file).replace(/\\/g, "/") : "";
-                const loc = normFile ? `${normFile}${v.location.line ? `:${v.location.line}` : ""}` : "—";
-                const pathLabel = v.imported ? `${v.importer || "—"} \u2192 ${v.imported}` : (v.importer || "—");
-                return `
+        .map((v) => {
+          const normFile = v.location?.file ? String(v.location.file).replace(/\\/g, "/") : "";
+          const loc = normFile ? `${normFile}${v.location.line ? `:${v.location.line}` : ""}` : "—";
+          const pathLabel = v.imported ? `${v.importer || "—"} \u2192 ${v.imported}` : (v.importer || "—");
+          return `
                 <tr class="${v.id === selectedId ? "row-selected" : ""}" data-vid="${escapeHtml(v.id)}" style="cursor:pointer;">
                   <td>${severityDotHtml(v.severity)}</td>
                   <td class="mono text-strong" style="font-weight:500;">${escapeHtml(v.rule_name)}</td>
@@ -210,8 +208,8 @@ export async function renderViolations(container, { isStale }) {
                   <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(loc)}</td>
                 </tr>
               `;
-              })
-              .join("")}
+        })
+        .join("")}
           </tbody>
         </table>
       </div>
@@ -267,8 +265,13 @@ export async function renderViolations(container, { isStale }) {
   });
 
   document.getElementById("vio-rerun-btn").addEventListener("click", async () => {
-    await loadData(true);
-    showToast("Evaluation complete", `${checkData.active_count} active violations found.`, checkData.passed ? "pass" : "err");
+    try {
+      await loadData(true);
+      if (isStale() || !checkData) return;
+      showToast("Evaluation complete", `${checkData.active_count} active violations found.`, checkData.passed ? "pass" : "err");
+    } catch (err) {
+      showToast("Re-run failed", err.message, "err");
+    }
   });
 
   await loadData(false);

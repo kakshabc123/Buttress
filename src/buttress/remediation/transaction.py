@@ -18,7 +18,11 @@ from buttress.remediation.models import (
     TransactionRecord,
 )
 from buttress.remediation.transformer import SourceCodeTransformer
-from buttress.utils.atomic_write import atomic_write, locked_file_transaction
+from buttress.utils.atomic_write import (
+    atomic_write,
+    atomic_write_bytes,
+    locked_file_transaction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +135,7 @@ class TransactionManager:
         original_hashes: dict[str, str] = {}
         modified_contents: dict[str, str] = {}
         new_hashes: dict[str, str] = {}
+        crlf_flags: dict[str, bool] = {}
 
         # 1. Verification and Backup Phase
         try:
@@ -139,6 +144,8 @@ class TransactionManager:
                 if not abs_path.is_file():
                     raise RemediationTransactionError(f"Target source file does not exist: {abs_path}", tx_id=tx_id)
 
+                raw_bytes = abs_path.read_bytes()
+                crlf_flags[rel_path] = b"\r\n" in raw_bytes
                 current_content = abs_path.read_text(encoding="utf-8")
                 current_hash = self.compute_file_hash(current_content)
 
@@ -151,10 +158,10 @@ class TransactionManager:
                 original_contents[rel_path] = current_content
                 original_hashes[rel_path] = current_hash
 
-                # Save backup snapshot with mirrored path to prevent collisions
+                # Save backup snapshot with mirrored path to prevent collisions (preserve exact bytes/line endings)
                 backup_file = self._get_backup_file_path(tx_backup_dir, rel_path)
                 backup_file.parent.mkdir(parents=True, exist_ok=True)
-                backup_file.write_text(current_content, encoding="utf-8")
+                backup_file.write_bytes(raw_bytes)
 
                 # Transform content in memory
                 try:
@@ -176,7 +183,12 @@ class TransactionManager:
         try:
             for rel_path, mod_content in modified_contents.items():
                 abs_path = self._resolve_safe_path(rel_path)
-                atomic_write(abs_path, mod_content, encoding="utf-8")
+                payload_text = (
+                    mod_content.replace("\r\n", "\n").replace("\n", "\r\n")
+                    if crlf_flags.get(rel_path)
+                    else mod_content
+                )
+                atomic_write(abs_path, payload_text, encoding="utf-8")
                 written_files.append(rel_path)
         except Exception as exc:
             logger.error("Error during atomic write phase: %s. Rolling back written files.", exc)
@@ -184,7 +196,13 @@ class TransactionManager:
             for rel_path in written_files:
                 abs_path = self._resolve_safe_path(rel_path)
                 try:
-                    atomic_write(abs_path, original_contents[rel_path], encoding="utf-8")
+                    orig_text = original_contents[rel_path]
+                    restore_text = (
+                        orig_text.replace("\r\n", "\n").replace("\n", "\r\n")
+                        if crlf_flags.get(rel_path)
+                        else orig_text
+                    )
+                    atomic_write(abs_path, restore_text, encoding="utf-8")
                 except Exception as rb_exc:
                     logger.critical("Failed to rollback file '%s' during transaction abort: %s", rel_path, rb_exc)
             shutil.rmtree(tx_backup_dir, ignore_errors=True)
@@ -216,12 +234,18 @@ class TransactionManager:
             raise RemediationTransactionError(f"Transaction '{tx_id}' has already been rolled back.", tx_id=tx_id)
 
         raw_backup = Path(record.backup_path) if record.backup_path else (self.backup_dir / tx_id)
-        tx_backup_dir = self._resolve_safe_path(raw_backup)
+        tx_backup_dir = raw_backup.resolve()
+        try:
+            tx_backup_dir.relative_to(self.backup_dir.resolve())
+        except ValueError as exc:
+            raise SecurityTraversalError(
+                f"Backup directory '{tx_backup_dir}' resolves outside configured backup root '{self.backup_dir.resolve()}'.",
+            ) from exc
         if not tx_backup_dir.is_dir():
             raise RemediationTransactionError(f"Backup directory for transaction '{tx_id}' is missing.", tx_id=tx_id)
 
         # 1. Conflict Check: verify current files match file_hashes_after and snapshot pre-rollback content
-        pre_rollback_contents: dict[Path, str] = {}
+        pre_rollback_contents: dict[Path, bytes] = {}
         for rel_path, expected_after_hash in record.file_hashes_after.items():
             abs_path = self._resolve_safe_path(rel_path)
             if not abs_path.is_file():
@@ -235,7 +259,7 @@ class TransactionManager:
                     "File was modified after this transaction was applied. "
                     "Rollback aborted to avoid destroying subsequent work."
                 )
-            pre_rollback_contents[abs_path] = curr_content
+            pre_rollback_contents[abs_path] = abs_path.read_bytes()
 
         # 2. Restore Files from Backup Atomically
         # Verify all backup files exist before restoring any file
@@ -254,14 +278,13 @@ class TransactionManager:
         restored_paths: list[Path] = []
         try:
             for abs_path, backup_file in files_to_restore:
-                backup_content = backup_file.read_text(encoding="utf-8")
-                atomic_write(abs_path, backup_content, encoding="utf-8")
+                atomic_write_bytes(abs_path, backup_file.read_bytes())
                 restored_paths.append(abs_path)
         except Exception as exc:
             for prev_path in restored_paths:
                 if prev_path in pre_rollback_contents:
                     try:
-                        atomic_write(prev_path, pre_rollback_contents[prev_path], encoding="utf-8")
+                        atomic_write_bytes(prev_path, pre_rollback_contents[prev_path])
                     except Exception:
                         pass
             raise RemediationTransactionError(f"Rollback interrupted; original files restored: {exc}", tx_id=tx_id) from exc

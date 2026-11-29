@@ -27,6 +27,7 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
     table.add_column("Component", style="yellow")
     table.add_column("Status", width=14)
     table.add_column("Details")
+    has_failure = False
 
     # 1. Installation
     table.add_row("Installation", "[bold green]OK[/bold green]", f"Buttress {__version__}")
@@ -34,6 +35,8 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
     # 2. Python environment
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     py_ok = sys.version_info >= (3, 10)
+    if not py_ok:
+        has_failure = True
     table.add_row(
         "Python Runtime",
         "[bold green]OK[/bold green]" if py_ok else "[bold red]FAIL[/bold red]",
@@ -47,6 +50,7 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
             cfg = load_config(config_file)
             table.add_row("Configuration", "[bold green]OK[/bold green]", f"{config_file.name} ({len(cfg.contracts)} contracts, {len(cfg.modules)} modules)")
         except Exception as e:
+            has_failure = True
             table.add_row("Configuration", "[bold red]FAIL[/bold red]", f"Syntax error in {config_file.name}: {e}")
     else:
         table.add_row("Configuration", "[yellow]WARNING[/yellow]", "No configuration file found in project root")
@@ -64,6 +68,7 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
         import grimp
         table.add_row("Grimp Backend", "[bold green]OK[/bold green]", f"Grimp {grimp.__version__}")
     except ImportError:
+        has_failure = True
         table.add_row("Grimp Backend", "[bold red]FAIL[/bold red]", "Grimp dependency not found")
 
     # 6. Cache write access
@@ -74,6 +79,7 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
         probe.unlink()
         table.add_row("Cache Access", "[bold green]OK[/bold green]", str(ctx.cache_dir))
     except Exception as e:
+        has_failure = True
         table.add_row("Cache Access", "[bold red]FAIL[/bold red]", f"Cannot write to cache: {e}")
 
     # 7. Git integration
@@ -92,5 +98,8 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
         table.add_row("Pytest Integration", "[yellow]NOT INSTALLED[/yellow]", "pytest not installed in environment")
 
     console.print(table)
+    if has_failure:
+        console.print("\n[bold red]✗ Diagnostic checks detected one or more failures.[/bold red]\n")
+        sys.exit(1)
     console.print("\n[bold green]✓ Diagnostic checks completed.[/bold green]\n")
 

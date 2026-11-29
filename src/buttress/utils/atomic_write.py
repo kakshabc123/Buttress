@@ -8,6 +8,7 @@ Windows file-sharing collisions.
 from __future__ import annotations
 
 import os
+import stat
 import sys
 import tempfile
 import threading
@@ -183,11 +184,20 @@ def atomic_write_bytes(
         temp_fd, temp_path_str = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=target.parent)
         temp_path = Path(temp_path_str)
 
+        existing_mode: Optional[int] = None
+        if os.name != "nt" and target.exists():
+            try:
+                existing_mode = stat.S_IMODE(target.stat().st_mode)
+            except OSError:
+                existing_mode = None
+
         try:
             with open(temp_fd, "wb") as f:
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
+            if existing_mode is not None:
+                os.chmod(temp_path, existing_mode)
 
             # Platform-aware atomic replacement with exponential backoff on Windows
             backoff = initial_backoff

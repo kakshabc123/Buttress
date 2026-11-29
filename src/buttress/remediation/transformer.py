@@ -361,6 +361,11 @@ class SemanticImportTransformer:
 
         if isinstance(node, ast.ImportFrom):
             node_mod = ("." * (node.level or 0)) + (node.module or "")
+            eff_new_module = (
+                new_module + node_mod[len(old_module):]
+                if node_mod.startswith(old_module + ".") and not new_module.endswith(node_mod[len(old_module):])
+                else new_module
+            )
             # Subcase 1: multi-symbol ImportFrom where only one symbol is restricted
             if len(node.names) > 1 and matching_alias is not None:
                 remaining_aliases = [a for a in node.names if a != matching_alias]
@@ -369,7 +374,7 @@ class SemanticImportTransformer:
 
                 sym_out = new_symbol or (symbol if symbol else matching_alias.name)
                 as_out = f" as {matching_alias.asname}" if matching_alias.asname else ""
-                stmt_redirected = f"{indent}from {new_module} import {sym_out}{as_out}"
+                stmt_redirected = f"{indent}from {eff_new_module} import {sym_out}{as_out}"
 
                 new_stmt = f"{stmt_retained}\n{stmt_redirected}"
                 bound_name_changed = False
@@ -380,47 +385,59 @@ class SemanticImportTransformer:
                     s_name = new_symbol if (new_symbol and a == matching_alias) else a.name
                     as_name = f" as {a.asname}" if a.asname else ""
                     sym_parts.append(f"{s_name}{as_name}")
-                new_stmt = f"{indent}from {new_module} import {', '.join(sym_parts)}{trailing_comment}"
+                new_stmt = f"{indent}from {eff_new_module} import {', '.join(sym_parts)}{trailing_comment}"
                 bound_name_changed = False
 
         elif isinstance(node, ast.Import):
             # Check if multiple modules imported in one statement: import a, b
             if len(node.names) > 1 and matching_alias is not None:
+                eff_new_module = (
+                    new_module + matching_alias.name[len(old_module):]
+                    if matching_alias.name.startswith(old_module + ".") and not new_module.endswith(matching_alias.name[len(old_module):])
+                    else new_module
+                )
                 remaining_aliases = [a for a in node.names if a != matching_alias]
                 retained_parts = [f"{a.name} as {a.asname}" if a.asname else a.name for a in remaining_aliases]
                 stmt_retained = f"{indent}import {', '.join(retained_parts)}{trailing_comment}"
 
                 if symbol:
                     target_as = matching_alias.asname or matching_alias.name.split(".")[-1]
-                    stmt_redirected = f"{indent}from {new_module} import {symbol} as {target_as}"
+                    stmt_redirected = f"{indent}from {eff_new_module} import {symbol} as {target_as}"
                     bound_name_changed = False
                 elif matching_alias.asname:
-                    stmt_redirected = f"{indent}import {new_module} as {matching_alias.asname}"
+                    stmt_redirected = f"{indent}import {eff_new_module} as {matching_alias.asname}"
                     bound_name_changed = False
                 else:
-                    stmt_redirected = f"{indent}import {new_module}"
+                    stmt_redirected = f"{indent}import {eff_new_module}"
                     bound_name_changed = True
+                matched_old_name = matching_alias.name
                 new_stmt = f"{stmt_retained}\n{stmt_redirected}"
             else:
                 alias = matching_alias or node.names[0]
+                eff_new_module = (
+                    new_module + alias.name[len(old_module):]
+                    if alias.name.startswith(old_module + ".") and not new_module.endswith(alias.name[len(old_module):])
+                    else new_module
+                )
+                matched_old_name = alias.name
                 if symbol:
                     target_as = alias.asname or alias.name.split(".")[-1]
-                    new_stmt = f"{indent}from {new_module} import {symbol} as {target_as}{trailing_comment}"
+                    new_stmt = f"{indent}from {eff_new_module} import {symbol} as {target_as}{trailing_comment}"
                     bound_name_changed = False
                 elif alias.asname:
                     # Aliased import: import old as alias -> import new as alias
-                    new_stmt = f"{indent}import {new_module} as {alias.asname}{trailing_comment}"
+                    new_stmt = f"{indent}import {eff_new_module} as {alias.asname}{trailing_comment}"
                     bound_name_changed = False
                 else:
                     # Unaliased import: import old -> import new
-                    new_stmt = f"{indent}import {new_module}{trailing_comment}"
+                    new_stmt = f"{indent}import {eff_new_module}{trailing_comment}"
                     bound_name_changed = True
 
             # If unaliased import changed the bound name, rewrite downstream references in AST
             if bound_name_changed and rewrite_references:
                 ref_spans = cls.find_attribute_chains(
                     tree,
-                    old_module,
+                    matched_old_name,
                     ignore_lines=set(range(start_line, end_line + 1)),
                 )
                 for r_line_s, r_col_s, r_line_e, r_col_e in ref_spans:
@@ -431,8 +448,8 @@ class SemanticImportTransformer:
                             start_col=r_col_s,
                             end_line=r_line_e,
                             end_col=r_col_e,
-                            replacement=new_module,
-                            original_text=old_module,
+                            replacement=eff_new_module,
+                            original_text=matched_old_name,
                         )
                     )
                 references_rewritten = len(ref_edits)
@@ -693,8 +710,11 @@ class SourceCodeTransformer:
                 if any(alias.name == "TYPE_CHECKING" for alias in n.names):
                     has_type_checking_import = True
             elif isinstance(n, ast.If):
-                test_str = ast.unparse(n.test) if hasattr(ast, "unparse") else ""
-                if "TYPE_CHECKING" in test_str:
+                is_tc = (
+                    (isinstance(n.test, ast.Name) and n.test.id == "TYPE_CHECKING")
+                    or (isinstance(n.test, ast.Attribute) and n.test.attr == "TYPE_CHECKING")
+                )
+                if is_tc:
                     existing_type_checking_if = n
 
         edits: list[FileEdit] = []

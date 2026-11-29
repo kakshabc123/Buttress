@@ -15,6 +15,7 @@ from buttress.application.context import ApplicationContext
 from buttress.application.contract_service import ContractService
 from buttress.application.report_service import ReportService
 from buttress.configuration.precedence import resolve_project_configuration
+from buttress.domain.contract import EvaluationSummary
 from buttress.domain.finding import Severity
 
 console = Console()
@@ -124,7 +125,32 @@ def check_cmd(
     )
 
     if not contracts:
-        console.print("[yellow]No architectural contracts or module policies configured to evaluate.[/yellow]")
+        if output_format == "terminal" and not output_file:
+            console.print("[yellow]No architectural contracts or module policies configured to evaluate.[/yellow]")
+            sys.exit(0)
+        empty_summary = EvaluationSummary()
+        rendered_empty = ""
+        if output_format == "text":
+            rendered_empty = report_service.format_plain_text([])
+        elif output_format == "json":
+            rendered_empty = report_service.format_json([], empty_summary)
+        elif output_format == "sarif":
+            rendered_empty = report_service.format_sarif([])
+        elif output_format == "github":
+            rendered_empty = report_service.format_github([], ctx.project_root)
+        elif output_file:
+            if output_file.suffix == ".json":
+                rendered_empty = report_service.format_json([], empty_summary)
+            elif output_file.suffix == ".sarif":
+                rendered_empty = report_service.format_sarif([])
+            else:
+                rendered_empty = report_service.format_plain_text([])
+        if output_file and rendered_empty:
+            output_file.parent.mkdir(parents=True, exist_ok=True)
+            output_file.write_text(rendered_empty, encoding="utf-8")
+            console.print(f"Report exported to [green]{output_file}[/green]")
+        elif rendered_empty:
+            click.echo(rendered_empty)
         sys.exit(0)
 
     active_findings, suppressed_findings, summary = contract_service.evaluate_all(
@@ -183,8 +209,17 @@ def check_cmd(
     elif rendered_output and output_format != "terminal":
         click.echo(rendered_output)
 
-    # 5. Determine exit code
-    threshold_severity = Severity.WARNING if fail_on.lower() == "warning" else Severity.ERROR
+    # 5. Determine exit code (respect config.treat_warnings_as_errors unless CLI --fail-on explicitly overridden)
+    current_click_ctx = click.get_current_context(silent=True)
+    fail_on_source = current_click_ctx.get_parameter_source("fail_on") if current_click_ctx else None
+    effective_fail_on = fail_on.lower()
+    if (
+        config.treat_warnings_as_errors
+        and fail_on_source == click.core.ParameterSource.DEFAULT
+    ):
+        effective_fail_on = "warning"
+
+    threshold_severity = Severity.WARNING if effective_fail_on == "warning" else Severity.ERROR
     failing_violations = [
         f for f in active_findings
         if f.severity == Severity.ERROR or (threshold_severity == Severity.WARNING and f.severity == Severity.WARNING)

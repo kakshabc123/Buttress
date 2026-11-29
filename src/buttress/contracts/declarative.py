@@ -383,7 +383,7 @@ class DeclarativeContract(BaseContract):
 
         for src in sorted(sources):
             for tgt in sorted(graph.direct_dependencies(src)):
-                if src == tgt:
+                if src == tgt or tgt in sources:
                     continue
                 is_allowed = (
                     tgt in allowed
@@ -551,10 +551,14 @@ class DeclarativeContract(BaseContract):
         all_nodes = set(graph.nodes)
 
         def get_owner(mod_name: str) -> Optional[str]:
-            for pat, owner in self.ownership_map.items():
-                if pat == mod_name or fnmatch.fnmatch(mod_name, pat) or mod_name.startswith(f"{pat}."):
-                    return owner
-            return None
+            matches = [
+                (pat, owner)
+                for pat, owner in self.ownership_map.items()
+                if pat == mod_name or fnmatch.fnmatch(mod_name, pat) or mod_name.startswith(f"{pat}.")
+            ]
+            if not matches:
+                return None
+            return max(matches, key=lambda item: len(item[0]))[1]
 
         for src in sorted(all_nodes):
             src_owner = get_owner(src)
@@ -563,6 +567,8 @@ class DeclarativeContract(BaseContract):
             for tgt in sorted(graph.direct_dependencies(src)):
                 tgt_owner = get_owner(tgt)
                 if not tgt_owner or src_owner == tgt_owner:
+                    continue
+                if any(rule.matches_edge(src, tgt) for rule in self.ignore_rules):
                     continue
 
                 is_allowed = False
@@ -621,6 +627,10 @@ class DeclarativeContract(BaseContract):
         all_nodes = set(graph.nodes)
         importers = expand_module_patterns(self.allowed_importers, all_nodes, as_packages=self.as_packages)
         restricted = expand_module_patterns(self.restricted_targets, all_nodes, as_packages=self.as_packages)
+        restricted_groups = [
+            expand_module_patterns((pat,), all_nodes, as_packages=self.as_packages)
+            for pat in self.restricted_targets
+        ]
 
         for src in sorted(all_nodes):
             is_importer_exempt = src in importers or any(
@@ -630,11 +640,16 @@ class DeclarativeContract(BaseContract):
             if is_importer_exempt:
                 continue
             for tgt in sorted(graph.direct_dependencies(src)):
+                is_internal = any(src in group and tgt in group for group in restricted_groups)
+                if is_internal:
+                    continue
                 is_restricted = tgt in restricted or any(
                     _matches_pattern(tgt, pat, self.as_packages)
                     for pat in self.restricted_targets
                 )
                 if is_restricted:
+                    if any(rule.matches_edge(src, tgt) for rule in self.ignore_rules):
+                        continue
                     edge = graph.get_edge(src, tgt)
                     loc = edge.sites[0].location if edge and edge.sites else None
                     fp = compute_finding_fingerprint(

@@ -53,8 +53,8 @@ def pytest_collection_modifyitems(
         include_uncommitted=True,
     )
 
-    if result.is_full_run_required or not result.affected_test_files:
-        # Conservative fallback or no impact detected: keep all items
+    if result.is_full_run_required:
+        # Conservative fallback: keep all items
         return
 
     affected_posix = {p.resolve().as_posix() for p in result.affected_test_files}

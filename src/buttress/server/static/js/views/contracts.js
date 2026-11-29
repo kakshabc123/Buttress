@@ -35,7 +35,13 @@ function summarizeContract(c) {
     }
     return `restricted: ${(c.restricted_targets || []).join(", ") || "custom"}`;
   }
-  if (c.type === "layers") return `layers: ${(c.layers || []).join(" > ")}`;
+  if (c.type === "layers") {
+    if (c.dimensions) {
+      const dimCount = Array.isArray(c.dimensions) ? c.dimensions.length : Object.keys(c.dimensions).length;
+      return `${dimCount} dimension(s)${c.layers ? ` + ${c.layers.length} layers` : ""}`;
+    }
+    return `layers: ${(c.layers || []).map((l) => (Array.isArray(l) ? `[${l.join(", ")}]` : l)).join(" > ")}`;
+  }
   if (c.type === "forbidden") return `${(c.source_modules || []).join(", ") || "*"} -> ${(c.forbidden_modules || []).join(", ")}`;
   if (c.type === "independence") return `independent: ${(c.modules || []).join(", ")}`;
   if (c.type === "protected") return `protected: ${(c.packages || []).join(", ")}`;
@@ -127,6 +133,7 @@ export async function renderContracts(container, { isStale, onCleanup }) {
   let loadedContracts = [];
   let availableTypes = [];
   let activeCategory = "all";
+  let editingContract = null;
 
   const panel = document.getElementById("new-contract-panel");
   const typeSelect = document.getElementById("contract-type");
@@ -352,6 +359,7 @@ export async function renderContracts(container, { isStale, onCleanup }) {
   typeSelect.addEventListener("change", () => renderDynamicFields(typeSelect.value));
 
   document.getElementById("btn-toggle-new-contract").addEventListener("click", () => {
+    editingContract = null;
     isEditingInput.value = "false";
     editorTitle.textContent = "Create Architectural Contract";
     nameInput.disabled = false;
@@ -367,7 +375,8 @@ export async function renderContracts(container, { isStale, onCleanup }) {
     const type = typeSelect.value;
     const severity = document.getElementById("contract-severity").value;
     const description = document.getElementById("contract-desc").value.trim();
-    const payload = { name, type, severity, description };
+    const basePreserved = isEditingInput.value === "true" && editingContract ? { ...editingContract } : {};
+    const payload = { ...basePreserved, name, type, severity, description };
 
     if (type === "custom" || type === "declarative") {
       const cap = document.getElementById("rule-custom-capability").value;
@@ -579,6 +588,7 @@ export async function renderContracts(container, { isStale, onCleanup }) {
       btn.addEventListener("click", () => {
         const c = loadedContracts.find((item) => item.name === btn.getAttribute("data-name"));
         if (!c) return;
+        editingContract = c;
         isEditingInput.value = "true";
         editorTitle.textContent = `Edit Contract: ${c.name}`;
         nameInput.value = c.name;

@@ -6,7 +6,7 @@ Verifies contract integrity, prevents cyclic layer definitions, and detects poli
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from buttress.configuration.models import ButtressConfig, ContractType
 from buttress.contracts.declarative import DeclarativeCapability
@@ -18,6 +18,36 @@ from buttress.domain.exceptions import (
 
 if TYPE_CHECKING:
     from buttress.contracts.registry import ContractRegistry
+
+
+def _validate_layer_sequence(
+    name: str,
+    layers: Any,
+    res_str: Optional[str],
+    context_label: str = "Layers contract",
+) -> None:
+    """Validate minimum layer count, string elements, and uniqueness."""
+    if not isinstance(layers, list) or len(layers) < 2:
+        raise ConflictingConfigurationError(
+            f"{context_label} '{name}' must define at least 2 layers.",
+            resource=res_str,
+            details={"layers": layers},
+        )
+    flattened_layers: list[str] = []
+    for item in layers:
+        items_to_check = item if isinstance(item, list) else [item]
+        for layer_name in items_to_check:
+            if not isinstance(layer_name, str) or not layer_name.strip():
+                raise ConflictingConfigurationError(
+                    f"{context_label} '{name}' contains invalid layer entry: {layer_name!r}",
+                    resource=res_str,
+                )
+            flattened_layers.append(layer_name)
+    if len(flattened_layers) != len(set(flattened_layers)):
+        raise ConflictingConfigurationError(
+            f"{context_label} '{name}' contains duplicate layer names: {flattened_layers}",
+            resource=res_str,
+        )
 
 
 def validate_configuration_semantics(
@@ -96,11 +126,7 @@ def validate_configuration_semantics(
                         )
                     for dim_name, dim_data in dimensions.items():
                         d_layers = dim_data.get("layers", []) if isinstance(dim_data, dict) else dim_data
-                        if not isinstance(d_layers, list) or len(d_layers) < 2:
-                            raise ConflictingConfigurationError(
-                                f"Dimension '{dim_name}' in layers contract '{name}' must define at least 2 layers.",
-                                resource=res_str,
-                            )
+                        _validate_layer_sequence(f"{name}:{dim_name}", d_layers, res_str, context_label="Dimension")
                 elif isinstance(dimensions, list):
                     if len(dimensions) < 1:
                         raise ConflictingConfigurationError(
@@ -110,11 +136,7 @@ def validate_configuration_semantics(
                     for idx, dim_item in enumerate(dimensions):
                         dim_name = dim_item.get("name", f"#{idx}") if isinstance(dim_item, dict) else getattr(dim_item, "name", f"#{idx}")
                         d_layers = dim_item.get("layers", []) if isinstance(dim_item, dict) else getattr(dim_item, "layers", [])
-                        if not isinstance(d_layers, list) or len(d_layers) < 2:
-                            raise ConflictingConfigurationError(
-                                f"Dimension '{dim_name}' in layers contract '{name}' must define at least 2 layers.",
-                                resource=res_str,
-                            )
+                        _validate_layer_sequence(f"{name}:{dim_name}", d_layers, res_str, context_label="Dimension")
                 else:
                     raise ConflictingConfigurationError(
                         f"Layers contract '{name}' has invalid 'dimensions' structure.",
@@ -122,24 +144,7 @@ def validate_configuration_semantics(
                     )
             else:
                 layers = contract_dict.get("layers", [])
-                if not isinstance(layers, list) or len(layers) < 2:
-                    raise ConflictingConfigurationError(
-                        f"Layers contract '{name}' must define at least 2 layers or configure 'dimensions'.",
-                        resource=res_str,
-                        details={"layers": layers},
-                    )
-                # Check for duplicate layer names
-                flattened_layers: list[str] = []
-                for item in layers:
-                    if isinstance(item, list):
-                        flattened_layers.extend(item)
-                    else:
-                        flattened_layers.append(item)
-                if len(flattened_layers) != len(set(flattened_layers)):
-                    raise ConflictingConfigurationError(
-                        f"Layers contract '{name}' contains duplicate layer names: {flattened_layers}",
-                        resource=res_str,
-                    )
+                _validate_layer_sequence(name, layers, res_str)
 
         elif c_type == ContractType.INDEPENDENCE.value:
             modules = contract_dict.get("modules", [])

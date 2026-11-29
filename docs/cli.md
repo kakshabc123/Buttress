@@ -54,7 +54,7 @@ Inspect, validate, export schema, or migrate configuration files:
 - `buttress config migrate --from-tach tach.toml`: Convert a legacy `tach.toml` file into `buttress.toml`.
 
 ### `buttress doctor`
-Runs environment diagnostics covering Buttress version, Python runtime, config discovery, source roots, Grimp backend, cache readability, `git` binary, and `pytest` plugin visibility.
+Runs environment diagnostics covering Buttress version, Python runtime, config discovery, source roots, Grimp backend, cache readability, `git` binary, and `pytest` plugin visibility. Exits `1` if any diagnostic component fails.
 
 ## 4. Scanning & Contract Checking Commands
 
@@ -75,10 +75,10 @@ buttress check --no-baseline --fail-on warning
 ```
 
 ### `buttress check-external`
-Cross-checks imported third-party modules against declared requirements in `pyproject.toml` / requirements files:
+Cross-checks imported third-party modules against declared requirements in `pyproject.toml` / requirements files (exiting `1` on failures across both terminal and JSON modes, and supporting `-o path`):
 ```bash
 buttress check-external --include-optional
-buttress check-external --manifest requirements.txt --json
+buttress check-external --manifest requirements.txt -f json -o external_deps.json
 ```
 
 ### `buttress contracts`
@@ -98,7 +98,7 @@ buttress explain myapp.domain myapp.web --json
 - `buttress map --direction both`: Print afferent/efferent module coupling maps.
 
 ### `buttress architecture` & `buttress diff`
-- `buttress architecture layers`: Render structured layer hierarchy trees.
+- `buttress architecture layers`: Render structured layer hierarchy trees (including nested sibling groups and multi-dimensional layer contracts).
 - `buttress architecture diff --base HEAD~1`: Compare topology additions and removals across Git commits.
 - `buttress diff --base HEAD~1`: Summarize import edge changes and net compliance deltas.
 

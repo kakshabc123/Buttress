@@ -166,8 +166,11 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
         for key, val in headers.items():
             self.send_header(key, val)
         self.send_header("Content-Length", str(len(resp.body)))
-        self.end_headers()
-        self.wfile.write(resp.body)
+        try:
+            self.end_headers()
+            self.wfile.write(resp.body)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass
 
     def log_message(self, format: str, *args: object) -> None:
         """Quiet default logging in production."""

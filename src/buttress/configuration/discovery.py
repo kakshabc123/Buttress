@@ -14,7 +14,7 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
-from buttress.domain.exceptions import MissingConfigurationError
+from buttress.domain.exceptions import ConfigurationError, MissingConfigurationError
 
 
 def find_config_file(
@@ -58,7 +58,13 @@ def find_config_file(
                 tool_table = data.get("tool")
                 if isinstance(tool_table, dict) and "buttress" in tool_table:
                     return pyproject
-            except (OSError, Exception):
+            except tomllib.TOMLDecodeError as exc:
+                raise ConfigurationError(
+                    f"Syntax error in configuration file '{pyproject}': {exc}",
+                    resource=str(pyproject),
+                    remediation="Verify TOML formatting and syntax in pyproject.toml.",
+                ) from exc
+            except OSError:
                 pass
 
         parent = current.parent

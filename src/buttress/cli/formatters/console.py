@@ -9,8 +9,15 @@ from rich.panel import Panel
 from rich.tree import Tree
 
 
+def _format_layer_item(layer: str | Sequence[str]) -> str:
+    """Format a layer entry that may be a single module or a sibling group."""
+    if isinstance(layer, str):
+        return layer
+    return f"[{', '.join(str(item) for item in layer)}]"
+
+
 def build_layer_tree(
-    layers: Sequence[str],
+    layers: Sequence[str | Sequence[str]],
     containers: Optional[Sequence[str]] = None,
     rule_name: str = "Layer Hierarchy",
 ) -> Tree:
@@ -20,21 +27,21 @@ def build_layer_tree(
 
     for idx, layer in enumerate(layers):
         layer_num = idx + 1
-        allowed_targets = layers[idx + 1 :]
+        allowed_targets = [_format_layer_item(item) for item in layers[idx + 1 :]]
         if allowed_targets:
             desc = f"[dim](can import: [green]{', '.join(allowed_targets)}[/green])[/dim]"
         else:
             desc = "[dim](base layer: cannot import higher layers)[/dim]"
 
         root.add(
-            f"[bold yellow][Layer {layer_num}][/bold yellow] [bold white]{layer}[/bold white] {desc}"
+            f"[bold yellow][Layer {layer_num}][/bold yellow] [bold white]{_format_layer_item(layer)}[/bold white] {desc}"
         )
 
     return root
 
 
 def render_layer_tree_text(
-    layers: Sequence[str],
+    layers: Sequence[str | Sequence[str]],
     containers: Optional[Sequence[str]] = None,
     rule_name: str = "Layer Hierarchy",
 ) -> str:
@@ -47,7 +54,7 @@ def render_layer_tree_text(
 
 def print_layer_tree(
     console: Console,
-    layers: Sequence[str],
+    layers: Sequence[str | Sequence[str]],
     containers: Optional[Sequence[str]] = None,
     rule_name: str = "Layer Hierarchy",
 ) -> None:

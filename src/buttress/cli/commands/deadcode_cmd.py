@@ -75,7 +75,7 @@ def deadcode_scan(
     deadcode_candidates = []
     for mod in sorted(graph.nodes):
         # Exclude entrypoints and root modules like __main__, __init__, cli
-        if mod.endswith(".__main__") or mod.endswith(".cli") or "." not in mod:
+        if mod.endswith(".__main__") or mod.endswith(".__init__") or mod.endswith(".cli") or "." not in mod:
             continue
         dependents = graph.direct_dependents(mod)
         if not dependents:
@@ -124,30 +124,43 @@ def deadcode_scan(
             click.echo(json_str)
         return
 
-    console.print(f"\n[bold cyan]Buttress Dead-Code Candidate Scan: {ctx.project_root.name}[/bold cyan]\n")
+    record_console = Console(record=True, color_system=None, width=100) if output_file else None
+    out_con = record_console or console
+    out_con.print(f"\n[bold cyan]Buttress Dead-Code Candidate Scan: {ctx.project_root.name}[/bold cyan]\n")
     if not deadcode_candidates and not unreferenced_symbols:
-        console.print("[bold green]✓ Zero unreferenced candidate modules or interface symbols discovered.[/bold green]\n")
-        return
+        out_con.print("[bold green]✓ Zero unreferenced candidate modules or interface symbols discovered.[/bold green]\n")
+    else:
+        if deadcode_candidates:
+            table = Table(title=f"Potentially Unreferenced Modules ({len(deadcode_candidates)})", header_style="bold yellow")
+            table.add_column("Module Path", style="cyan")
+            table.add_column("Reason", style="dim")
+            for candidate in deadcode_candidates:
+                table.add_row(candidate, "Zero internal incoming imports")
+            out_con.print(table)
+            out_con.print()
 
-    if deadcode_candidates:
-        table = Table(title=f"Potentially Unreferenced Modules ({len(deadcode_candidates)})", header_style="bold yellow")
-        table.add_column("Module Path", style="cyan")
-        table.add_column("Reason", style="dim")
-        for candidate in deadcode_candidates:
-            table.add_row(candidate, "Zero internal incoming imports")
-        console.print(table)
-        console.print()
+        if unreferenced_symbols:
+            s_table = Table(title=f"Unreferenced Public Interface Symbols ({len(unreferenced_symbols)})", header_style="bold magenta")
+            s_table.add_column("Module", style="yellow")
+            s_table.add_column("Unreferenced Symbol", style="cyan")
+            s_table.add_column("Reason", style="dim")
+            for item in unreferenced_symbols:
+                s_table.add_row(item["module"], item["symbol"], "Declared in public_interface but never imported by external modules")
+            out_con.print(s_table)
+            out_con.print()
 
-    if unreferenced_symbols:
-        s_table = Table(title=f"Unreferenced Public Interface Symbols ({len(unreferenced_symbols)})", header_style="bold magenta")
-        s_table.add_column("Module", style="yellow")
-        s_table.add_column("Unreferenced Symbol", style="cyan")
-        s_table.add_column("Reason", style="dim")
-        for item in unreferenced_symbols:
-            s_table.add_row(item["module"], item["symbol"], "Declared in public_interface but never imported by external modules")
-        console.print(s_table)
-        console.print()
+        out_con.print(
+            "[dim]Note: Verify if these modules/symbols are external entrypoints or dynamic imports before deleting.[/dim]\n"
+        )
 
-    console.print(
-        "[dim]Note: Verify if these modules/symbols are external entrypoints or dynamic imports before deleting.[/dim]\n"
-    )
+    if output_file and record_console is not None:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        rendered = (
+            json.dumps(report_data, indent=2)
+            if output_file.suffix.lower() == ".json"
+            else record_console.export_text()
+        )
+        output_file.write_text(rendered, encoding="utf-8")
+        if output_file.suffix.lower() != ".json":
+            console.print(rendered)
+        console.print(f"Report saved to [green]{output_file}[/green]")

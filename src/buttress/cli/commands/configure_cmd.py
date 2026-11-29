@@ -206,7 +206,7 @@ def configure_cmd(
                     ", ".join(c.get("source_modules", [])),
                     ", ".join(c.get("forbidden_modules", [])),
                     "Yes" if c.get("allow_indirect") else "No",
-                    "Yes" if c.get("as_packages") else "No",
+                    "Yes" if c.get("as_packages", True) else "No",
                     str(c.get("severity", "error")).upper(),
                 )
             console.print(table)

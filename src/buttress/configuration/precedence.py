@@ -17,8 +17,10 @@ from buttress.configuration.discovery import (
     find_config_file,
 )
 from buttress.configuration.domain import DomainConfigDiscovery
-from buttress.configuration.loader import load_config
+from buttress.configuration.loader import apply_env_overrides, load_config
 from buttress.configuration.models import ButtressConfig
+from buttress.configuration.validator import validate_configuration_semantics
+from buttress.domain.exceptions import ConfigurationError
 
 
 def resolve_project_configuration(
@@ -38,8 +40,8 @@ def resolve_project_configuration(
     if config_file:
         config = load_config(config_file, profile=profile)
     else:
-        # Default empty configuration if no config file discovered
-        config = ButtressConfig()
+        # Default configuration if no config file discovered, still honoring BUTTRESS_* env overrides
+        config = ButtressConfig(**apply_env_overrides({}))
         config_file = context.project_root / "buttress.toml"
 
     # If source_roots not explicitly configured, discover them
@@ -72,8 +74,11 @@ def resolve_project_configuration(
         if domain_configs:
             domain_modules = DomainConfigDiscovery.resolve_cross_domain_policies(domain_configs)
             config.modules.extend(domain_modules)
+            validate_configuration_semantics(config, config_file)
+    except ConfigurationError:
+        raise
     except Exception:
-        # Ignore domain discovery errors if not running in a monorepo setup
+        # Ignore non-configuration domain discovery errors (e.g. unreadable paths)
         pass
 
     return config, config_file

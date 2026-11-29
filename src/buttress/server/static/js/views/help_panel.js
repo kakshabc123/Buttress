@@ -112,15 +112,15 @@ export async function renderHelpSection(host, { isStale }) {
             <thead><tr><th scope="col">Flag</th><th scope="col">Description</th></tr></thead>
             <tbody>
               ${(cliData.global_options || [])
-                .map(
-                  (opt) => `
+        .map(
+          (opt) => `
                 <tr>
                   <td class="mono text-strong" style="white-space:nowrap;">${escapeHtml(opt.flags.join(", "))}</td>
                   <td class="text-secondary">${escapeHtml(opt.help)}</td>
                 </tr>
               `
-                )
-                .join("")}
+        )
+        .join("")}
             </tbody>
           </table>
         </div>
@@ -173,9 +173,8 @@ export async function renderHelpSection(host, { isStale }) {
               <span>${escapeHtml(c.usage)}</span>
               <span class="text-muted" style="font-size:11px;">Example: <code>${escapeHtml(c.example)}</code></span>
             </div>
-            ${
-              allParams.length > 0
-                ? `
+            ${allParams.length > 0
+              ? `
               <details style="margin-top:8px;">
                 <summary style="cursor:pointer; font-size:11.5px; color:var(--text-secondary);">Arguments &amp; Flags (${allParams.length})</summary>
                 <div class="table-scroll" style="margin-top:6px;">
@@ -183,28 +182,28 @@ export async function renderHelpSection(host, { isStale }) {
                     <thead><tr><th scope="col">Param</th><th scope="col">Requirement / Default</th><th scope="col">Details</th></tr></thead>
                     <tbody>
                       ${allParams
-                        .map((p) => {
-                          const reqLabel = p.required
-                            ? "Required"
-                            : p.default !== null && p.default !== undefined
-                              ? `Optional (default: ${p.default})`
-                              : "Optional";
-                          const choicesStr = p.choices ? ` [${p.choices.join("|")}]` : "";
-                          return `
+                .map((p) => {
+                  const reqLabel = p.required
+                    ? "Required"
+                    : p.default !== null && p.default !== undefined
+                      ? `Optional (default: ${p.default})`
+                      : "Optional";
+                  const choicesStr = p.choices ? ` [${p.choices.join("|")}]` : "";
+                  return `
                           <tr>
                             <td class="mono text-strong" style="white-space:nowrap;">${escapeHtml(p.flags.join(", "))}${escapeHtml(choicesStr)}</td>
                             <td class="text-muted" style="white-space:nowrap;">${escapeHtml(reqLabel)}</td>
                             <td class="text-secondary">${escapeHtml(p.help)}</td>
                           </tr>
                         `;
-                        })
-                        .join("")}
+                })
+                .join("")}
                     </tbody>
                   </table>
                 </div>
               </details>
             `
-                : ""
+              : ""
             }
           </div>
         `;
@@ -225,7 +224,7 @@ export async function renderHelpSection(host, { isStale }) {
     bodyEl.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:10px;">
         ${GETTING_STARTED_STEPS.map(
-          (item) => `
+      (item) => `
           <div class="cli-cmd-card">
             <div class="cli-cmd-head">
               <span style="font-weight:600; font-size:12.5px; color:var(--text-strong);">${escapeHtml(item.step)}</span>
@@ -235,7 +234,7 @@ export async function renderHelpSection(host, { isStale }) {
             <div class="cli-cmd-usage"><span>${escapeHtml(item.cmd)}</span></div>
           </div>
         `
-        ).join("")}
+    ).join("")}
       </div>
     `;
     bodyEl.querySelectorAll(".btn-copy-step").forEach((btn) => {
@@ -307,7 +306,7 @@ export async function renderHelpSection(host, { isStale }) {
             Buttress discovers standalone <code>buttress.toml</code> first, then <code>[tool.buttress]</code> in <code>pyproject.toml</code>:
           </p>
           <div class="mono text-strong" style="font-size:12px;">
-            1. CLI Options (&ndash;config, &ndash;root, &ndash;strict-analysis) &gt; 2. Environment Variables &gt; 3. Local Domain Configs &gt; 4. Project Root Config &gt; 5. Defaults
+            1. CLI Options (--config, --root, --strict-analysis) &gt; 2. Environment Variables &gt; 3. Local Domain Configs &gt; 4. Project Root Config &gt; 5. Defaults
           </div>
         </div>
 
@@ -318,15 +317,15 @@ export async function renderHelpSection(host, { isStale }) {
               <thead><tr><th scope="col">Variable</th><th scope="col">Effect</th></tr></thead>
               <tbody>
                 ${envs
-                  .map(
-                    (e) => `
+        .map(
+          (e) => `
                   <tr>
                     <td class="mono text-strong">${escapeHtml(e.name)}</td>
                     <td class="text-secondary">${escapeHtml(e.effect)}</td>
                   </tr>
                 `
-                  )
-                  .join("")}
+        )
+        .join("")}
               </tbody>
             </table>
           </div>
@@ -359,8 +358,8 @@ export async function renderHelpSection(host, { isStale }) {
           <thead><tr><th scope="col">Document</th><th scope="col">Coverage</th><th scope="col" style="text-align:right;">Open</th></tr></thead>
           <tbody>
             ${docs
-              .map(
-                (d) => `
+        .map(
+          (d) => `
               <tr>
                 <td class="text-strong" style="font-weight:600;">${escapeHtml(d.title)}<div class="mono text-muted" style="font-size:11px;">${escapeHtml(d.rel_path)}</div></td>
                 <td class="text-secondary">${escapeHtml(d.topic)}</td>
@@ -369,8 +368,8 @@ export async function renderHelpSection(host, { isStale }) {
                 </td>
               </tr>
             `
-              )
-              .join("")}
+        )
+        .join("")}
           </tbody>
         </table>
       </div>

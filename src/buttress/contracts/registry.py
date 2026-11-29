@@ -184,6 +184,9 @@ class ContractRegistry:
                 import pkg_resources
                 eps = [ep for ep in pkg_resources.iter_entry_points("buttress.contracts")]
             for ep in eps:
+                existing_meta = self._metadata.get(ep.name)
+                if existing_meta and existing_meta.is_builtin:
+                    continue
                 try:
                     contract_cls = ep.load()
                     if issubclass(contract_cls, BaseContract):
@@ -307,6 +310,8 @@ class ContractRegistry:
         rationale = config_dict.get("rationale")
         team_owner = config_dict.get("team_owner")
         ignore_imports = config_dict.get("ignore_imports", [])
+        raw_uis = config_dict.get("unmatched_ignore_severity", "warning")
+        unmatched_ignore_severity = Severity(raw_uis) if isinstance(raw_uis, str) else raw_uis
 
         # Validate required fields if specified in metadata
         if meta and meta.required_fields:
@@ -324,6 +329,7 @@ class ContractRegistry:
                 allow_indirect=config_dict.get("allow_indirect", False),
                 as_packages=config_dict.get("as_packages", True),
                 ignore_imports=ignore_imports,
+                unmatched_ignore_severity=unmatched_ignore_severity,
                 severity=severity,
                 guidance=guidance,
                 rationale=rationale,
@@ -335,6 +341,7 @@ class ContractRegistry:
                 packages=config_dict["packages"],
                 allowed_importers=config_dict["allowed_importers"],
                 ignore_imports=ignore_imports,
+                unmatched_ignore_severity=unmatched_ignore_severity,
                 severity=severity,
                 guidance=guidance,
                 rationale=rationale,
@@ -351,6 +358,7 @@ class ContractRegistry:
                 closed=config_dict.get("closed", False),
                 dimensions=config_dict.get("dimensions"),
                 ignore_imports=ignore_imports,
+                unmatched_ignore_severity=unmatched_ignore_severity,
                 severity=severity,
                 guidance=guidance,
                 rationale=rationale,
@@ -361,6 +369,7 @@ class ContractRegistry:
                 name=name,
                 modules=config_dict["modules"],
                 ignore_imports=ignore_imports,
+                unmatched_ignore_severity=unmatched_ignore_severity,
                 severity=severity,
                 guidance=guidance,
                 rationale=rationale,
@@ -373,6 +382,7 @@ class ContractRegistry:
                 recursive=config_dict.get("recursive", True),
                 max_depth=config_dict.get("max_depth"),
                 ignore_imports=ignore_imports,
+                unmatched_ignore_severity=unmatched_ignore_severity,
                 severity=severity,
                 guidance=guidance,
                 rationale=rationale,
@@ -401,7 +411,7 @@ class ContractRegistry:
         elif c_type in ("custom", "declarative"):
             extra_kwargs = {
                 k: v for k, v in config_dict.items()
-                if k not in ("name", "type", "severity", "guidance", "rationale", "team_owner", "ignore_imports")
+                if k not in ("name", "type", "severity", "guidance", "rationale", "team_owner", "ignore_imports", "unmatched_ignore_severity")
             }
             return DeclarativeContract(
                 name=name,
@@ -411,6 +421,7 @@ class ContractRegistry:
                 rationale=rationale,
                 team_owner=team_owner,
                 ignore_imports=ignore_imports,
+                unmatched_ignore_severity=unmatched_ignore_severity,
                 **extra_kwargs,
             )
 

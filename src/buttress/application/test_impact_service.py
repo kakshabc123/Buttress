@@ -89,8 +89,12 @@ class TestImpactService:
         root = repo_dir.resolve()
         tests_dir = root / "tests"
 
-        # Find all test files in project
-        all_test_files = sorted(tests_dir.rglob("test_*.py")) if tests_dir.is_dir() else []
+        # Find all test files in project (support both test_*.py and *_test.py)
+        all_test_files = (
+            sorted(set(tests_dir.rglob("test_*.py")) | set(tests_dir.rglob("*_test.py")))
+            if tests_dir.is_dir()
+            else []
+        )
 
         # 1. Check if git repo exists; if not, conservative fallback: select all tests
         if not self.git.is_git_repository(root):
@@ -157,9 +161,10 @@ class TestImpactService:
         # 5. Map changed files to module names
         changed_modules = self.git.map_files_to_modules(changed_files, project)
 
+        all_test_resolved = {p.resolve() for p in all_test_files}
         if not changed_modules:
             # If changed files are Python test files themselves
-            test_files_changed = [f for f in changed_files if f in all_test_files]
+            test_files_changed = [f.resolve() for f in changed_files if f.resolve() in all_test_resolved]
             if test_files_changed:
                 return TestImpactResult(
                     changed_files=changed_files,
@@ -190,8 +195,9 @@ class TestImpactService:
 
         # Also select test files that were directly modified
         for f in changed_files:
-            if f in all_test_files:
-                selected_tests.add(f)
+            resolved_f = f.resolve()
+            if resolved_f in all_test_resolved:
+                selected_tests.add(resolved_f)
 
         for test_file in all_test_files:
             # Find module corresponding to this test file
@@ -208,6 +214,6 @@ class TestImpactService:
             changed_modules=changed_modules,
             affected_modules=affected_modules,
             affected_test_files=sorted(selected_tests),
-            is_full_run_required=len(selected_tests) == len(all_test_files),
+            is_full_run_required=bool(all_test_files) and len(selected_tests) == len(all_test_files),
             reason=f"Found {len(selected_tests)} test(s) impacted by {len(changed_modules)} changed module(s).",
         )

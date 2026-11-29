@@ -64,23 +64,25 @@ class GitAdapter:
         """Return list of modified, added, or deleted file paths between two revisions."""
         safe_base = _validate_git_ref(base_ref)
         safe_head = _validate_git_ref(head_ref)
+        resolved_root = repo_dir.resolve()
         try:
-            out = self._run_git(repo_dir, ["diff", "--name-only", f"{safe_base}...{safe_head}"])
+            out = self._run_git(resolved_root, ["diff", "--name-only", f"{safe_base}...{safe_head}"])
             lines = [line.strip() for line in out.splitlines() if line.strip()]
-            return [repo_dir / line for line in lines]
+            return [(resolved_root / line).resolve() for line in lines]
         except VcsError:
             # Fallback to direct two-dot diff
             try:
-                out = self._run_git(repo_dir, ["diff", "--name-only", safe_base, safe_head])
+                out = self._run_git(resolved_root, ["diff", "--name-only", safe_base, safe_head])
                 lines = [line.strip() for line in out.splitlines() if line.strip()]
-                return [repo_dir / line for line in lines]
+                return [(resolved_root / line).resolve() for line in lines]
             except VcsError:
                 return []
 
     def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:
         """Return list of modified files in working directory or index."""
+        resolved_root = repo_dir.resolve()
         try:
-            out = self._run_git(repo_dir, ["status", "--porcelain"], strip_output=False)
+            out = self._run_git(resolved_root, ["status", "--porcelain"], strip_output=False)
             changed: list[Path] = []
             for line in out.splitlines():
                 if len(line) > 3:
@@ -89,7 +91,11 @@ class GitAdapter:
                         path_str = path_str.split(" -> ", 1)[1].strip()
                     if len(path_str) >= 2 and path_str[0] == '"' and path_str[-1] == '"':
                         path_str = path_str[1:-1]
-                    changed.append(repo_dir / path_str)
+                    candidate = (resolved_root / path_str).resolve()
+                    if path_str.endswith("/") and candidate.is_dir():
+                        changed.extend(sorted(p.resolve() for p in candidate.rglob("*.py")))
+                    else:
+                        changed.append(candidate)
             return changed
         except VcsError:
             return []

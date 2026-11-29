@@ -119,12 +119,23 @@ class RemoveUnusedForbiddenImportRule(BaseRemediationRule):
 
         # It is completely unused -> Safe to remove
         rel_path = finding.location.file_path
-        mod_content, edits = SourceCodeTransformer.remove_import(
-            file_path=rel_path,
-            source=source,
-            target_line=finding.location.line,
-            symbol=target_sym if isinstance(node, ast.ImportFrom) and len(node.names) > 1 else None,
-        )
+        try:
+            mod_content, edits = SourceCodeTransformer.remove_import(
+                file_path=rel_path,
+                source=source,
+                target_line=finding.location.line,
+                symbol=target_sym if isinstance(node, ast.ImportFrom) and len(node.names) > 1 else None,
+            )
+        except Exception as exc:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.BLOCKED,
+                explanation=f"Could not remove unused import: {exc}",
+                blocked_reason=str(exc),
+            )
 
         diff = DiffGenerator.compute_diff(
             file_path=rel_path.as_posix(),

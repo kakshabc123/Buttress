@@ -206,10 +206,25 @@ def architecture_layers_cmd(ctx: ApplicationContext) -> None:
         return
 
     for c in layer_contracts:
-        layers = c.get("layers", [])
+        layers = c.get("layers") or []
         containers = c.get("containers")
         rule_name = c.get("name", "Layers")
-        print_layer_tree(console, layers=layers, containers=containers, rule_name=rule_name)
+        if layers:
+            print_layer_tree(console, layers=layers, containers=containers, rule_name=rule_name)
+        dimensions = c.get("dimensions") or []
+        if isinstance(dimensions, dict):
+            for dim_name, dim_val in dimensions.items():
+                d_layers = dim_val.get("layers", []) if isinstance(dim_val, dict) else dim_val
+                d_containers = dim_val.get("containers", containers) if isinstance(dim_val, dict) else containers
+                if d_layers:
+                    print_layer_tree(console, layers=d_layers, containers=d_containers, rule_name=f"{rule_name} ({dim_name})")
+        elif isinstance(dimensions, list):
+            for idx, dim_val in enumerate(dimensions, start=1):
+                d_name = dim_val.get("name", f"Dimension {idx}") if isinstance(dim_val, dict) else f"Dimension {idx}"
+                d_layers = dim_val.get("layers", []) if isinstance(dim_val, dict) else dim_val
+                d_containers = dim_val.get("containers", containers) if isinstance(dim_val, dict) else containers
+                if d_layers:
+                    print_layer_tree(console, layers=d_layers, containers=d_containers, rule_name=f"{rule_name} ({d_name})")
 
 
 # Register diff under architecture group as well

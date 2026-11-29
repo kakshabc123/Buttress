@@ -140,7 +140,8 @@ def config_migrate(
             err_console.print(f"[bold red]Migration Error:[/bold red] Failed to parse Tach TOML file: {exc}")
             sys.exit(3)
 
-    toml_output = render_to_toml_string(migrated_dict)
+    is_pyproject = output_file is not None and output_file.name == "pyproject.toml"
+    toml_output = render_to_toml_string(migrated_dict, wrap_tool_buttress=is_pyproject)
 
     if output_file:
         output_file.parent.mkdir(parents=True, exist_ok=True)

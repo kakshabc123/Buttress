@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from buttress.domain.baseline import Baseline, BaselineComparisonResult
+from buttress.domain.exceptions import ConfigurationError
 from buttress.domain.finding import Finding
 
 
@@ -23,8 +24,12 @@ class BaselineService:
         try:
             content = json.loads(baseline_path.read_text(encoding="utf-8"))
             return Baseline.from_dict(content, file_path=baseline_path)
-        except (OSError, json.JSONDecodeError):
-            return None
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            raise ConfigurationError(
+                f"Failed to load baseline file '{baseline_path}': {exc}",
+                resource=str(baseline_path),
+                remediation="Verify baseline JSON structure or regenerate with 'buttress baseline create'.",
+            ) from exc
 
     def save_baseline(self, baseline: Baseline, baseline_path: Path) -> None:
         """Atomically persist baseline to JSON file."""

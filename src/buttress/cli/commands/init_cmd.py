@@ -90,16 +90,27 @@ def init_cmd(
     source_roots = []
     packages = []
 
+    resolved_root = ctx.project_root.resolve()
+    rel_source_roots: list[str] = []
     if not no_detect:
-        source_roots = discover_source_roots(ctx.project_root)
-        console.print(f"Discovered source roots: [yellow]{[p.as_posix() for p in source_roots]}[/yellow]")
+        source_roots = discover_source_roots(resolved_root)
+        for sr in source_roots:
+            resolved_sr = sr.resolve()
+            if resolved_sr == resolved_root:
+                rel_source_roots.append(".")
+            else:
+                try:
+                    rel_source_roots.append(resolved_sr.relative_to(resolved_root).as_posix())
+                except ValueError:
+                    rel_source_roots.append(resolved_sr.as_posix())
+        console.print(f"Discovered source roots: [yellow]{rel_source_roots}[/yellow]")
 
         packages = discover_project_packages(source_roots)
         console.print(f"Discovered Python packages: [yellow]{packages}[/yellow]\n")
 
     # Build initial config dictionary
     config_dict: dict[str, object] = {
-        "source_roots": [p.as_posix() for p in source_roots] if source_roots else ["src"],
+        "source_roots": rel_source_roots if rel_source_roots else ["src"],
         "exclude_patterns": list(exclude_paths) if exclude_paths else ["tests/**", "build/**", "dist/**"],
     }
 

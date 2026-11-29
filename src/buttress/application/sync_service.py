@@ -66,21 +66,27 @@ class SyncService:
         target_dict = raw_data.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw_data
 
         existing_modules = target_dict.get("modules", [])
-        existing_by_path = {m.get("path"): m for m in existing_modules if isinstance(m, dict)}
-
         changed = False
         new_modules_list: list[dict[str, Any]] = []
+        seen_paths: set[str] = set()
+
+        for mod_item in existing_modules:
+            if not isinstance(mod_item, dict):
+                continue
+            path = mod_item.get("path")
+            entry = mod_item.copy()
+            if isinstance(path, str):
+                seen_paths.add(path)
+                if path in proposals:
+                    new_deps = proposals[path]
+                    old_deps = sorted(entry.get("depends_on", []))
+                    if old_deps != new_deps:
+                        entry["depends_on"] = new_deps
+                        changed = True
+            new_modules_list.append(entry)
 
         for path, new_deps in sorted(proposals.items()):
-            if path in existing_by_path:
-                entry = existing_by_path[path].copy()
-                old_deps = sorted(entry.get("depends_on", []))
-                if old_deps != new_deps:
-                    entry["depends_on"] = new_deps
-                    changed = True
-                new_modules_list.append(entry)
-            else:
-                # Add new module declaration
+            if path not in seen_paths:
                 new_modules_list.append({"path": path, "depends_on": new_deps})
                 changed = True
 

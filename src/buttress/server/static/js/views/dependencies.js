@@ -143,13 +143,13 @@ export async function renderDependencies(container, { isStale }) {
           </thead>
           <tbody>
             ${rows
-              .map((peerId) => {
-                const edgeMeta = activeDirection === "outgoing"
-                  ? edges.find((e) => e.source === mod.module_id && e.target === peerId)
-                  : edges.find((e) => e.source === peerId && e.target === mod.module_id);
-                const syms = (edgeMeta?.symbols || []).slice(0, 4).join(", ") || "module import";
-                const kind = edgeMeta?.is_type_checking ? "TYPE_CHECKING" : "Runtime";
-                return `
+        .map((peerId) => {
+          const edgeMeta = activeDirection === "outgoing"
+            ? edges.find((e) => e.source === mod.module_id && e.target === peerId)
+            : edges.find((e) => e.source === peerId && e.target === mod.module_id);
+          const syms = (edgeMeta?.symbols || []).slice(0, 4).join(", ") || "module import";
+          const kind = edgeMeta?.is_type_checking ? "TYPE_CHECKING" : "Runtime";
+          return `
                 <tr>
                   <td class="mono text-strong">${escapeHtml(peerId)}</td>
                   <td class="text-secondary">${escapeHtml(kind)}</td>
@@ -159,8 +159,8 @@ export async function renderDependencies(container, { isStale }) {
                   </td>
                 </tr>
               `;
-              })
-              .join("")}
+        })
+        .join("")}
           </tbody>
         </table>
       </div>
@@ -252,8 +252,8 @@ export async function renderDependencies(container, { isStale }) {
             </thead>
             <tbody>
               ${(res.edges || [])
-                .map(
-                  (e, i) => `
+          .map(
+            (e, i) => `
                 <tr>
                   <td class="mono">${i + 1}</td>
                   <td class="mono text-strong">${escapeHtml(e.source)}</td>
@@ -261,8 +261,8 @@ export async function renderDependencies(container, { isStale }) {
                   <td class="mono text-secondary">${escapeHtml(e.file || "—")}${e.line ? `:${e.line}` : ""}</td>
                 </tr>
               `
-                )
-                .join("")}
+          )
+          .join("")}
             </tbody>
           </table>
         </div>
@@ -282,17 +282,23 @@ export async function renderDependencies(container, { isStale }) {
         include_dev: document.getElementById("ext-dev").checked,
         strict_conditional: document.getElementById("ext-cond").checked,
       });
-      const issues = [...(res.undeclared || []), ...(res.unused || [])];
+      const manifests = res.manifest_sources || [];
+      const undeclared = res.undeclared_modules || [];
+      const uninstalled = res.uninstalled_modules || [];
+      const issues = [
+        ...undeclared.map((m) => ({ kind: "Undeclared", module: m })),
+        ...uninstalled.map((m) => ({ kind: "Uninstalled", module: m })),
+      ];
       out.innerHTML = `
         <div class="kpi-grid cols-3" style="margin-bottom:16px;">
-          <div class="kpi-card"><span class="kpi-label">Manifest Status</span><span class="kpi-value" style="font-size:18px;">${res.manifest_found ? "Detected" : "Missing"}</span></div>
-          <div class="kpi-card"><span class="kpi-label">Undeclared Third-Party</span><span class="kpi-value ${(res.undeclared || []).length ? "text-err" : "text-pass"}">${(res.undeclared || []).length}</span></div>
-          <div class="kpi-card"><span class="kpi-label">Unused Declared</span><span class="kpi-value">${(res.unused || []).length}</span></div>
+          <div class="kpi-card"><span class="kpi-label">Manifest Status</span><span class="kpi-value" style="font-size:18px;">${manifests.length > 0 ? `Detected (${manifests.length})` : "Missing"}</span></div>
+          <div class="kpi-card"><span class="kpi-label">Undeclared Third-Party</span><span class="kpi-value ${undeclared.length ? "text-err" : "text-pass"}">${undeclared.length}</span></div>
+          <div class="kpi-card"><span class="kpi-label">Uninstalled Modules</span><span class="kpi-value ${uninstalled.length ? "text-warn" : ""}">${uninstalled.length}</span></div>
         </div>
         ${
           issues.length === 0
             ? emptyStateHtml("External Dependencies Aligned", "Declared package manifests match third-party static imports.")
-            : `<div class="mono text-secondary" style="font-size:12px;">${issues.map((item) => escapeHtml(typeof item === "string" ? item : JSON.stringify(item))).join("<br>")}</div>`
+            : `<div class="mono text-secondary" style="font-size:12px;">${issues.map((item) => escapeHtml(`${item.kind}: ${item.module}`)).join("<br>")}</div>`
         }
       `;
     } catch (err) {

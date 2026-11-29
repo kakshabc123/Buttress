@@ -12,7 +12,7 @@ from typing import Any, Optional, Sequence
 from buttress.domain.contract import BaseContract, ContractResult
 from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
 from buttress.domain.graph import DependencyGraph
-from buttress.domain.policy import ModulePolicy
+from buttress.domain.policy import DeprecatedDependency, ModulePolicy
 
 
 class ModulePolicyContract(BaseContract):
@@ -49,9 +49,23 @@ class ModulePolicyContract(BaseContract):
                         visibility=tuple(p.get("visibility", ("*",))),
                         is_utility=p.get("is_utility", False),
                         is_unchecked=p.get("is_unchecked", False),
-                        public_interface=tuple(p["public_interface"]) if p.get("public_interface") else None,
+                        public_interface=(
+                            tuple(p["public_interface"])
+                            if p.get("public_interface") is not None
+                            else None
+                        ),
                         exclusive_interface=p.get("exclusive_interface", False),
                         domain=p.get("domain"),
+                        deprecated_dependencies=tuple(
+                            d if isinstance(d, DeprecatedDependency) else DeprecatedDependency(
+                                source=d.get("source", p["path"]),
+                                target=d.get("target", "*"),
+                                reason=d.get("reason"),
+                                remove_by=d.get("remove_by"),
+                                guidance=d.get("guidance"),
+                            )
+                            for d in (p.get("deprecated_dependencies") or ())
+                        ),
                     )
                 )
             else:
@@ -288,6 +302,8 @@ class ModulePolicyContract(BaseContract):
         best_match: Optional[ModulePolicy] = None
         best_len = -1
         for policy in self.policies:
+            if policy.path in ("*", "**"):
+                continue
             if policy.matches_source(module_name):
                 if len(policy.path) > best_len:
                     best_match = policy

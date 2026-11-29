@@ -36,6 +36,9 @@ class PluginManager:
                 eps = all_eps.get(self.ENTRY_POINT_GROUP, [])
 
             for ep in eps:
+                existing_meta = self.registry.get_metadata(ep.name)
+                if existing_meta and existing_meta.is_builtin:
+                    continue
                 try:
                     contract_cls = ep.load()
                     self.register_contract_class(contract_cls, name=ep.name)
@@ -91,12 +94,13 @@ class PluginManager:
         """Register a validated custom contract class with the ContractRegistry."""
         self.validate_contract_class(contract_cls, str(contract_cls))
 
-        # Use contract_type attribute or class name if not specified
+        # Use explicit contract_type attribute (ignoring default 'custom') or class name
         c_type = name
         if not c_type:
-            # Check if class has default contract_type attribute or instantiate a temporary dummy
-            c_type = getattr(contract_cls, "contract_type", None)
-            if not c_type or not isinstance(c_type, str):
+            raw_type = getattr(contract_cls, "contract_type", None)
+            if isinstance(raw_type, str) and raw_type.strip() and raw_type != "custom":
+                c_type = raw_type.strip()
+            else:
                 c_type = contract_cls.__name__.lower()
                 if c_type.endswith("contract"):
                     c_type = c_type[:-8]

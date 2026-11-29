@@ -128,6 +128,8 @@ def check_external_cmd(
         "passed": not check_result.undeclared_modules and not check_result.uninstalled_modules,
     }
 
+    failed = bool(check_result.undeclared_modules or (strict and check_result.uninstalled_modules))
+
     if output_format == "json":
         json_str = json.dumps(data, indent=2)
         if output_file:
@@ -136,11 +138,14 @@ def check_external_cmd(
             console.print(f"Report saved to [green]{output_file}[/green]")
         else:
             click.echo(json_str)
+        sys.exit(1 if failed else 0)
     else:
-        console.print("\n[bold cyan]Third-Party External Dependency Check[/bold cyan]\n")
+        record_console = Console(record=True, color_system=None, width=100) if output_file else None
+        out_con = record_console or console
+        out_con.print("\n[bold cyan]Third-Party External Dependency Check[/bold cyan]\n")
         if check_result.manifest_sources:
             manifest_list = ", ".join(check_result.manifest_sources)
-            console.print(f"[dim]Inspected manifests: {manifest_list}[/dim]\n")
+            out_con.print(f"[dim]Inspected manifests: {manifest_list}[/dim]\n")
 
         table = Table(header_style="bold cyan")
         table.add_column("Category", style="yellow")
@@ -157,24 +162,36 @@ def check_external_cmd(
             f"[bold red]{', '.join(check_result.uninstalled_modules)}[/bold red]" if check_result.uninstalled_modules else "[green]None[/green]",
         )
 
-        console.print(table)
+        out_con.print(table)
 
         if check_result.undeclared_modules:
-            console.print("\n[bold red]Undeclared External Dependencies Found:[/bold red]")
+            out_con.print("\n[bold red]Undeclared External Dependencies Found:[/bold red]")
             for mod in check_result.undeclared_modules:
                 occ_list = check_result.occurrences.get(mod, [])
-                console.print(f"  • [bold red]{mod}[/bold red]")
+                out_con.print(f"  • [bold red]{mod}[/bold red]")
                 for occ in occ_list[:5]:
                     f_path = occ.get("file_path", "")
                     line = occ.get("line", 0)
-                    console.print(f"    [dim]imported by {occ.get('source_module')} at {f_path}:{line}[/dim]")
+                    out_con.print(f"    [dim]imported by {occ.get('source_module')} at {f_path}:{line}[/dim]")
                 if len(occ_list) > 5:
-                    console.print(f"    [dim]... and {len(occ_list) - 5} more locations[/dim]")
-                console.print(f"    [cyan]Remediation: Add '{mod}' to pyproject.toml dependencies or requirements.txt[/cyan]\n")
+                    out_con.print(f"    [dim]... and {len(occ_list) - 5} more locations[/dim]")
+                out_con.print(f"    [cyan]Remediation: Add '{mod}' to pyproject.toml dependencies or requirements.txt[/cyan]\n")
 
-        if check_result.undeclared_modules or (strict and check_result.uninstalled_modules):
-            console.print("[bold red]✗ External dependency check failed.[/bold red]\n")
-            sys.exit(1)
+        if failed:
+            out_con.print("[bold red]✗ External dependency check failed.[/bold red]\n")
         else:
-            console.print("[bold green]✓ All external imports are installed and declared.[/bold green]\n")
-            sys.exit(0)
+            out_con.print("[bold green]✓ All external imports are installed and declared.[/bold green]\n")
+
+        if output_file and record_console is not None:
+            output_file.parent.mkdir(parents=True, exist_ok=True)
+            rendered = (
+                json.dumps(data, indent=2)
+                if output_file.suffix.lower() == ".json"
+                else record_console.export_text()
+            )
+            output_file.write_text(rendered, encoding="utf-8")
+            if output_file.suffix.lower() != ".json":
+                console.print(rendered)
+            console.print(f"Report saved to [green]{output_file}[/green]")
+
+        sys.exit(1 if failed else 0)

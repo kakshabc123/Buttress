@@ -92,6 +92,12 @@ class ConflictDetector:
 
         # If e1 ends on the same line that e2 starts
         if e1.end_line == e2.start_line:
+            if (
+                e1.start_line == e1.end_line
+                and e2.start_line == e2.end_line
+                and e1.start_col == e1.end_col == e2.start_col == e2.end_col
+            ):
+                return True
             return e1.end_col > e2.start_col
 
         # e1 ends on a line strictly after e2 starts -> overlap

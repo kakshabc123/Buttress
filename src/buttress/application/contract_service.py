@@ -93,7 +93,7 @@ class ContractService:
 
                 policies = []
                 for m in (module_policies or []):
-                    m_deprecations = list(global_deprecations)
+                    m_deprecations: list[DeprecatedDependency] = []
                     if hasattr(m, "deprecated_dependencies") and m.deprecated_dependencies:
                         for d in m.deprecated_dependencies:
                             m_deprecations.append(
@@ -114,15 +114,19 @@ class ContractService:
                             visibility=tuple(m.visibility),
                             is_utility=m.is_utility,
                             is_unchecked=m.is_unchecked,
-                            public_interface=tuple(m.public_interface) if m.public_interface else None,
+                            public_interface=(
+                                tuple(m.public_interface)
+                                if m.public_interface is not None
+                                else None
+                            ),
                             exclusive_interface=m.exclusive_interface,
                             domain=m.domain,
                             deprecated_dependencies=tuple(m_deprecations),
                         )
                     )
 
-                if not policies and global_deprecations:
-                    # Synthesize wildcard policy for global deprecation directives
+                if global_deprecations:
+                    # Evaluate global deprecation directives across all modules (configured and unconfigured)
                     policies.append(
                         ModulePolicy(
                             path="*",

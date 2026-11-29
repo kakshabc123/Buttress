@@ -99,7 +99,7 @@ def register_api_routes(router: Router, project: Project) -> None:
             # Gather modules
             modules = list(graph.nodes)
             if pkg_filter and pkg_filter != "all":
-                modules = [m for m in modules if m.startswith(pkg_filter)]
+                modules = [m for m in modules if m == pkg_filter or m.startswith(f"{pkg_filter}.")]
 
             # If neighborhood around selected module is requested
             if selected_module and graph.has_node(selected_module):
@@ -522,8 +522,8 @@ def register_api_routes(router: Router, project: Project) -> None:
     def get_sync_preview(req: Request) -> Response:
         """Preview dependency synchronization proposals."""
         try:
-            proposals, _ = project.sync(dry_run=True)
-            return json_response({"proposals": proposals})
+            proposals, changed = project.sync(dry_run=True)
+            return json_response({"proposals": proposals, "changed": changed})
         except Exception as exc:
             return error_response(f"Failed to preview sync: {exc}", status_code=500)
 
@@ -595,7 +595,7 @@ def register_api_routes(router: Router, project: Project) -> None:
             pkg_instabilities: dict[str, float] = {}
             packages = list({m.split(".")[0] for m in modules})
             for pkg in packages:
-                pkg_mods = [m for m in modules if m.startswith(pkg)]
+                pkg_mods = [m for m in modules if m == pkg or m.startswith(f"{pkg}.")]
                 ca = sum(len(graph.direct_dependents(m)) for m in pkg_mods)
                 ce = sum(len(graph.direct_dependencies(m)) for m in pkg_mods)
                 i = (ce / (ca + ce)) if (ca + ce) > 0 else 0.0
@@ -755,6 +755,7 @@ def register_api_routes(router: Router, project: Project) -> None:
             selected_ids = body.get("selected_proposal_ids")
             scope = body.get("scope", "project")
             include_stale = bool(body.get("include_stale", False))
+            safe_only = bool(body.get("safe_only", False))
 
             if finding_id:
                 # Apply single finding remediation
@@ -762,6 +763,8 @@ def register_api_routes(router: Router, project: Project) -> None:
             else:
                 # Apply plan (Fix All or selected IDs)
                 plan = project.evaluate_remediations(scope=scope, include_stale_suppressions=include_stale)
+                if safe_only and selected_ids is None:
+                    selected_ids = [p.proposal_id for p in plan.safe_eligible_proposals]
                 record, verification = project.apply_remediations(plan=plan, proposal_ids=selected_ids)
 
             return json_response({

@@ -225,20 +225,33 @@ def mod_cmd(
         )
         sys.exit(1)
 
-    # Build entry dictionary
-    new_entry: dict[str, Any] = {"path": target_path}
+    # Build entry dictionary, preserving unpassed fields from existing configuration
+    new_entry: dict[str, Any] = dict(existing_entry) if existing_entry else {}
+    new_entry["path"] = target_path
     if mod_depends:
         new_entry["depends_on"] = sorted(mod_depends)
+    elif depends_on:
+        new_entry["depends_on"] = []
+    else:
+        new_entry.pop("depends_on", None)
     if mod_cannot:
         new_entry["cannot_depend_on"] = sorted(mod_cannot)
+    else:
+        new_entry.pop("cannot_depend_on", None)
     if mod_utility:
         new_entry["is_utility"] = True
+    else:
+        new_entry.pop("is_utility", None)
     if mod_public:
         new_entry["public_interface"] = sorted(mod_public)
+    else:
+        new_entry.pop("public_interface", None)
     if mod_exclusive is not None:
         new_entry["exclusive_interface"] = mod_exclusive
     if mod_domain:
         new_entry["domain"] = mod_domain
+    else:
+        new_entry.pop("domain", None)
 
     def _modify_add(raw: dict[str, Any]) -> None:
         t_dict = raw.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw

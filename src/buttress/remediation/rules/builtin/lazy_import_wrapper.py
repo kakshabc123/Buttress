@@ -220,6 +220,16 @@ class LazyImportWrapperRule(BaseRemediationRule):
 
         # Build lazy transformation
         lines = source.replace("\r\n", "\n").split("\n")
+        first_stmt = target_func_node.body[0] if target_func_node.body else None
+        if first_stmt and first_stmt.lineno == target_func_node.lineno:
+            return RemediationProposal(
+                proposal_id=f"prop_{finding.id}",
+                finding_id=finding.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.MANUAL,
+                explanation=f"Function '{target_func_name}' uses a single-line body; convert it to a multi-line block before wrapping imports lazily.",
+            )
         rel_path = finding.location.file_path
         end_line = getattr(node, "end_lineno", node.lineno)
         raw_import_stmt = "\n".join(lines[node.lineno - 1:end_line])

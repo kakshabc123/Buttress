@@ -52,10 +52,15 @@ class DomainConfigDiscovery:
         """Scan project subdirectories for domain configuration files."""
         domains: list[DomainConfig] = []
 
+        resolved_root = project_root.resolve()
         for domain_file_name in cls.DOMAIN_FILE_NAMES:
-            for file_path in project_root.rglob(domain_file_name):
-                # Avoid hidden directories or build folders
-                if any(part.startswith(".") or part in ("build", "dist", "__pycache__") for part in file_path.parts):
+            for file_path in resolved_root.rglob(domain_file_name):
+                try:
+                    rel_parts = file_path.resolve().relative_to(resolved_root).parts
+                except ValueError:
+                    rel_parts = file_path.parts
+                # Avoid hidden directories or build folders within project_root
+                if any(part.startswith(".") or part in ("build", "dist", "__pycache__") for part in rel_parts):
                     continue
 
                 try:

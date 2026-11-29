@@ -227,6 +227,7 @@ class RemediationPlan:
             "scope": self.scope.value,
             "total_proposals": len(self.proposals),
             "eligible_proposals_count": len(self.eligible_proposals),
+            "safe_eligible_proposals_count": len(self.safe_eligible_proposals),
             "total_files": self.total_files,
             "has_conflicts": self.has_conflicts,
             "conflicts": list(self.conflicts),

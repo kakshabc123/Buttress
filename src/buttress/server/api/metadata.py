@@ -31,13 +31,13 @@ COMMAND_GROUPS: dict[str, tuple[str, str]] = {
     "buttress explain": ("Graph & Dependency Inspection", "buttress explain myapp.web myapp.db"),
     "buttress map": ("Graph & Dependency Inspection", "buttress map --direction both"),
     "buttress graph": ("Graph & Dependency Inspection", "buttress graph --format mermaid"),
-    "buttress report": ("Graph & Dependency Inspection", "buttress report --format json"),
+    "buttress report": ("Graph & Dependency Inspection", "buttress report myapp.web --format json"),
     "buttress mod": ("Contracts & Policies", "buttress mod myapp.domain --cannot-depend-on myapp.web"),
     "buttress contracts list": ("Contracts & Policies", "buttress contracts list"),
     "buttress contracts audit": ("Contracts & Policies", "buttress contracts audit"),
     "buttress check": ("Violations & Checking", "buttress check --fail-on error"),
     "buttress check-external": ("Violations & Checking", "buttress check-external --include-optional"),
-    "buttress deadcode scan": ("Violations & Checking", "buttress deadcode scan --format table"),
+    "buttress deadcode scan": ("Violations & Checking", "buttress deadcode scan --format terminal"),
     "buttress fix": ("Auto-Remediation", "buttress fix --preview"),
     "buttress sync": ("Auto-Remediation", "buttress sync --dry-run"),
     "buttress baseline create": ("Baselines & Drift", "buttress baseline create"),
@@ -201,8 +201,19 @@ def _build_usage(full_name: str, params: list[dict[str, Any]]) -> str:
     return " ".join(parts)
 
 
+_CLI_ROOT_REF: Optional[click.Group] = None
+
+
+def register_cli_root(cli_root: click.Group) -> None:
+    """Register live CLI root group from entrypoint without server->cli import coupling."""
+    global _CLI_ROOT_REF
+    _CLI_ROOT_REF = cli_root
+
+
 def _resolve_cli_root() -> click.Group:
-    """Resolve the live Click CLI Group via console_scripts entry points without server->cli import coupling."""
+    """Resolve the live Click CLI Group via registered hook or console_scripts entry points."""
+    if _CLI_ROOT_REF is not None:
+        return _CLI_ROOT_REF
     eps = importlib.metadata.entry_points(group="console_scripts")
     for ep in eps:
         if ep.name == "buttress":
@@ -318,7 +329,12 @@ def get_about_metadata(project_root: Optional[Path] = None) -> dict[str, Any]:
             if not author_name and "Author" in meta:
                 author_name = str(meta["Author"])
             if not author_email and "Author-email" in meta:
-                author_email = str(meta["Author-email"])
+                raw_ae = str(meta["Author-email"])
+                author_email = raw_ae
+                if not author_name and "<" in raw_ae and ">" in raw_ae:
+                    parsed_name, parsed_addr = raw_ae.split("<", 1)
+                    author_name = parsed_name.strip().strip('"') or None
+                    author_email = parsed_addr.rstrip(">").strip()
         except importlib.metadata.PackageNotFoundError:
             pass
 

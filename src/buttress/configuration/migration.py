@@ -64,11 +64,11 @@ def migrate_import_linter_ini(ini_content: str) -> dict[str, Any]:
         if "unmatched_ignore_imports_alerting" in sec:
             alert = sec.get("unmatched_ignore_imports_alerting", "none").strip().lower()
             if alert in ("warn", "warning"):
-                c_dict["unmatched_ignore_imports_alerting"] = "warning"
+                c_dict["unmatched_ignore_severity"] = "warning"
             elif alert in ("error", "fatal"):
-                c_dict["unmatched_ignore_imports_alerting"] = "error"
+                c_dict["unmatched_ignore_severity"] = "error"
             else:
-                c_dict["unmatched_ignore_imports_alerting"] = "none"
+                c_dict["unmatched_ignore_severity"] = "hint"
 
         # Contract-specific properties
         if contract_type == "layers":
@@ -133,10 +133,21 @@ def migrate_tach_toml(tach_dict: dict[str, Any]) -> dict[str, Any]:
     for iface in interfaces:
         mod_path = iface.get("root", "") or iface.get("path", "")
         expose = iface.get("expose", [])
+        if not mod_path:
+            continue
+        matched = False
         for m in buttress_config["modules"]:
             if m["path"] == mod_path:
                 m["public_interface"] = list(expose)
                 m["exclusive_interface"] = True
+                matched = True
+        if not matched:
+            buttress_config["modules"].append({
+                "path": mod_path,
+                "depends_on": ["*"],
+                "public_interface": list(expose),
+                "exclusive_interface": True,
+            })
 
     return buttress_config
 

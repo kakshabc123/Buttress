@@ -45,7 +45,6 @@ dependencies = [
     "tomli-w>=1.0.0",
     "tomli>=2.0.0; python_version < '3.11'",
     "pathspec>=0.11.0",
-    "networkx>=3.0",
     "packaging>=21.0",
 ]
 
@@ -53,6 +52,7 @@ dependencies = [
 test = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
+    "networkx>=3.0",
 ]
 e2e = [
     "playwright>=1.40.0",
@@ -60,6 +60,7 @@ e2e = [
 dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
+    "networkx>=3.0",
     "playwright>=1.40.0",
     "ruff",
     "mypy",
@@ -70,15 +71,6 @@ buttress = "buttress.cli.entrypoint:cli"
 
 [project.entry-points.pytest11]
 buttress = "buttress.integrations.pytest_plugin"
-
-[project.entry-points."buttress.contracts"]
-forbidden = "buttress.contracts.forbidden:ForbiddenContract"
-protected = "buttress.contracts.protected:ProtectedContract"
-layers = "buttress.contracts.layers:LayersContract"
-independence = "buttress.contracts.independence:IndependenceContract"
-acyclic_siblings = "buttress.contracts.acyclic_siblings:AcyclicSiblingsContract"
-module_policy = "buttress.contracts.module_policy:ModulePolicyContract"
-public_interface = "buttress.contracts.public_interface:PublicInterfaceContract"
 
 [tool.setuptools.packages.find]
 where = ["src"]

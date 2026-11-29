@@ -32,8 +32,8 @@ class ImportResolver:
         source_mod = self.project.get_module(statement.source_module)
         is_source_package = source_mod.is_package if source_mod else False
 
-        # 1. Handle relative imports
-        if statement.is_relative or statement.target_module.startswith("."):
+        # 1. Handle relative imports (only if leading dots are still present)
+        if statement.target_module.startswith("."):
             return self._resolve_relative_import(statement, is_source_package)
 
         # 2. Handle absolute imports
@@ -127,9 +127,6 @@ class ImportResolver:
         if not module_name:
             return False
         if module_name in self._project_module_names:
-            return True
-        root = module_name.split(".")[0]
-        if hasattr(self.project, "packages") and root in self.project.packages:
             return True
         for m in self._project_module_names:
             if m.startswith(module_name + ".") or module_name.startswith(m + "."):

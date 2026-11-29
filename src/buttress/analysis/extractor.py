@@ -124,12 +124,12 @@ class ImportExtractorVisitor(ast.NodeVisitor):
         for alias in node.names:
             loc = SourceLocation(
                 file_path=self.file_path,
-                line=node.lineno,
-                column=node.col_offset,
-                end_line=getattr(node, "end_lineno", node.lineno),
-                end_column=getattr(node, "end_col_offset", None),
+                line=getattr(alias, "lineno", node.lineno),
+                column=getattr(alias, "col_offset", node.col_offset),
+                end_line=getattr(alias, "end_lineno", getattr(node, "end_lineno", node.lineno)),
+                end_column=getattr(alias, "end_col_offset", getattr(node, "end_col_offset", None)),
             )
-            raw = self._get_raw_line(node.lineno)
+            raw = self._get_raw_line(loc.line)
             stmt = ImportStatement(
                 source_module=self.source_module,
                 target_module=raw_target,
@@ -145,13 +145,16 @@ class ImportExtractorVisitor(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> None:
         """Detect dynamic imports: importlib.import_module('foo') or __import__('foo')."""
-        func_name = ""
-        if isinstance(node.func, ast.Name):
-            func_name = node.func.id
-        elif isinstance(node.func, ast.Attribute):
-            func_name = node.func.attr
+        is_dynamic_import_call = False
+        if isinstance(node.func, ast.Name) and node.func.id in ("import_module", "__import__"):
+            is_dynamic_import_call = True
+        elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+            if (node.func.value.id == "importlib" and node.func.attr == "import_module") or (
+                node.func.value.id == "builtins" and node.func.attr == "__import__"
+            ):
+                is_dynamic_import_call = True
 
-        if func_name in ("import_module", "__import__"):
+        if is_dynamic_import_call:
             first_arg = None
             if node.args:
                 first_arg = node.args[0]
@@ -180,6 +183,7 @@ class ImportExtractorVisitor(ast.NodeVisitor):
                     kind=ImportKind.DYNAMIC,
                     is_dynamic=True,
                     is_type_checking=self._type_checking_depth > 0,
+                    is_conditional=self._conditional_depth > 0,
                     raw_statement=raw,
                 )
                 self.imports.append(stmt)

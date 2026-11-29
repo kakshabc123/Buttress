@@ -45,16 +45,16 @@ def format_github_annotation(
         path_to_show = finding.location.file_path
         if project_root:
             try:
-                path_to_show = path_to_show.relative_to(project_root)
+                path_to_show = path_to_show.resolve().relative_to(project_root.resolve())
             except ValueError:
                 pass
         params.append(f"file={escape_property_value(path_to_show.as_posix())}")
-        params.append(f"line={finding.location.line}")
-        params.append(f"col={finding.location.column}")
+        params.append(f"line={max(1, finding.location.line)}")
+        params.append(f"col={max(1, finding.location.column or 1)}")
         if finding.location.end_line:
-            params.append(f"endLine={finding.location.end_line}")
+            params.append(f"endLine={max(1, finding.location.end_line)}")
         if finding.location.end_column:
-            params.append(f"endColumn={finding.location.end_column}")
+            params.append(f"endColumn={max(1, finding.location.end_column)}")
 
     title = f"Buttress [{finding.contract_type}] {finding.rule_name}"
     params.append(f"title={escape_property_value(title)}")

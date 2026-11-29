@@ -238,16 +238,22 @@ class LayersContract(BaseContract):
                     for n in matched:
                         node_to_idx[n] = l_def.index
 
-            # Check exhaustive coverage
-            if dim.exhaustive and container:
-                container_nodes = {n for n in all_nodes if n.startswith(f"{container}.")}
-                for c_node in sorted(container_nodes):
-                    rel = c_node[len(container) + 1 :]
+            # Check exhaustive coverage within this container
+            if dim.exhaustive:
+                scope_nodes = {n for n in all_nodes if n.startswith(f"{container}.")} if container else all_nodes
+                seen_unassigned: set[str] = set()
+                for c_node in sorted(scope_nodes):
+                    rel = c_node[len(container) + 1 :] if container else c_node
                     top_submod = rel.split(".")[0]
-                    full_submod = f"{container}.{top_submod}"
+                    full_submod = f"{container}.{top_submod}" if container else top_submod
+
+                    if full_submod in seen_unassigned:
+                        continue
+                    seen_unassigned.add(full_submod)
 
                     if (
-                        full_submod not in node_to_idx
+                        c_node not in node_to_idx
+                        and full_submod not in node_to_idx
                         and top_submod not in dim.exhaustive_ignores
                         and full_submod not in dim.exhaustive_ignores
                     ):
@@ -258,13 +264,14 @@ class LayersContract(BaseContract):
                             source_module=full_submod,
                             relative_file_path=loc.file_path.as_posix() if loc else None,
                         )
+                        scope_desc = f" in container '{container}'" if container else ""
                         findings.append(
                             Finding(
                                 id=f"unassigned_layer_{dim.name}_{full_submod}",
                                 rule_name=self.name,
                                 contract_type=self.contract_type,
                                 severity=self.severity,
-                                message=f"Exhaustive layer breach in dimension '{dim.name}': module '{full_submod}' does not belong to any configured layer in container '{container}'.",
+                                message=f"Exhaustive layer breach in dimension '{dim.name}': module '{full_submod}' does not belong to any configured layer{scope_desc}.",
                                 location=loc,
                                 import_chain=(full_submod,),
                                 guidance=f"Assign the module to a layer in dimension '{dim.name}' or add it to exhaustive_ignores.",
@@ -388,15 +395,21 @@ class LayersContract(BaseContract):
                         node_to_layer_index[n] = l_def.index
 
             # Check exhaustive coverage within container
-            if self.exhaustive and container:
-                container_nodes = {n for n in all_nodes if n.startswith(f"{container}.")}
-                for c_node in sorted(container_nodes):
-                    rel = c_node[len(container) + 1 :]
+            if self.exhaustive:
+                scope_nodes = {n for n in all_nodes if n.startswith(f"{container}.")} if container else all_nodes
+                seen_unassigned: set[str] = set()
+                for c_node in sorted(scope_nodes):
+                    rel = c_node[len(container) + 1 :] if container else c_node
                     top_submod = rel.split(".")[0]
-                    full_submod = f"{container}.{top_submod}"
+                    full_submod = f"{container}.{top_submod}" if container else top_submod
+
+                    if full_submod in seen_unassigned:
+                        continue
+                    seen_unassigned.add(full_submod)
 
                     if (
-                        full_submod not in node_to_layer_index
+                        c_node not in node_to_layer_index
+                        and full_submod not in node_to_layer_index
                         and top_submod not in self.exhaustive_ignores
                         and full_submod not in self.exhaustive_ignores
                     ):
@@ -407,13 +420,14 @@ class LayersContract(BaseContract):
                             source_module=full_submod,
                             relative_file_path=loc.file_path.as_posix() if loc else None,
                         )
+                        scope_desc = f" in container '{container}'" if container else ""
                         findings.append(
                             Finding(
                                 id=f"unassigned_layer_{full_submod}",
                                 rule_name=self.name,
                                 contract_type=self.contract_type,
                                 severity=self.severity,
-                                message=f"Exhaustive layer breach: module '{full_submod}' does not belong to any configured layer in container '{container}'.",
+                                message=f"Exhaustive layer breach: module '{full_submod}' does not belong to any configured layer{scope_desc}.",
                                 location=loc,
                                 import_chain=(full_submod,),
                                 guidance="Assign the module to a layer or add it to exhaustive_ignores.",

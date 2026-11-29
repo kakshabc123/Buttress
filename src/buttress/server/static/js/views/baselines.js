@@ -72,8 +72,8 @@ export async function renderBaselines(container, { isStale }) {
             </thead>
             <tbody>
               ${newViolations
-                .map(
-                  (v) => `
+          .map(
+            (v) => `
                 <tr>
                   <td><span class="status-indicator err"><span class="status-dot"></span>New Drift</span></td>
                   <td class="mono text-strong">${escapeHtml(v.rule_name)}</td>
@@ -81,20 +81,20 @@ export async function renderBaselines(container, { isStale }) {
                   <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(v.location || "—")}</td>
                 </tr>
               `
-                )
-                .join("")}
+          )
+          .join("")}
               ${resolved
-                .map(
-                  (e) => `
+          .map(
+            (e) => `
                 <tr>
                   <td><span class="status-indicator pass"><span class="status-dot"></span>Resolved</span></td>
                   <td class="mono text-strong">${escapeHtml(e.rule_name)}</td>
                   <td class="mono text-secondary" style="font-size:11.5px;">${escapeHtml(e.source_module || "—")} &rarr; ${escapeHtml(e.target_module || "—")}</td>
-                  <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(e.file_path || "—")}${e.line ? `:${e.line}` : ""}</td>
+                  <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(e.relative_path || e.file_path || "—")}${e.line ? `:${e.line}` : ""}</td>
                 </tr>
               `
-                )
-                .join("")}
+          )
+          .join("")}
             </tbody>
           </table>
         </div>
@@ -129,18 +129,18 @@ export async function renderBaselines(container, { isStale }) {
           </thead>
           <tbody>
             ${entries
-              .map(
-                (item) => `
+        .map(
+          (item) => `
               <tr>
                 <td><span class="status-indicator"><span class="status-dot"></span>Baselined</span></td>
                 <td class="mono text-strong">${escapeHtml(item.rule_name)}</td>
                 <td class="mono text-secondary" style="font-size:11.5px;">${escapeHtml(item.source_module || "—")} &rarr; ${escapeHtml(item.target_module || "—")}</td>
-                <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(item.file_path || "—")}${item.line ? `:${item.line}` : ""}</td>
+                <td class="mono text-muted" style="font-size:11.5px;">${escapeHtml(item.relative_path || item.file_path || "—")}${item.line ? `:${item.line}` : ""}</td>
                 <td class="mono text-muted" style="font-size:11px;">${escapeHtml((item.fingerprint || "").slice(0, 12))}</td>
               </tr>
             `
-              )
-              .join("")}
+        )
+        .join("")}
           </tbody>
         </table>
       </div>

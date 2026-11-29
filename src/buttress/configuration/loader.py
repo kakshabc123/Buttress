@@ -71,15 +71,36 @@ def extract_buttress_section(raw_data: dict[str, Any], file_path: Path) -> dict[
     return raw_data
 
 
+def _merge_dict_items_by_key(base_list: list[Any], override_list: list[Any], key_field: str) -> list[Any]:
+    """Merge lists of dict entries, letting override items replace matching keyed entries."""
+    merged: list[Any] = [item for item in base_list]
+    index_by_key: dict[str, int] = {
+        item[key_field]: idx
+        for idx, item in enumerate(merged)
+        if isinstance(item, dict) and isinstance(item.get(key_field), str)
+    }
+    for item in override_list:
+        if isinstance(item, dict) and isinstance(item.get(key_field), str) and item[key_field] in index_by_key:
+            merged[index_by_key[item[key_field]]] = item
+        else:
+            merged.append(item)
+            if isinstance(item, dict) and isinstance(item.get(key_field), str):
+                index_by_key[item[key_field]] = len(merged) - 1
+    return merged
+
+
 def deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Deep merge override dictionary into base dictionary."""
     result = base.copy()
     for key, value in override.items():
         if key in result and isinstance(result[key], dict) and isinstance(value, dict):
             result[key] = deep_merge_dicts(result[key], value)
-        elif key in result and isinstance(result[key], list) and isinstance(value, list):
-            # For lists like contracts and modules, append new items
-            result[key] = result[key] + value
+        elif key == "contracts" and isinstance(result.get(key), list) and isinstance(value, list):
+            result[key] = _merge_dict_items_by_key(result[key], value, "name")
+        elif key == "modules" and isinstance(result.get(key), list) and isinstance(value, list):
+            result[key] = _merge_dict_items_by_key(result[key], value, "path")
+        elif isinstance(result.get(key), list) and isinstance(value, list):
+            result[key] = list(value)
         else:
             result[key] = value
     return result
@@ -107,6 +128,49 @@ def apply_env_overrides(config_dict: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _load_merged_toml_dict(
+    file_path: Path,
+    visited: set[Path],
+) -> dict[str, Any]:
+    """Recursively load and merge included TOML configuration dictionaries."""
+    canonical_path = file_path.resolve()
+    if canonical_path in visited:
+        raise ConfigurationError(
+            f"Circular configuration include detected: '{canonical_path}'",
+            resource=str(canonical_path),
+        )
+    next_visited = visited | {canonical_path}
+
+    raw_data = load_raw_toml(canonical_path)
+    buttress_dict = extract_buttress_section(raw_data, canonical_path)
+
+    merged_data: dict[str, Any] = {}
+    includes = buttress_dict.get("includes", [])
+    if not isinstance(includes, list):
+        raise ConfigurationError(
+            f"Configuration 'includes' in '{canonical_path}' must be a list of file paths.",
+            resource=str(canonical_path),
+        )
+    config_dir = canonical_path.parent
+
+    for inc_str in includes:
+        if not isinstance(inc_str, str) or not inc_str.strip():
+            raise ConfigurationError(
+                f"Invalid include entry {inc_str!r} in '{canonical_path}'.",
+                resource=str(canonical_path),
+            )
+        inc_path = (config_dir / inc_str).resolve()
+        if not inc_path.is_file():
+            raise ConfigurationError(
+                f"Included configuration file '{inc_str}' not found at '{inc_path}'.",
+                resource=str(canonical_path),
+            )
+        inc_buttress = _load_merged_toml_dict(inc_path, next_visited)
+        merged_data = deep_merge_dicts(merged_data, inc_buttress)
+
+    return deep_merge_dicts(merged_data, buttress_dict)
+
+
 def load_config(
     file_path: Path,
     *,
@@ -116,46 +180,24 @@ def load_config(
     """Load, merge includes/profiles/env, validate, and return typed ButtressConfig."""
     visited = visited_files or set()
     canonical_path = file_path.resolve()
-
-    if canonical_path in visited:
-        raise ConfigurationError(
-            f"Circular configuration include detected: '{canonical_path}'",
-            resource=str(canonical_path),
-        )
-    visited.add(canonical_path)
-
-    raw_data = load_raw_toml(canonical_path)
-    buttress_dict = extract_buttress_section(raw_data, canonical_path)
-
-    # Process includes
-    merged_data: dict[str, Any] = {}
-    includes = buttress_dict.get("includes", [])
-    config_dir = canonical_path.parent
-
-    for inc_str in includes:
-        inc_path = (config_dir / inc_str).resolve()
-        if not inc_path.is_file():
-            raise ConfigurationError(
-                f"Included configuration file '{inc_str}' not found at '{inc_path}'.",
-                resource=str(canonical_path),
-            )
-        inc_raw = load_raw_toml(inc_path)
-        inc_buttress = extract_buttress_section(inc_raw, inc_path)
-        merged_data = deep_merge_dicts(merged_data, inc_buttress)
-
-    # Merge main configuration over included data
-    merged_data = deep_merge_dicts(merged_data, buttress_dict)
+    merged_data = _load_merged_toml_dict(canonical_path, visited)
 
     # Apply profile if requested
     if profile:
         profiles = merged_data.get("profiles", {})
-        if profile not in profiles:
+        if not isinstance(profiles, dict) or profile not in profiles:
+            available = list(profiles.keys()) if isinstance(profiles, dict) else []
             raise ConfigurationError(
                 f"Requested configuration profile '{profile}' does not exist.",
                 resource=str(canonical_path),
-                details={"available_profiles": list(profiles.keys())},
+                details={"available_profiles": available},
             )
         profile_override = profiles[profile]
+        if not isinstance(profile_override, dict):
+            raise ConfigurationError(
+                f"Profile '{profile}' in '{canonical_path}' must be a TOML table.",
+                resource=str(canonical_path),
+            )
         merged_data = deep_merge_dicts(merged_data, profile_override)
 
     # Apply environment variable overrides

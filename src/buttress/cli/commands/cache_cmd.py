@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 
 import click
 from rich.console import Console
@@ -35,8 +36,8 @@ def cache_status(ctx: ApplicationContext) -> None:
     mgr = CacheManager(cache_dir, enabled=ctx.cache_enabled)
     stats = mgr.get_stats()
 
-    cache_files = list(cache_dir.rglob("*"))
-    total_size = sum(f.stat().st_size for f in cache_files if f.is_file())
+    cache_files = [f for f in cache_dir.rglob("*") if f.is_file()]
+    total_size = sum(f.stat().st_size for f in cache_files)
 
     table = Table(header_style="bold cyan")
     table.add_column("Property", style="yellow")
@@ -66,7 +67,11 @@ def cache_clear(ctx: ApplicationContext, clear_all: bool) -> None:
     """Safely purge cached analysis artifacts."""
     cache_dir = ctx.cache_dir
     if cache_dir.exists():
-        shutil.rmtree(cache_dir, ignore_errors=True)
+        try:
+            shutil.rmtree(cache_dir)
+        except OSError as exc:
+            Console(stderr=True).print(f"\n[bold red]Error:[/bold red] Failed to clear cache at {cache_dir}: {exc}\n")
+            sys.exit(1)
         console.print(f"\n[bold green]✓ Successfully cleared cache at {cache_dir}[/bold green]\n")
     else:
         console.print(f"\n[yellow]Cache at {cache_dir} is already clean.[/yellow]\n")

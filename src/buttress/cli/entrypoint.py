@@ -300,6 +300,10 @@ cli.add_command(contracts_group)
 cli.add_command(doctor_cmd)
 cli.add_command(show)
 
+from buttress.server.api.metadata import register_cli_root  # noqa: E402
+
+register_cli_root(cli)
+
 
 def main() -> None:
     """Executable main wrapper with graceful error formatting and standard exit codes."""

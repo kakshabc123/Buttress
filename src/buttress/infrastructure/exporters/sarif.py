@@ -63,10 +63,14 @@ def export_sarif(findings: Sequence[Finding], *, indent: int = 2) -> str:
                             "uri": finding.location.file_path.as_posix(),
                         },
                         "region": {
-                            "startLine": finding.location.line,
-                            "startColumn": finding.location.column,
-                            "endLine": finding.location.end_line or finding.location.line,
-                            "endColumn": finding.location.end_column,
+                            "startLine": max(1, finding.location.line),
+                            "startColumn": max(1, finding.location.column or 1),
+                            "endLine": max(1, finding.location.end_line or finding.location.line),
+                            **(
+                                {"endColumn": max(1, finding.location.end_column)}
+                                if finding.location.end_column is not None
+                                else {}
+                            ),
                         },
                     }
                 }

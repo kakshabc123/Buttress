@@ -28,7 +28,7 @@
 - id: buttress-baseline-check
   name: Buttress Architecture Baseline Check
   description: Check architecture against baseline and alert on violation drift
-  entry: buttress baseline inspect
+  entry: buttress baseline diff
   language: python
   types_or: [python, pyi, toml, json]
   always_run: true
