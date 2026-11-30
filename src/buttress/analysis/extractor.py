@@ -300,6 +300,35 @@ def extract_inline_suppressions_libcst(
         return extract_inline_suppressions(code_text, file_path, source_module)
 
 
+def _attach_import_line_spans(
+    tree: ast.AST,
+    suppressions: list[Suppression],
+) -> None:
+    """Attach enclosing multi-line import spans to statement-level inline suppressions."""
+    if not suppressions:
+        return
+
+    boundary_spans: dict[int, tuple[int, int]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            start = node.lineno
+            end_raw = getattr(node, "end_lineno", None)
+            end = int(end_raw) if isinstance(end_raw, int) else start
+            if end > start:
+                stmt_span = (start, end)
+                boundary_spans[start] = stmt_span
+                boundary_spans[end] = stmt_span
+
+    if not boundary_spans:
+        return
+
+    for supp in suppressions:
+        if supp.location is not None and supp.line_span is None:
+            matched_span = boundary_spans.get(supp.location.line)
+            if matched_span is not None:
+                supp.line_span = matched_span
+
+
 def extract_source_imports(
     code_text: str,
     file_path: Path,
@@ -339,5 +368,6 @@ def extract_source_imports(
             source_module=source_module,
         )
 
+    _attach_import_line_spans(tree, suppressions)
     return visitor.imports, suppressions
 

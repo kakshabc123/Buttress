@@ -32,6 +32,7 @@ class Suppression:
     reason: Optional[str] = None
     expires: Optional[str] = None
     is_used: bool = False
+    line_span: Optional[tuple[int, int]] = None
 
     def is_expired(self, current_date: Optional[date] = None) -> bool:
         """Check if suppression has passed its expiration date."""
@@ -57,9 +58,19 @@ class Suppression:
         if self.kind == SuppressionKind.INLINE_COMMENT:
             if not (self.location and finding.location):
                 return False
-            same_file = self.location.file_path == finding.location.file_path
-            same_line = self.location.line == finding.location.line
-            return same_file and same_line
+            if self.location.file_path != finding.location.file_path:
+                return False
+            finding_line = finding.location.line
+            if self.location.line == finding_line:
+                return True
+            if self.line_span is not None:
+                start_line, end_line = self.line_span
+                if start_line <= finding_line <= end_line:
+                    return True
+            if finding.location.end_line is not None:
+                if finding_line <= self.location.line <= finding.location.end_line:
+                    return True
+            return False
 
         # Check source module match (exact or glob pattern)
         source = finding.import_chain[0] if finding.import_chain else finding.id

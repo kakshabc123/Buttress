@@ -82,6 +82,8 @@ class CachedFileAnalysis:
                     end_column=loc.end_column,
                 )
             effective_source = source_module if source_module is not None else d["source_module"]
+            raw_span = d.get("line_span")
+            line_span = (int(raw_span[0]), int(raw_span[1])) if isinstance(raw_span, (list, tuple)) and len(raw_span) == 2 else None
             supp = Suppression(
                 kind=SuppressionKind(d.get("kind", "inline_comment")),
                 source_module=effective_source,
@@ -90,6 +92,7 @@ class CachedFileAnalysis:
                 location=loc,
                 reason=d.get("reason"),
                 expires=d.get("expires"),
+                line_span=line_span,
             )
             results.append(supp)
         return results
@@ -118,6 +121,7 @@ class CachedFileAnalysis:
                 "location": s.location.to_dict() if s.location else None,
                 "reason": s.reason,
                 "expires": s.expires,
+                "line_span": list(s.line_span) if s.line_span is not None else None,
             }
             for s in suppressions
         ]

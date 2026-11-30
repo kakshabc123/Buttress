@@ -507,3 +507,110 @@ import trailing_unconditional
         assert "google.protobuf" not in ns_scan.graph.nodes
         assert "google.protobuf.message" not in ns_scan.graph.nodes
 
+    def test_multiline_inline_suppressions_and_cache_roundtrip(self, tmp_path: Path) -> None:
+        """Issue #15: inline # buttress: ignore on opening/closing lines suppresses multi-line imports."""
+        from buttress.domain.finding import Finding, Severity
+        from buttress.domain.suppression import SuppressionManager
+        from buttress.infrastructure.cache.manager import CacheManager
+
+        proj = tmp_path / "multiline_supp_proj"
+        pkg = proj / "src" / "pkg"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "forbidden.py").write_text("secret = 1\nother = 2\n", encoding="utf-8")
+        (pkg / "caller_close.py").write_text(
+            "from pkg.forbidden import (\n    secret,\n)  # buttress: ignore\n",
+            encoding="utf-8",
+        )
+        (pkg / "caller_open.py").write_text(
+            "from pkg.forbidden import (  # buttress: ignore[NoForbidden]\n    secret,\n    other,\n)\n",
+            encoding="utf-8",
+        )
+        (pkg / "caller_alias.py").write_text(
+            "from pkg.forbidden import (\n    secret,  # buttress: ignore\n    other,\n)\n",
+            encoding="utf-8",
+        )
+
+        cache_mgr = CacheManager(cache_dir=tmp_path / "cache", enabled=True)
+        scanner = ProjectScanner(cache_manager=cache_mgr)
+
+        # First scan (cold) and second scan (warm cache) must both preserve line_span
+        for scan_res in (
+            scanner.scan(proj, ButtressConfig(source_roots=["src"])),
+            scanner.scan(proj, ButtressConfig(source_roots=["src"])),
+        ):
+            supp_mgr = SuppressionManager(list(scan_res.suppressions))
+
+            f_close = Finding(
+                id="f1",
+                rule_name="NoForbidden",
+                contract_type="forbidden",
+                severity=Severity.ERROR,
+                message="forbidden",
+                location=SourceLocation(Path("src/pkg/caller_close.py"), 2, 4),
+            )
+            f_open_1 = Finding(
+                id="f2",
+                rule_name="NoForbidden",
+                contract_type="forbidden",
+                severity=Severity.ERROR,
+                message="forbidden",
+                location=SourceLocation(Path("src/pkg/caller_open.py"), 2, 4),
+            )
+            f_open_2 = Finding(
+                id="f3",
+                rule_name="NoForbidden",
+                contract_type="forbidden",
+                severity=Severity.ERROR,
+                message="forbidden",
+                location=SourceLocation(Path("src/pkg/caller_open.py"), 3, 4),
+            )
+            f_alias_hit = Finding(
+                id="f4",
+                rule_name="NoForbidden",
+                contract_type="forbidden",
+                severity=Severity.ERROR,
+                message="forbidden",
+                location=SourceLocation(Path("src/pkg/caller_alias.py"), 2, 4),
+            )
+            f_alias_miss = Finding(
+                id="f5",
+                rule_name="NoForbidden",
+                contract_type="forbidden",
+                severity=Severity.ERROR,
+                message="forbidden",
+                location=SourceLocation(Path("src/pkg/caller_alias.py"), 3, 4),
+            )
+
+            active, suppressed = supp_mgr.filter_findings([f_close, f_open_1, f_open_2, f_alias_hit, f_alias_miss])
+            assert [f.id for f in suppressed] == ["f1", "f2", "f3", "f4"]
+            assert [f.id for f in active] == ["f5"]
+
+    def test_editable_local_package_does_not_leak_into_external_imports(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Issue #15: editable-installed local project packages must not populate ScanResult.external_imports."""
+        proj = tmp_path / "editable_proj"
+        pkg = proj / "src" / "editable_pkg"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "b.py").write_text("VAL = 1\n", encoding="utf-8")
+        (pkg / "a.py").write_text("import editable_pkg.b\nimport third_party_dep\n", encoding="utf-8")
+
+        ext_resolver = ExternalDependencyResolver()
+        monkeypatch.setattr(
+            ext_resolver,
+            "_dist_map",
+            {"editable_pkg": ["editable-pkg"], "third_party_dep": ["third-party-dep"]},
+        )
+
+        scanner = ProjectScanner(external_resolver=ext_resolver)
+        scan_res = scanner.scan(proj, ButtressConfig(source_roots=["src"]))
+
+        ext_targets = {s.target_module for s in scan_res.external_imports}
+        assert ext_targets == {"third_party_dep"}
+        assert "editable_pkg.b" not in ext_targets
+        assert scan_res.graph.has_edge("editable_pkg.a", "editable_pkg.b")
+

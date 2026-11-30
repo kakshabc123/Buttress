@@ -161,7 +161,7 @@ class ProjectScanner:
                         is_std = resolver.is_stdlib(target)
                         is_ext = resolver.is_external(target)
 
-                        if is_ext:
+                        if is_ext and not is_local and not is_std:
                             external_imports.append(resolved_stmt)
 
                         if not is_local and not is_std and not is_ext and not resolved_stmt.is_dynamic:
