@@ -22,15 +22,32 @@ class CachedFileAnalysis:
     raw_imports: list[dict[str, Any]] = field(default_factory=list)
     suppressions: list[dict[str, Any]] = field(default_factory=list)
     public_symbols: list[str] = field(default_factory=list)
+    source_module: str = ""
+    relative_path: str = ""
 
-    def to_import_statements(self) -> list[ImportStatement]:
+    def to_import_statements(
+        self,
+        *,
+        source_module: Optional[str] = None,
+        relative_path: Optional[Path] = None,
+    ) -> list[ImportStatement]:
         """Reconstruct domain ImportStatement objects from cached dictionary representation."""
         statements: list[ImportStatement] = []
+        default_path = relative_path or (Path(self.relative_path) if self.relative_path else Path(self.file_path))
         for d in self.raw_imports:
             loc_data = d.get("location")
-            loc = SourceLocation.from_dict(loc_data) if loc_data else SourceLocation(Path(self.file_path), 1, 0)
+            loc = SourceLocation.from_dict(loc_data) if loc_data else SourceLocation(default_path, 1, 0)
+            if relative_path is not None:
+                loc = SourceLocation(
+                    file_path=relative_path,
+                    line=loc.line,
+                    column=loc.column,
+                    end_line=loc.end_line,
+                    end_column=loc.end_column,
+                )
+            effective_source = source_module if source_module is not None else d["source_module"]
             stmt = ImportStatement(
-                source_module=d["source_module"],
+                source_module=effective_source,
                 target_module=d["target_module"],
                 location=loc,
                 kind=ImportKind(d.get("kind", "direct")),
@@ -45,15 +62,29 @@ class CachedFileAnalysis:
             statements.append(stmt)
         return statements
 
-    def to_suppressions(self) -> list[Suppression]:
+    def to_suppressions(
+        self,
+        *,
+        source_module: Optional[str] = None,
+        relative_path: Optional[Path] = None,
+    ) -> list[Suppression]:
         """Reconstruct domain Suppression objects from cached dictionary representation."""
         results: list[Suppression] = []
         for d in self.suppressions:
             loc_data = d.get("location")
             loc = SourceLocation.from_dict(loc_data) if loc_data else None
+            if loc is not None and relative_path is not None:
+                loc = SourceLocation(
+                    file_path=relative_path,
+                    line=loc.line,
+                    column=loc.column,
+                    end_line=loc.end_line,
+                    end_column=loc.end_column,
+                )
+            effective_source = source_module if source_module is not None else d["source_module"]
             supp = Suppression(
                 kind=SuppressionKind(d.get("kind", "inline_comment")),
-                source_module=d["source_module"],
+                source_module=effective_source,
                 target_module=d.get("target_module"),
                 rule_name=d.get("rule_name"),
                 location=loc,
@@ -73,6 +104,8 @@ class CachedFileAnalysis:
         raw_imports: list[ImportStatement],
         suppressions: list[Suppression],
         public_symbols: Optional[list[str]] = None,
+        source_module: str = "",
+        relative_path: Optional[Path] = None,
     ) -> CachedFileAnalysis:
         """Create cache model from live domain objects."""
         imports_data = [stmt.to_dict() for stmt in raw_imports]
@@ -96,4 +129,6 @@ class CachedFileAnalysis:
             raw_imports=imports_data,
             suppressions=supp_data,
             public_symbols=public_symbols or [],
+            source_module=source_module,
+            relative_path=relative_path.as_posix() if relative_path is not None else "",
         )

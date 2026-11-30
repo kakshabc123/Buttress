@@ -89,12 +89,27 @@ class ProjectScanner:
                 for s_file in module.source_files:
                     scanned_files += 1
 
-                    # Query cache first
-                    cached = self.cache_manager.get_cached_file(s_file.path, s_file.content_hash) if self.cache_manager else None
+                    # Query cache first (keyed by active module identity & relative path as well as content)
+                    cached = (
+                        self.cache_manager.get_cached_file(
+                            s_file.path,
+                            s_file.content_hash,
+                            source_module=mod_name,
+                            relative_path=s_file.relative_path,
+                        )
+                        if self.cache_manager
+                        else None
+                    )
 
                     if cached is not None:
-                        raw_stmts = cached.to_import_statements()
-                        suppressions = cached.to_suppressions()
+                        raw_stmts = cached.to_import_statements(
+                            source_module=mod_name,
+                            relative_path=s_file.relative_path,
+                        )
+                        suppressions = cached.to_suppressions(
+                            source_module=mod_name,
+                            relative_path=s_file.relative_path,
+                        )
                     else:
                         try:
                             code_text = s_file.path.read_text(encoding="utf-8")
@@ -124,6 +139,8 @@ class ProjectScanner:
                                 size_bytes=s_file.size_bytes,
                                 raw_imports=raw_stmts,
                                 suppressions=suppressions,
+                                source_module=mod_name,
+                                relative_path=s_file.relative_path,
                             )
 
                     all_suppressions.extend(suppressions)

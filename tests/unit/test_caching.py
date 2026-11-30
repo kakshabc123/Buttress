@@ -165,3 +165,127 @@ class TestCacheManager:
 
         assert store2._initialized is True
         assert db_path.stat().st_mtime_ns == db_mod_time_before
+
+    def test_root_and_workspace_scans_do_not_leak_stale_module_ids(self, tmp_path: Path) -> None:
+        """Issue #14: shared cache must isolate root vs workspace source_module and relative_path."""
+        repo_root = tmp_path / "mono"
+        pkg_dir = repo_root / "packages" / "pkg_a" / "src" / "pkg_a"
+        pkg_dir.mkdir(parents=True)
+        (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+        (pkg_dir / "helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (pkg_dir / "core.py").write_text(
+            "from . import helper  # buttress: ignore[ForbiddenRule]\n",
+            encoding="utf-8",
+        )
+
+        cache_dir = tmp_path / "shared_cache"
+        cache_mgr = CacheManager(cache_dir=cache_dir, enabled=True)
+        scanner = ProjectScanner(cache_manager=cache_mgr)
+
+        # 1. Scan from repo root with source_roots=["."]
+        res_root = scanner.scan(repo_root, ButtressConfig(source_roots=["."]))
+        assert res_root.unresolved_imports == []
+        assert any(
+            s.source_module == "packages.pkg_a.src.pkg_a.core"
+            and s.target_module == "packages.pkg_a.src.pkg_a.helper"
+            for s in res_root.imports
+        )
+
+        # 2. Scan workspace packages/pkg_a with source_roots=["src"] sharing same CacheManager
+        ws_root = repo_root / "packages" / "pkg_a"
+        res_ws = scanner.scan(ws_root, ButtressConfig(source_roots=["src"]))
+        assert res_ws.unresolved_imports == []
+        assert len(res_ws.imports) == 1
+        ws_stmt = res_ws.imports[0]
+        assert ws_stmt.source_module == "pkg_a.core"
+        assert ws_stmt.target_module == "pkg_a.helper"
+        assert ws_stmt.location.file_path == Path("src/pkg_a/core.py")
+        assert len(res_ws.suppressions) == 1
+        assert res_ws.suppressions[0].source_module == "pkg_a.core"
+
+        # 3. Re-scan from repo root -> warm cache hit must still reflect root module IDs
+        res_root_again = scanner.scan(repo_root, ButtressConfig(source_roots=["."]))
+        assert res_root_again.unresolved_imports == []
+        assert any(
+            s.source_module == "packages.pkg_a.src.pkg_a.core"
+            and s.location.file_path == Path("packages/pkg_a/src/pkg_a/core.py")
+            for s in res_root_again.imports
+        )
+
+    def test_store_separates_contexts_and_upgrades_v1_schema(self, tmp_path: Path) -> None:
+        import sqlite3
+
+        db_path = tmp_path / "metadata.sqlite3"
+        # Simulate a legacy v1 SQLite database missing source_module / relative_path columns
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("""
+            CREATE TABLE file_cache (
+                file_path TEXT PRIMARY KEY,
+                content_hash TEXT NOT NULL,
+                mtime REAL NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                data_json TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            );
+        """)
+        conn.execute("""
+            CREATE TABLE graph_cache (
+                key TEXT PRIMARY KEY,
+                graph_json TEXT NOT NULL,
+                node_count INTEGER NOT NULL,
+                edge_count INTEGER NOT NULL,
+                created_at REAL NOT NULL
+            );
+        """)
+        conn.execute("CREATE TABLE cache_meta (key TEXT PRIMARY KEY, val TEXT NOT NULL);")
+        conn.execute("INSERT INTO cache_meta (key, val) VALUES ('schema_version', '1');")
+        conn.execute(
+            "INSERT INTO file_cache VALUES ('/abs/core.py', 'h1', 1.0, 10, '{\"raw_imports\": []}', 1.0);"
+        )
+        conn.commit()
+        conn.close()
+
+        store = SqliteCacheStore(db_path)
+        assert store.get_file("/abs/core.py", "h1", source_module="pkg_a.core", relative_path="src/pkg_a/core.py") is None
+
+        loc_a = SourceLocation(Path("packages/pkg_a/src/pkg_a/core.py"), 1, 0)
+        loc_b = SourceLocation(Path("src/pkg_a/core.py"), 1, 0)
+        store.put_file(
+            CachedFileAnalysis.from_analysis(
+                file_path=Path("/abs/core.py"),
+                content_hash="h1",
+                mtime=1.0,
+                size_bytes=10,
+                raw_imports=[ImportStatement("packages.pkg_a.src.pkg_a.core", ".helper", loc_a, ImportKind.RELATIVE)],
+                suppressions=[],
+                source_module="packages.pkg_a.src.pkg_a.core",
+                relative_path=Path("packages/pkg_a/src/pkg_a/core.py"),
+            )
+        )
+        store.put_file(
+            CachedFileAnalysis.from_analysis(
+                file_path=Path("/abs/core.py"),
+                content_hash="h1",
+                mtime=1.0,
+                size_bytes=10,
+                raw_imports=[ImportStatement("pkg_a.core", ".helper", loc_b, ImportKind.RELATIVE)],
+                suppressions=[],
+                source_module="pkg_a.core",
+                relative_path=Path("src/pkg_a/core.py"),
+            )
+        )
+
+        # Direct & session lookups stay cleanly isolated by module/relative context
+        ws_hit = store.get_file("/abs/core.py", "h1", source_module="pkg_a.core", relative_path="src/pkg_a/core.py")
+        assert ws_hit is not None
+        assert ws_hit.to_import_statements()[0].source_module == "pkg_a.core"
+
+        with store.session():
+            root_hit = store.get_file(
+                "/abs/core.py",
+                "h1",
+                source_module="packages.pkg_a.src.pkg_a.core",
+                relative_path="packages/pkg_a/src/pkg_a/core.py",
+            )
+            assert root_hit is not None
+            assert root_hit.to_import_statements()[0].source_module == "packages.pkg_a.src.pkg_a.core"

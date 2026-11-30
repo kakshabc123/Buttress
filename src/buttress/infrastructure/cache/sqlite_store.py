@@ -17,7 +17,7 @@ from buttress.infrastructure.cache.models import CachedFileAnalysis
 class SqliteCacheStore:
     """Robust SQLite persistent store for file AST metadata and graph snapshots."""
 
-    SCHEMA_VERSION = "1"
+    SCHEMA_VERSION = "2"
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -34,11 +34,11 @@ class SqliteCacheStore:
         self._local.session_conn = conn
 
     @property
-    def _session_cache(self) -> Optional[dict[str, CachedFileAnalysis]]:
+    def _session_cache(self) -> Optional[dict[tuple[str, str, str], CachedFileAnalysis]]:
         return getattr(self._local, "session_cache", None)
 
     @_session_cache.setter
-    def _session_cache(self, cache: Optional[dict[str, CachedFileAnalysis]]) -> None:
+    def _session_cache(self, cache: Optional[dict[tuple[str, str, str], CachedFileAnalysis]]) -> None:
         self._local.session_cache = cache
 
     @contextmanager
@@ -52,17 +52,20 @@ class SqliteCacheStore:
         self._session_conn = conn
         try:
             # Batch-load cached file entries once per scan session to avoid N+1 SQLite round-trips
-            preloaded: dict[str, CachedFileAnalysis] = {}
+            preloaded: dict[tuple[str, str, str], CachedFileAnalysis] = {}
             cur = conn.execute(
-                "SELECT file_path, content_hash, mtime, size_bytes, data_json FROM file_cache;"
+                "SELECT file_path, source_module, relative_path, content_hash, mtime, size_bytes, data_json FROM file_cache;"
             )
             for row in cur:
                 try:
                     data = json.loads(row["data_json"])
                 except json.JSONDecodeError:
                     continue
-                preloaded[row["file_path"]] = CachedFileAnalysis(
+                key = (row["file_path"], row["source_module"], row["relative_path"])
+                preloaded[key] = CachedFileAnalysis(
                     file_path=row["file_path"],
+                    source_module=row["source_module"],
+                    relative_path=row["relative_path"],
                     content_hash=row["content_hash"],
                     mtime=row["mtime"],
                     size_bytes=row["size_bytes"],
@@ -125,7 +128,7 @@ class SqliteCacheStore:
                             "SELECT val FROM cache_meta WHERE key = 'schema_version';"
                         ).fetchone()
                         if ver_row is not None and ver_row["val"] == self.SCHEMA_VERSION:
-                            conn.execute("SELECT 1 FROM file_cache LIMIT 1;").fetchone()
+                            conn.execute("SELECT file_path, source_module, relative_path FROM file_cache LIMIT 1;").fetchone()
                             conn.execute("SELECT 1 FROM graph_cache LIMIT 1;").fetchone()
                             self._initialized = True
                             return
@@ -133,14 +136,18 @@ class SqliteCacheStore:
                         pass
 
                     with conn:
+                        conn.execute("DROP TABLE IF EXISTS file_cache;")
                         conn.execute("""
                             CREATE TABLE IF NOT EXISTS file_cache (
-                                file_path TEXT PRIMARY KEY,
+                                file_path TEXT NOT NULL,
+                                source_module TEXT NOT NULL DEFAULT '',
+                                relative_path TEXT NOT NULL DEFAULT '',
                                 content_hash TEXT NOT NULL,
                                 mtime REAL NOT NULL,
                                 size_bytes INTEGER NOT NULL,
                                 data_json TEXT NOT NULL,
-                                updated_at REAL NOT NULL
+                                updated_at REAL NOT NULL,
+                                PRIMARY KEY (file_path, source_module, relative_path)
                             );
                         """)
                         conn.execute("CREATE INDEX IF NOT EXISTS idx_file_hash ON file_cache(content_hash);")
@@ -174,23 +181,54 @@ class SqliteCacheStore:
                     reason=f"Failed to initialize cache database: {exc}",
                 ) from exc
 
-    def get_file(self, file_path: str, content_hash: str) -> Optional[CachedFileAnalysis]:
-        """Retrieve cached analysis if the file path and content hash match."""
+    def get_file(
+        self,
+        file_path: str,
+        content_hash: str,
+        source_module: Optional[str] = None,
+        relative_path: Optional[str] = None,
+    ) -> Optional[CachedFileAnalysis]:
+        """Retrieve cached analysis if file path, content hash, and module/relative context match."""
+        has_context = source_module is not None or relative_path is not None
         session_cache = self._session_cache
         if session_cache is not None:
-            cached = session_cache.get(file_path)
+            if has_context:
+                cached = session_cache.get((file_path, source_module or "", relative_path or ""))
+                if cached is not None and cached.content_hash == content_hash:
+                    return cached
+                return None
+            cached = session_cache.get((file_path, "", ""))
             if cached is not None and cached.content_hash == content_hash:
                 return cached
+            for (fp, _sm, _rp), entry in sorted(session_cache.items()):
+                if fp == file_path and entry.content_hash == content_hash:
+                    return entry
             return None
 
         self.initialize()
         conn = self._session_conn or self._get_connection()
         owns_conn = self._session_conn is None
         try:
-            cur = conn.execute(
-                "SELECT content_hash, mtime, size_bytes, data_json FROM file_cache WHERE file_path = ? AND content_hash = ?;",
-                (file_path, content_hash),
-            )
+            if has_context:
+                cur = conn.execute(
+                    """
+                    SELECT source_module, relative_path, content_hash, mtime, size_bytes, data_json
+                    FROM file_cache
+                    WHERE file_path = ? AND source_module = ? AND relative_path = ? AND content_hash = ?;
+                    """,
+                    (file_path, source_module or "", relative_path or "", content_hash),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    SELECT source_module, relative_path, content_hash, mtime, size_bytes, data_json
+                    FROM file_cache
+                    WHERE file_path = ? AND content_hash = ?
+                    ORDER BY source_module, relative_path
+                    LIMIT 1;
+                    """,
+                    (file_path, content_hash),
+                )
             row = cur.fetchone()
             if not row:
                 return None
@@ -198,6 +236,8 @@ class SqliteCacheStore:
             data = json.loads(row["data_json"])
             return CachedFileAnalysis(
                 file_path=file_path,
+                source_module=row["source_module"],
+                relative_path=row["relative_path"],
                 content_hash=row["content_hash"],
                 mtime=row["mtime"],
                 size_bytes=row["size_bytes"],
@@ -222,39 +262,28 @@ class SqliteCacheStore:
                 "suppressions": analysis.suppressions,
                 "public_symbols": analysis.public_symbols,
             }
+            params = (
+                analysis.file_path,
+                analysis.source_module,
+                analysis.relative_path,
+                analysis.content_hash,
+                analysis.mtime,
+                analysis.size_bytes,
+                json.dumps(payload),
+                time.time(),
+            )
+            sql = """
+                INSERT OR REPLACE INTO file_cache
+                    (file_path, source_module, relative_path, content_hash, mtime, size_bytes, data_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            """
             if owns_conn:
                 with conn:
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO file_cache (file_path, content_hash, mtime, size_bytes, data_json, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?);
-                        """,
-                        (
-                            analysis.file_path,
-                            analysis.content_hash,
-                            analysis.mtime,
-                            analysis.size_bytes,
-                            json.dumps(payload),
-                            time.time(),
-                        ),
-                    )
+                    conn.execute(sql, params)
             else:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO file_cache (file_path, content_hash, mtime, size_bytes, data_json, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?);
-                    """,
-                    (
-                        analysis.file_path,
-                        analysis.content_hash,
-                        analysis.mtime,
-                        analysis.size_bytes,
-                        json.dumps(payload),
-                        time.time(),
-                    ),
-                )
+                conn.execute(sql, params)
             if self._session_cache is not None:
-                self._session_cache[analysis.file_path] = analysis
+                self._session_cache[(analysis.file_path, analysis.source_module, analysis.relative_path)] = analysis
         finally:
             if owns_conn:
                 conn.close()

@@ -45,12 +45,24 @@ class CacheManager:
             pass
         self._store = None
 
-    def get_cached_file(self, file_path: Path, content_hash: str) -> Optional[CachedFileAnalysis]:
+    def get_cached_file(
+        self,
+        file_path: Path,
+        content_hash: str,
+        *,
+        source_module: Optional[str] = None,
+        relative_path: Optional[Path] = None,
+    ) -> Optional[CachedFileAnalysis]:
         """Query cache for previously extracted file AST metadata."""
         if not self.enabled or self.force_refresh:
             return None
         try:
-            return self.store.get_file(file_path.as_posix(), content_hash)
+            return self.store.get_file(
+                file_path.as_posix(),
+                content_hash,
+                source_module=source_module,
+                relative_path=relative_path.as_posix() if relative_path is not None else None,
+            )
         except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
             self._recover_corrupt_cache()
             return None
@@ -64,6 +76,9 @@ class CacheManager:
         raw_imports: list[ImportStatement],
         suppressions: list[Suppression],
         public_symbols: Optional[list[str]] = None,
+        *,
+        source_module: str = "",
+        relative_path: Optional[Path] = None,
     ) -> None:
         """Store extracted file metadata in SQLite cache."""
         if not self.enabled:
@@ -77,6 +92,8 @@ class CacheManager:
                 raw_imports=raw_imports,
                 suppressions=suppressions,
                 public_symbols=public_symbols,
+                source_module=source_module,
+                relative_path=relative_path,
             )
             self.store.put_file(analysis)
         except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
