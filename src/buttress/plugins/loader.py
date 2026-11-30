@@ -10,13 +10,16 @@ import hashlib
 import importlib
 import importlib.util
 import inspect
+import logging
 import sys
 from pathlib import Path
 from typing import Any, Optional, Sequence, Type
 
 from buttress.contracts.base import BaseContract, ContractBase
 from buttress.contracts.registry import ContractRegistry
-from buttress.domain.exceptions import PluginLoadError, SecurityTraversalError
+from buttress.domain.exceptions import PluginError, PluginLoadError, SecurityTraversalError
+
+logger = logging.getLogger(__name__)
 
 
 class PluginLoader:
@@ -178,6 +181,32 @@ class PluginLoader:
 
         return self._extract_and_register(module, source=module_name, target_class=target_class)
 
+    def _register_remediation_rule(self, rule_cls: Any, source: str) -> Any:
+        """Instantiate, validate, and register a concrete BaseRemediationRule subclass."""
+        assert self.remediation_registry is not None
+        if inspect.isabstract(rule_cls):
+            raise PluginLoadError(
+                source,
+                f"Class '{rule_cls.__name__}' is abstract and cannot be directly registered as a remediation rule.",
+            )
+        try:
+            rule_inst = rule_cls()
+            self.remediation_registry.register(rule_inst, allow_override=True)
+            return rule_inst
+        except Exception as exc:
+            logger.warning(
+                "Failed to instantiate or register remediation rule '%s' from '%s': %s",
+                rule_cls.__name__,
+                source,
+                exc,
+            )
+            if isinstance(exc, PluginError):
+                raise
+            raise PluginLoadError(
+                source,
+                f"Failed to instantiate or register remediation rule '{rule_cls.__name__}': {exc}",
+            ) from exc
+
     def _extract_and_register(
         self,
         module: Any,
@@ -186,6 +215,7 @@ class PluginLoader:
     ) -> list[Type[BaseContract]]:
         """Extract contract classes and remediation rules from a module, validate, and register them."""
         from buttress.remediation.rules.base import BaseRemediationRule
+        from buttress.remediation.rules.custom import CustomRemediationRule
 
         # 1. If explicit class name requested
         if target_class:
@@ -197,8 +227,7 @@ class PluginLoader:
             cls = getattr(module, target_class)
             if inspect.isclass(cls) and issubclass(cls, BaseRemediationRule):
                 if self.remediation_registry is not None:
-                    rule_inst = cls()
-                    self.remediation_registry.register(rule_inst, allow_override=True)
+                    self._register_remediation_rule(cls, f"{source}:{target_class}")
                 return []
             self._validate_contract_class(cls, f"{source}:{target_class}")
             c_type = self._derive_contract_type(cls)
@@ -206,25 +235,44 @@ class PluginLoader:
             return [cls]
 
         hook_executed = False
+        has_remediation_hook = False
 
         # 2. Check for optional register_contracts hook function
         discovered_contracts: list[Type[BaseContract]] = []
         if hasattr(module, "register_contracts") and callable(module.register_contracts):
-            before_types = set(self.registry.list_types())
-            module.register_contracts(self.registry)
-            after_types = set(self.registry.list_types())
-            new_types = after_types - before_types
-            discovered_contracts.extend([self.registry.get_contract_class(t) for t in sorted(new_types)])
-            hook_executed = True
+            try:
+                before_types = set(self.registry.list_types())
+                module.register_contracts(self.registry)
+                after_types = set(self.registry.list_types())
+                new_types = after_types - before_types
+                discovered_contracts.extend([self.registry.get_contract_class(t) for t in sorted(new_types)])
+                hook_executed = True
+            except Exception as exc:
+                if isinstance(exc, PluginError):
+                    raise
+                raise PluginLoadError(source, f"Contract registration hook failed: {exc}") from exc
 
         # 3. Check for optional register_remediation_rules or register_remediations hook function
-        if self.remediation_registry is not None:
-            if hasattr(module, "register_remediation_rules") and callable(module.register_remediation_rules):
-                module.register_remediation_rules(self.remediation_registry)
-                hook_executed = True
-            elif hasattr(module, "register_remediations") and callable(module.register_remediations):
-                module.register_remediations(self.remediation_registry)
-                hook_executed = True
+        if hasattr(module, "register_remediation_rules") and callable(module.register_remediation_rules):
+            has_remediation_hook = True
+            if self.remediation_registry is not None:
+                try:
+                    module.register_remediation_rules(self.remediation_registry)
+                    hook_executed = True
+                except Exception as exc:
+                    if isinstance(exc, PluginError):
+                        raise
+                    raise PluginLoadError(source, f"Remediation registration hook failed: {exc}") from exc
+        elif hasattr(module, "register_remediations") and callable(module.register_remediations):
+            has_remediation_hook = True
+            if self.remediation_registry is not None:
+                try:
+                    module.register_remediations(self.remediation_registry)
+                    hook_executed = True
+                except Exception as exc:
+                    if isinstance(exc, PluginError):
+                        raise
+                    raise PluginLoadError(source, f"Remediation registration hook failed: {exc}") from exc
 
         # 4. Automatic discovery: inspect module attributes for BaseContract subclasses
         if not (hasattr(module, "register_contracts") and callable(module.register_contracts)):
@@ -244,21 +292,17 @@ class PluginLoader:
 
         # 5. Automatic discovery: inspect module attributes for BaseRemediationRule subclasses
         discovered_rules: list[BaseRemediationRule] = []
-        if self.remediation_registry is not None:
+        if self.remediation_registry is not None and not has_remediation_hook:
             for _name, obj in inspect.getmembers(module):
                 if (
                     inspect.isclass(obj)
                     and issubclass(obj, BaseRemediationRule)
-                    and obj is not BaseRemediationRule
+                    and obj not in (BaseRemediationRule, CustomRemediationRule)
                     and not inspect.isabstract(obj)
                     and getattr(obj, "__module__", "") == module.__name__
                 ):
-                    try:
-                        rule_inst = obj()
-                        self.remediation_registry.register(rule_inst, allow_override=True)
-                        discovered_rules.append(rule_inst)
-                    except Exception:
-                        pass
+                    rule_inst = self._register_remediation_rule(obj, source)
+                    discovered_rules.append(rule_inst)
 
         if not discovered_contracts and not discovered_rules and not hook_executed:
             raise PluginLoadError(
