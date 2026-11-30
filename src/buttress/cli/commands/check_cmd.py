@@ -59,9 +59,9 @@ err_console = Console(stderr=True)
     help="Bypass baseline matching and evaluate all findings as active.",
 )
 @click.option(
-    "--strict-analysis",
-    is_flag=True,
-    help="Fail if any source imports cannot be resolved.",
+    "--strict-analysis/--no-strict-analysis",
+    default=None,
+    help="Override config 'strict' setting: fail if any source imports cannot be resolved.",
 )
 @click.option(
     "-f",
@@ -88,7 +88,7 @@ def check_cmd(
     show_suppressed: bool,
     show_baselined: bool,
     no_baseline: bool,
-    strict_analysis: bool,
+    strict_analysis: Optional[bool],
     output_format: str,
     output_file: Optional[Path],
 ) -> None:
@@ -109,10 +109,16 @@ def check_cmd(
         err_console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
         sys.exit(2)
 
-    if strict_analysis and scan_result.unresolved_imports:
+    is_strict = strict_analysis if strict_analysis is not None else bool(config.strict)
+    blocking_unresolved = (
+        analysis_service.find_blocking_unresolved_imports(scan_result, config, workspace=workspace)
+        if is_strict
+        else []
+    )
+    if is_strict and blocking_unresolved:
         err_console.print(
-            f"[bold red]Analysis Incomplete:[/bold red] Found {len(scan_result.unresolved_imports)} "
-            "unresolved import(s) with --strict-analysis enabled."
+            f"[bold red]Analysis Incomplete:[/bold red] Found {len(blocking_unresolved)} "
+            "unresolved import(s) with strict analysis enabled."
         )
         sys.exit(4)
 

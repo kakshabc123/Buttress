@@ -11,6 +11,7 @@ from buttress.domain.exceptions import (
     ConfigurationError,
     PluginError,
     SecurityTraversalError,
+    UnresolvedModuleError,
 )
 from buttress.remediation.transaction import (
     RemediationTransactionError,
@@ -459,6 +460,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "baseline_applied": apply_baseline,
                 "baselined_count": baselined_count,
             })
+        except UnresolvedModuleError as exc:
+            return error_response(f"Analysis incomplete: {exc}", status_code=422, code="ANALYSIS_INCOMPLETE")
         except Exception as exc:
             return error_response(f"Check failed: {exc}", status_code=500)
 

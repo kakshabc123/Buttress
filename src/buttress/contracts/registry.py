@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.metadata
+import inspect
+import logging
 from dataclasses import dataclass
 from typing import Any, Optional, Sequence, Type, cast
 
@@ -16,6 +19,22 @@ from buttress.contracts.protected import ProtectedContract
 from buttress.contracts.public_interface import PublicInterfaceContract
 from buttress.domain.exceptions import UnknownContractTypeError
 from buttress.domain.finding import Severity
+
+logger = logging.getLogger(__name__)
+
+
+def iter_contract_entry_points(group: str = "buttress.contracts") -> Sequence[Any]:
+    """Return discovered entry points for the given plugin group."""
+    raw: Any
+    try:
+        raw = importlib.metadata.entry_points(group=group)
+    except TypeError:
+        raw = importlib.metadata.entry_points()
+    if hasattr(raw, "select"):
+        return tuple(raw.select(group=group))
+    if isinstance(raw, dict):
+        return tuple(raw.get(group, ()))
+    return tuple(raw)
 
 
 @dataclass(frozen=True)
@@ -52,6 +71,7 @@ class ContractRegistry:
     def __init__(self, discover_entrypoints: bool = True) -> None:
         self._registry: dict[str, Type[BaseContract]] = {}
         self._metadata: dict[str, ContractMetadata] = {}
+        self._entry_point_errors: dict[str, str] = {}
 
         # Register standard built-in contracts
         self._register_builtins()
@@ -59,6 +79,15 @@ class ContractRegistry:
         # Discover entrypoints if enabled
         if discover_entrypoints:
             self._discover_entry_points()
+
+    @property
+    def entry_point_errors(self) -> dict[str, str]:
+        """Mapping of entry-point plugin identifiers to load/validation error reasons."""
+        return dict(self._entry_point_errors)
+
+    def record_entry_point_error(self, name: str, reason: str) -> None:
+        """Record a plugin entry-point discovery error for diagnostics reporting."""
+        self._entry_point_errors[name] = reason
 
     def _register_builtins(self) -> None:
         """Register the 7 canonical built-in contracts."""
@@ -175,31 +204,39 @@ class ContractRegistry:
 
     def _discover_entry_points(self) -> None:
         """Discover external custom contract plugins registered via buttress.contracts entry points."""
+        self._entry_point_errors.clear()
         try:
-            import sys
-            if sys.version_info >= (3, 10):
-                from importlib.metadata import entry_points
-                eps = entry_points(group="buttress.contracts")
-            else:
-                import pkg_resources
-                eps = [ep for ep in pkg_resources.iter_entry_points("buttress.contracts")]
-            for ep in eps:
-                existing_meta = self._metadata.get(ep.name)
-                if existing_meta and existing_meta.is_builtin:
-                    continue
-                try:
-                    contract_cls = ep.load()
-                    if issubclass(contract_cls, BaseContract):
-                        self.register(
-                            contract_type=ep.name,
-                            contract_cls=contract_cls,
-                            is_builtin=False,
-                            source=f"entrypoint:{ep.name}",
-                        )
-                except Exception:
-                    pass
-        except Exception:
-            pass
+            eps = iter_contract_entry_points("buttress.contracts")
+        except Exception as exc:
+            reason = f"Failed to enumerate 'buttress.contracts' entry points: {exc}"
+            self._entry_point_errors["__discovery__"] = reason
+            logger.warning(reason)
+            return
+
+        for ep in eps:
+            existing_meta = self._metadata.get(ep.name)
+            if existing_meta and existing_meta.is_builtin:
+                continue
+            try:
+                contract_cls = ep.load()
+                if not inspect.isclass(contract_cls) or not issubclass(contract_cls, BaseContract):
+                    raise TypeError(
+                        f"Entry point '{ep.name}' resolved to {contract_cls!r}, which does not inherit from BaseContract."
+                    )
+                if inspect.isabstract(contract_cls):
+                    raise TypeError(
+                        f"Entry point '{ep.name}' references abstract class '{contract_cls.__name__}'."
+                    )
+                self.register(
+                    contract_type=ep.name,
+                    contract_cls=contract_cls,
+                    is_builtin=False,
+                    source=f"entrypoint:{ep.name}",
+                )
+            except Exception as exc:
+                reason = f"Failed to load contract plugin entry point '{ep.name}': {exc}"
+                self._entry_point_errors[ep.name] = reason
+                logger.warning(reason)
 
     def register(
         self,
@@ -218,9 +255,10 @@ class ContractRegistry:
         if not norm_type:
             raise ValueError("Contract type identifier cannot be empty.")
 
-        if not issubclass(contract_cls, BaseContract):
+        if not inspect.isclass(contract_cls) or not issubclass(contract_cls, BaseContract):
+            cls_label = getattr(contract_cls, "__name__", repr(contract_cls))
             raise TypeError(
-                f"Contract class '{contract_cls.__name__}' must inherit from BaseContract or ContractBase."
+                f"Contract class '{cls_label}' must inherit from BaseContract or ContractBase."
             )
 
         # Duplicate and collision prevention

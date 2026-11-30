@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Transaction Backup Containment & Canonical Path Keys (`#6`)**: Hardened `TransactionManager._get_backup_file_path()` and rollback restoration against absolute/relative path-joining escapes, enforced strict `tx_backup_dir` and `backup_dir` containment plus symlink checks, and deduplicated multi-proposal edits cleanly per canonical project-relative path while preserving plugin absolute path compatibility in `TransactionRecord.modified_files` (`src/buttress/remediation/transaction.py`).
+- **Unified Strict Analysis Configuration (`#3`)**: Aligned `ButtressConfig.strict` (`default=True`), `BUTTRESS_STRICT`, `ApplicationContext.strict`, CLI `--strict-analysis`/`--no-strict-analysis`, Python SDK (`Project.check`, `check_project`), and REST `POST /api/v1/check` (`HTTP 422`) around shared `AnalysisService.enforce_strict_analysis()`, exempting `try/except ImportError` conditional imports and sibling monorepo workspace packages (`src/buttress/application/analysis_service.py`, `src/buttress/cli/commands/check_cmd.py`, `src/buttress/api/project.py`, `src/buttress/api/contracts.py`, `src/buttress/server/api/handlers.py`).
+- **Plugin Discovery Error Diagnostics & Isolation (`#7`)**: Added structured entry-point load diagnostics (`ContractRegistry.entry_point_errors`, `PluginManager.discovery_errors`), warning logs, class/abstract validation, and per-plugin fault isolation across `ContractRegistry._discover_entry_points()` and `PluginManager.discover_entry_points(strict=False)` so broken plugins never block subsequent healthy plugins (`src/buttress/contracts/registry.py`, `src/buttress/plugins/manager.py`).
+
 ### Added
 - **Automated PyPI Release Workflow (`.github/workflows/ci.yml`)**: Added `publish-pypi` CI job running after `test` on pushes to `main`, automatically building and publishing new versions via `PYPI_API_TOKEN` whenever the `pyproject.toml` version is not yet on PyPI.
 

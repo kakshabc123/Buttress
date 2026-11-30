@@ -47,11 +47,13 @@ def check_project(
     config: Optional[str | Path] = None,
     profile: Optional[str] = None,
     contract_filter: Optional[Sequence[str]] = None,
+    strict: Optional[bool] = None,
 ) -> CheckResult:
     """High-level Python API to validate all architectural contracts for a project."""
     scan_res = scan_project(root=root, config=config, profile=profile)
 
     # Load project config to get contracts
+    from buttress.application.analysis_service import AnalysisService
     from buttress.application.context import ApplicationContext
     from buttress.configuration.precedence import resolve_project_configuration
 
@@ -60,6 +62,8 @@ def check_project(
         config_path=Path(config).resolve() if config else None,
     )
     cfg, _ = resolve_project_configuration(ctx, profile=profile)
+
+    AnalysisService.enforce_strict_analysis(scan_res, cfg, strict_override=strict)
 
     service = ContractService()
     contracts = service.build_contracts(

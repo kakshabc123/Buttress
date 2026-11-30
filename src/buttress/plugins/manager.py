@@ -7,14 +7,15 @@ and supports explicit dynamic contract factory registration.
 from __future__ import annotations
 
 import importlib
-import importlib.metadata
 import inspect
-import sys
+import logging
 from typing import Any, Optional, Sequence, Type, cast
 
 from buttress.contracts.base import BaseContract
-from buttress.contracts.registry import ContractRegistry
+from buttress.contracts.registry import ContractRegistry, iter_contract_entry_points
 from buttress.domain.exceptions import PluginLoadError
+
+logger = logging.getLogger(__name__)
 
 
 class PluginManager:
@@ -24,35 +25,60 @@ class PluginManager:
 
     def __init__(self, registry: Optional[ContractRegistry] = None) -> None:
         self.registry = registry or ContractRegistry()
+        self._discovery_errors: dict[str, str] = dict(self.registry.entry_point_errors)
 
-    def discover_entry_points(self) -> list[str]:
-        """Discover and register plugins advertised via the buttress.contracts entry point."""
+    @property
+    def discovery_errors(self) -> dict[str, str]:
+        """Return entry-point discovery failures keyed by plugin identifier."""
+        return dict(self._discovery_errors)
+
+    def discover_entry_points(self, *, strict: bool = False) -> list[str]:
+        """Discover and register plugins advertised via the buttress.contracts entry point.
+
+        Broken plugins are isolated and logged so healthy plugins continue loading.
+        Pass ``strict=True`` to raise ``PluginLoadError`` if any plugin failed to load.
+        """
         loaded_names: list[str] = []
-        try:
-            if sys.version_info >= (3, 10):
-                eps = importlib.metadata.entry_points(group=self.ENTRY_POINT_GROUP)
-            else:
-                all_eps = importlib.metadata.entry_points()
-                eps = all_eps.get(self.ENTRY_POINT_GROUP, [])
+        self._discovery_errors.clear()
+        errors: list[PluginLoadError] = []
 
-            for ep in eps:
-                existing_meta = self.registry.get_metadata(ep.name)
-                if existing_meta and existing_meta.is_builtin:
-                    continue
-                try:
-                    contract_cls = ep.load()
-                    self.register_contract_class(contract_cls, name=ep.name)
-                    loaded_names.append(ep.name)
-                except Exception as exc:
-                    raise PluginLoadError(
-                        plugin_identifier=ep.name,
-                        reason=f"Failed to import entry point '{ep.value}': {exc}",
-                    ) from exc
+        try:
+            eps = iter_contract_entry_points(self.ENTRY_POINT_GROUP)
         except Exception as exc:
-            if isinstance(exc, PluginLoadError):
-                raise
-            # If metadata lookup itself fails unexpectedly
-            pass
+            reason = f"Failed to enumerate '{self.ENTRY_POINT_GROUP}' entry points: {exc}"
+            self._discovery_errors["__discovery__"] = reason
+            self.registry.record_entry_point_error("__discovery__", reason)
+            logger.warning(reason)
+            if strict:
+                raise PluginLoadError("__discovery__", reason) from exc
+            return loaded_names
+
+        for ep in eps:
+            existing_meta = self.registry.get_metadata(ep.name)
+            if existing_meta and existing_meta.is_builtin:
+                continue
+            try:
+                contract_cls = ep.load()
+                self.register_contract_class(
+                    contract_cls,
+                    name=ep.name,
+                    allow_override=(existing_meta is not None and not existing_meta.is_builtin),
+                )
+                loaded_names.append(ep.name)
+            except Exception as exc:
+                if isinstance(exc, PluginLoadError):
+                    err = exc
+                    reason = str(exc)
+                else:
+                    reason = f"Failed to import entry point '{getattr(ep, 'value', ep.name)}': {exc}"
+                    err = PluginLoadError(plugin_identifier=ep.name, reason=reason)
+                self._discovery_errors[ep.name] = reason
+                self.registry.record_entry_point_error(ep.name, reason)
+                logger.warning("Skipping invalid contract plugin '%s': %s", ep.name, reason)
+                errors.append(err)
+
+        if strict and errors:
+            raise errors[0]
 
         return loaded_names
 
@@ -90,6 +116,7 @@ class PluginManager:
         self,
         contract_cls: Type[BaseContract],
         name: Optional[str] = None,
+        allow_override: bool = False,
     ) -> str:
         """Register a validated custom contract class with the ContractRegistry."""
         self.validate_contract_class(contract_cls, str(contract_cls))
@@ -105,7 +132,7 @@ class PluginManager:
                 if c_type.endswith("contract"):
                     c_type = c_type[:-8]
 
-        self.registry.register(c_type, contract_cls)
+        self.registry.register(c_type, contract_cls, allow_override=allow_override)
         return c_type
 
     def load_and_register_all(self, plugin_paths: Sequence[str]) -> list[str]:

@@ -89,15 +89,40 @@ class TransactionManager:
 
         return resolved
 
+    def _canonical_relative_path(self, file_path: str | Path) -> tuple[Path, str]:
+        """Resolve target path inside project_root and return (resolved_abs, canonical_posix_rel)."""
+        resolved = self._resolve_safe_path(file_path)
+        return resolved, resolved.relative_to(self.project_root).as_posix()
+
     @staticmethod
     def compute_file_hash(content: str) -> str:
         """Calculate deterministic SHA-256 hash for file content."""
         return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
     def _get_backup_file_path(self, tx_backup_dir: Path, rel_path: str) -> Path:
-        """Compute the mirrored backup path within the transaction backup directory."""
-        norm_path = Path(rel_path.replace("\\", "/"))
-        return tx_backup_dir / norm_path.parent / (norm_path.name + ".bak")
+        """Compute and validate a contained backup path within tx_backup_dir."""
+        raw_norm = Path(rel_path.replace("\\", "/"))
+        if raw_norm.is_absolute():
+            _, rel_path = self._canonical_relative_path(raw_norm)
+            raw_norm = Path(rel_path)
+
+        resolved_tx_dir = tx_backup_dir.resolve()
+        candidate = (resolved_tx_dir / raw_norm.parent / f"{raw_norm.name}.bak").resolve()
+        try:
+            candidate.relative_to(resolved_tx_dir)
+        except ValueError as exc:
+            raise SecurityTraversalError(
+                path=str(rel_path),
+                base_dir=str(resolved_tx_dir),
+                reason=f"Backup path for '{rel_path}' resolves outside transaction directory '{resolved_tx_dir}'.",
+            ) from exc
+        if candidate == resolved_tx_dir:
+            raise SecurityTraversalError(
+                path=str(rel_path),
+                base_dir=str(resolved_tx_dir),
+                reason=f"Invalid empty backup path derived from '{rel_path}'.",
+            )
+        return candidate
 
     def apply_plan(
         self,
@@ -113,22 +138,28 @@ class TransactionManager:
         if not proposals_to_apply:
             raise RemediationTransactionError("No eligible proposals selected for application.")
 
-        # Group edits by file
+        # Validate every target path upfront and group edits by canonical project-relative path
         edits_by_file: dict[str, list[FileEdit]] = {}
         expected_hashes: dict[str, str] = {}
+        # Preserve caller-supplied absolute POSIX key when all proposals for a file use absolute paths
+        # (e.g., CustomRemediationRule plugins), otherwise prefer the canonical project-relative key.
+        record_keys: dict[str, str] = {}
 
         for p in proposals_to_apply:
             if not p.file_path:
                 continue
-            norm_file = Path(p.file_path).as_posix()
-            if norm_file not in edits_by_file:
-                edits_by_file[norm_file] = []
-            edits_by_file[norm_file].extend(p.edits)
+            abs_p, norm_file = self._canonical_relative_path(p.file_path)
+            edits_by_file.setdefault(norm_file, []).extend(p.edits)
+            if not Path(p.file_path).is_absolute():
+                record_keys[norm_file] = norm_file
+            elif norm_file not in record_keys:
+                record_keys[norm_file] = abs_p.as_posix()
             if p.source_hash_before:
                 expected_hashes[norm_file] = p.source_hash_before
 
         tx_id = f"tx_{int(time.time())}_{uuid.uuid4().hex[:8]}"
-        tx_backup_dir = self.backup_dir / tx_id
+        resolved_backup_root = self.backup_dir.resolve()
+        tx_backup_dir = (resolved_backup_root / tx_id).resolve()
         tx_backup_dir.mkdir(parents=True, exist_ok=True)
 
         original_contents: dict[str, str] = {}
@@ -209,14 +240,15 @@ class TransactionManager:
             raise RemediationTransactionError(f"Write operation failed; transaction rolled back: {exc}", tx_id=tx_id) from exc
 
         # 3. Create and Persist Transaction Record
+        record_files = [record_keys[norm] for norm in edits_by_file]
         record = TransactionRecord(
             tx_id=tx_id,
             timestamp=time.time(),
             scope=plan.scope.value,
             applied_proposals=[p.to_dict() for p in proposals_to_apply],
-            modified_files=list(edits_by_file.keys()),
-            file_hashes_before=original_hashes,
-            file_hashes_after=new_hashes,
+            modified_files=record_files,
+            file_hashes_before={record_keys[k]: v for k, v in original_hashes.items()},
+            file_hashes_after={record_keys[k]: v for k, v in new_hashes.items()},
             backup_path=str(tx_backup_dir),
             rolled_back=False,
         )
@@ -262,17 +294,32 @@ class TransactionManager:
             pre_rollback_contents[abs_path] = abs_path.read_bytes()
 
         # 2. Restore Files from Backup Atomically
-        # Verify all backup files exist before restoring any file
+        # Verify all backup files exist inside tx_backup_dir before restoring any file
         files_to_restore: list[tuple[Path, Path]] = []
         for rel_path in record.modified_files:
-            backup_file = self._get_backup_file_path(tx_backup_dir, rel_path)
+            abs_path, canon_rel = self._canonical_relative_path(rel_path)
+            backup_file = self._get_backup_file_path(tx_backup_dir, canon_rel)
             if not backup_file.is_file():
-                legacy_file = tx_backup_dir / (rel_path.replace("/", "_").replace("\\", "_") + ".bak")
+                safe_flat_name = canon_rel.replace("/", "_").replace("\\", "_") + ".bak"
+                legacy_file = (tx_backup_dir / safe_flat_name).resolve()
+                try:
+                    legacy_file.relative_to(tx_backup_dir)
+                except ValueError as exc:
+                    raise SecurityTraversalError(
+                        path=str(rel_path),
+                        base_dir=str(tx_backup_dir),
+                        reason=f"Legacy backup path for '{rel_path}' resolves outside transaction directory.",
+                    ) from exc
                 if legacy_file.is_file():
                     backup_file = legacy_file
                 else:
                     raise RemediationTransactionError(f"Missing backup file for '{rel_path}' in {tx_backup_dir}", tx_id=tx_id)
-            abs_path = self._resolve_safe_path(rel_path)
+            if backup_file.is_symlink():
+                raise SecurityTraversalError(
+                    path=str(backup_file),
+                    base_dir=str(tx_backup_dir),
+                    reason=f"Refusing symlink backup file '{backup_file}' during rollback.",
+                )
             files_to_restore.append((abs_path, backup_file))
 
         restored_paths: list[Path] = []

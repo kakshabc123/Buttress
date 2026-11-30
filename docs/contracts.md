@@ -203,6 +203,8 @@ my_custom_rule = "my_plugin.contracts:CustomRuleContract"
 
 Alternatively, reference plugin files or module paths directly inside `buttress.toml` via `plugins = ["plugins/my_rules.py"]`.
 
+Broken or invalid `buttress.contracts` entry points are isolated and logged via `buttress.contracts` warnings so healthy plugins continue loading; failures remain inspectable via `ContractRegistry.entry_point_errors` and `PluginManager.discovery_errors` (or call `PluginManager.discover_entry_points(strict=True)` to raise `PluginLoadError` immediately).
+
 ---
 
 ## 5. Inline Suppressions & Consistency Auditing

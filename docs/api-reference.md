@@ -53,7 +53,7 @@ sarif_json = project.export_report(format="sarif")
 | --- | --- | --- |
 | `scan_project(root, force=False, ...)` | `root: Path` | `ScanResult` containing graph, modules, imports, and unresolved counts |
 | `build_dependency_graph(root, ...)` | `root: Path` | `DependencyGraph` |
-| `check_project(root, ...)` | `root: Path` | `CheckResult` summarizing contracts, violations, and suppressions |
+| `check_project(root, strict=None, ...)` | `root: Path`, optional `strict: bool \| None` | `CheckResult` summarizing contracts, violations, and suppressions (raises `UnresolvedModuleError` when strict mode is active and blocking unresolved imports exist) |
 | `evaluate_contracts(root, ...)` | `root: Path` | Tuple of `(active_violations, suppressed_violations, EvaluationSummary)` |
 | `check_external_dependencies(root, manifest_path=None, include_optional=True, include_dev=False)` | `root: Path`, sandboxed `manifest_path` | `ExternalCheckResult` (`undeclared_modules`, `uninstalled_modules`) |
 | `synchronize_dependencies(root, dry_run=True)` | `root: Path` | `(proposals_dict, changed_bool)` previewing or applying `[[modules]]` changes |

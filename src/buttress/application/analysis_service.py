@@ -103,6 +103,57 @@ class AnalysisService:
 
         return self.scanner.scan(scan_root, scan_config)
 
+    @staticmethod
+    def find_blocking_unresolved_imports(
+        scan_result: ScanResult,
+        config: ButtressConfig,
+        workspace: Optional[str] = None,
+    ) -> list[Any]:
+        """Return non-conditional unresolved imports that fail strict analysis completeness."""
+        sibling_workspace_roots: set[str] = set()
+        if workspace and config.workspaces:
+            for ws in config.workspaces:
+                if ws.name != workspace:
+                    for pkg in ws.packages:
+                        sibling_workspace_roots.add(pkg.split(".")[0])
+
+        blocking: list[Any] = []
+        for stmt in scan_result.unresolved_imports:
+            if getattr(stmt, "is_conditional", False):
+                continue
+            target_root = stmt.target_module.split(".")[0]
+            if workspace and target_root in sibling_workspace_roots:
+                continue
+            blocking.append(stmt)
+        return blocking
+
+    @classmethod
+    def enforce_strict_analysis(
+        cls,
+        scan_result: ScanResult,
+        config: ButtressConfig,
+        *,
+        strict_override: Optional[bool] = None,
+        workspace: Optional[str] = None,
+    ) -> None:
+        """Enforce the unified strict-mode policy, raising UnresolvedModuleError when violated."""
+        from buttress.domain.exceptions import UnresolvedModuleError
+
+        is_strict = strict_override if strict_override is not None else bool(config.strict)
+        if not is_strict:
+            return
+        blocking = cls.find_blocking_unresolved_imports(scan_result, config, workspace=workspace)
+        if not blocking:
+            return
+        first = blocking[0]
+        source_file = str(first.location.file_path) if getattr(first, "location", None) else "<unknown>"
+        line = int(first.location.line) if getattr(first, "location", None) else 1
+        raise UnresolvedModuleError(
+            import_string=first.target_module,
+            source_file=source_file,
+            line=line,
+        )
+
     def check_external_dependencies(
         self,
         scan_result: ScanResult,

@@ -371,3 +371,123 @@ def test_transaction_multi_file_partial_write_failure_rolls_back_written_files(t
         subdirs = [d for d in mgr.backup_dir.iterdir() if d.is_dir()]
         assert len(subdirs) == 0
 
+
+def test_backup_path_containment_and_canonical_paths(tmp_path: Path):
+    """Verify absolute, mixed-separator, traversal, symlink, and sequential backup isolation (Issue #6)."""
+    import os
+
+    proj = tmp_path / "proj"
+    pkg = proj / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    target = pkg / "mod.py"
+    orig = "import bad_a\nimport bad_b\nx = 1\n"
+    target.write_text(orig, encoding="utf-8")
+
+    mgr = TransactionManager(project_root=proj)
+    tx_dir = mgr.backup_dir / "tx_probe"
+    tx_dir.mkdir(parents=True)
+
+    # 1. Absolute path inside project_root must stay inside tx_dir, never write next to source
+    contained_backup = mgr._get_backup_file_path(tx_dir, str(target.resolve()))
+    contained_backup.relative_to(tx_dir.resolve())
+    assert not (pkg / "mod.py.bak").exists()
+
+    # 2. Traversal outside tx_dir or external absolute paths must be rejected
+    outside_src = tmp_path / "outside.py"
+    outside_src.write_text("SECRET = 1\n", encoding="utf-8")
+    with pytest.raises(SecurityTraversalError):
+        mgr._get_backup_file_path(tx_dir, "../../escape.py")
+    with pytest.raises(SecurityTraversalError):
+        mgr._get_backup_file_path(tx_dir, str(outside_src.resolve()))
+
+    # 3. Direct apply_plan with mixed absolute + backslash-relative proposals deduplicates canonically
+    orig_hash = TransactionManager.compute_file_hash(orig)
+    p1 = RemediationProposal(
+        proposal_id="p_abs",
+        finding_id="f1",
+        rule_id="r1",
+        rule_name="Remove A",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Remove A",
+        file_path=str(target.resolve()),
+        source_hash_before=orig_hash,
+        edits=(FileEdit(target, 1, 0, 2, 0, ""),),
+    )
+    p2 = RemediationProposal(
+        proposal_id="p_win",
+        finding_id="f2",
+        rule_id="r2",
+        rule_name="Remove B",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Remove B",
+        file_path="src\\pkg\\..\\pkg\\mod.py",
+        source_hash_before=orig_hash,
+        edits=(FileEdit(Path("src/pkg/mod.py"), 2, 0, 3, 0, ""),),
+    )
+    plan1 = RemediationPlan("pl1", 1.0, RemediationScope.PROJECT, proposals=(p1, p2))
+    rec1 = mgr.apply_plan(plan1)
+    assert rec1.modified_files == ["src/pkg/mod.py"]
+    assert target.read_text(encoding="utf-8") == "x = 1\n"
+    assert not (pkg / "mod.py.bak").exists()
+    assert (Path(rec1.backup_path) / "src" / "pkg" / "mod.py.bak").is_file()
+
+    # 4. Sequential transaction gets an isolated backup dir and does not overwrite tx1's snapshot
+    after1 = target.read_text(encoding="utf-8")
+    p3 = RemediationProposal(
+        proposal_id="p_seq",
+        finding_id="f3",
+        rule_id="r3",
+        rule_name="Update x",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Update x",
+        file_path="src/pkg/mod.py",
+        source_hash_before=TransactionManager.compute_file_hash(after1),
+        edits=(FileEdit(Path("src/pkg/mod.py"), 1, 0, 2, 0, "x = 2\n"),),
+    )
+    rec2 = mgr.apply_plan(RemediationPlan("pl2", 2.0, RemediationScope.PROJECT, proposals=(p3,)))
+    assert rec1.backup_path != rec2.backup_path
+    assert (Path(rec1.backup_path) / "src" / "pkg" / "mod.py.bak").read_text(encoding="utf-8") == orig
+    assert (Path(rec2.backup_path) / "src" / "pkg" / "mod.py.bak").read_text(encoding="utf-8") == after1
+
+    mgr.rollback_transaction(rec2.tx_id)
+    assert target.read_text(encoding="utf-8") == after1
+    mgr.rollback_transaction(rec1.tx_id)
+    assert target.read_text(encoding="utf-8") == orig
+
+    # 5. Symlink escape inside project or missing file rejected cleanly without orphan tx dir
+    from buttress.remediation.transaction import RemediationTransactionError
+
+    missing_p = RemediationProposal(
+        proposal_id="p_missing",
+        finding_id="f4",
+        rule_id="r4",
+        rule_name="Missing",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Missing",
+        file_path="src/pkg/missing.py",
+        source_hash_before="deadbeef",
+        edits=(FileEdit(Path("src/pkg/missing.py"), 1, 0, 1, 0, "x"),),
+    )
+    with pytest.raises(RemediationTransactionError, match="does not exist"):
+        mgr.apply_plan(RemediationPlan("pl_miss", 3.0, RemediationScope.PROJECT, proposals=(missing_p,)))
+
+    sym_path = pkg / "link_out.py"
+    try:
+        os.symlink(outside_src, sym_path)
+    except OSError:
+        pass
+    else:
+        sym_p = RemediationProposal(
+            proposal_id="p_sym",
+            finding_id="f5",
+            rule_id="r5",
+            rule_name="Symlink",
+            fixability=FixabilityStatus.AUTOMATIC,
+            explanation="Symlink escape",
+            file_path="src/pkg/link_out.py",
+            source_hash_before="abc",
+            edits=(FileEdit(Path("src/pkg/link_out.py"), 1, 0, 1, 0, "x"),),
+        )
+        with pytest.raises(SecurityTraversalError):
+            mgr.apply_plan(RemediationPlan("pl_sym", 4.0, RemediationScope.PROJECT, proposals=(sym_p,)))
+

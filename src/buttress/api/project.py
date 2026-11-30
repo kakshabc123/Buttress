@@ -134,9 +134,11 @@ class Project:
     def check(
         self,
         contract_filter: Optional[Sequence[str]] = None,
+        strict: Optional[bool] = None,
     ) -> tuple[list[Finding], list[Finding], EvaluationSummary]:
         """Execute configured architectural contracts against the project dependency graph."""
         scan_res = self.scan()
+        self._analysis_service.enforce_strict_analysis(scan_res, self.config, strict_override=strict)
         contracts = self._contract_service.build_contracts(
             contract_dicts=self.config.contracts,
             module_policies=self.config.modules,
