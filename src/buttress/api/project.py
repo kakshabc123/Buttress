@@ -585,7 +585,7 @@ class Project:
                     base_dir=str(self.root),
                     reason=f"Manifest path '{manifest_path}' resolves outside project root '{self.root}'.",
                 ) from exc
-            parser = ManifestParser(m_path.parent)
+            parser = ManifestParser(self.root)
             if m_path.name == "pyproject.toml":
                 declared_deps = sorted(list(parser.parse_pyproject(m_path).all_declared))
             elif m_path.name.endswith(".cfg"):

@@ -12,6 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Set
 
+from buttress.domain.exceptions import SecurityTraversalError
+from buttress.utils.path_utils import validate_safe_path
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:
@@ -164,6 +167,8 @@ class ManifestParser:
                     result.production |= deps.production
                     result.optional |= deps.optional
                     result.manifest_sources.append(manifest)
+            except SecurityTraversalError:
+                raise
             except Exception:
                 # Malformed manifests are recorded as inspected without crashing
                 result.manifest_sources.append(manifest)
@@ -243,18 +248,18 @@ class ManifestParser:
         path: Path,
         visited: Optional[Set[Path]] = None,
     ) -> DeclaredDependencies:
-        """Parse requirements.txt file with recursive -r inclusion support."""
+        """Parse requirements.txt file with recursive -r inclusion support bounded to workspace_root."""
         deps = DeclaredDependencies()
         visited = visited or set()
-        resolved_path = path.resolve()
-        if resolved_path in visited or not path.is_file():
+        resolved_path = validate_safe_path(path, self.workspace_root)
+        if resolved_path in visited or not resolved_path.is_file():
             return deps
         visited.add(resolved_path)
 
-        is_dev = any(k in path.name.lower() for k in ["dev", "test", "ci", "tox"])
+        is_dev = any(k in resolved_path.name.lower() for k in ["dev", "test", "ci", "tox"])
 
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = resolved_path.read_text(encoding="utf-8").splitlines()
         except Exception:
             return deps
 
@@ -263,11 +268,11 @@ class ManifestParser:
             if not line or line.startswith("#"):
                 continue
 
-            # Nested requirements: -r other.txt or --requirement other.txt
-            if line.startswith(("-r ", "--requirement ")):
-                parts = line.split(maxsplit=1)
-                if len(parts) == 2:
-                    sub_file = (path.parent / parts[1].strip()).resolve()
+            # Nested requirements: -r / --requirement directives (confined to workspace_root)
+            include_target = self._extract_requirement_include(line)
+            if include_target is not None:
+                if include_target:
+                    sub_file = validate_safe_path(resolved_path.parent / include_target, self.workspace_root)
                     sub_deps = self.parse_requirements_file(sub_file, visited)
                     deps.production |= sub_deps.production
                     deps.development |= sub_deps.development
@@ -312,6 +317,25 @@ class ManifestParser:
         except Exception:
             pass
         return deps
+
+    @staticmethod
+    def _extract_requirement_include(line: str) -> Optional[str]:
+        """Extract the target path from a -r / --requirement directive, or None if not an include."""
+        if line.startswith("--requirement="):
+            raw_target = line.split("=", 1)[1]
+        elif line.startswith(("-r ", "--requirement ")):
+            raw_target = line.split(maxsplit=1)[1]
+        elif line.startswith("-r") and not line.startswith("--"):
+            raw_target = line[2:]
+        else:
+            return None
+
+        cleaned = raw_target.strip()
+        if " #" in cleaned:
+            cleaned = cleaned.split(" #", 1)[0].strip()
+        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+            cleaned = cleaned[1:-1].strip()
+        return cleaned
 
     def _extract_req_name(self, req_str: str) -> Optional[str]:
         """Extract clean distribution name from requirement specification."""

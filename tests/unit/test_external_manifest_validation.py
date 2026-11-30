@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from buttress.analysis.manifest_parser import (
@@ -16,6 +17,7 @@ from buttress.analysis.manifest_parser import (
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
 from buttress.cli.commands.check_external_cmd import check_external_cmd
+from buttress.domain.exceptions import SecurityTraversalError
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import Project, SourceLocation
@@ -112,6 +114,46 @@ mypy = "^1.0.0"
         assert "requests" in deps.production
         assert "urllib3" in deps.production
         assert "click" in deps.production
+
+    def test_parse_requirements_file_rejects_nested_traversal_outside_workspace(
+        self, tmp_path: Path
+    ) -> None:
+        ws = tmp_path / "project"
+        ws.mkdir()
+        outside = tmp_path / "outside_secret.txt"
+        outside.write_text("evil-secret-pkg>=1.0\n", encoding="utf-8")
+
+        for directive in (
+            "-r ../outside_secret.txt\n",
+            "--requirement ../outside_secret.txt\n",
+            "--requirement=../outside_secret.txt\n",
+            '-r "../outside_secret.txt" # comment\n',
+            f"-r {outside}\n",
+            "-r../outside_secret.txt\n",
+        ):
+            req_file = ws / "requirements.txt"
+            req_file.write_text(f"{directive}requests>=2.0\n", encoding="utf-8")
+
+            parser = ManifestParser(ws)
+            with pytest.raises(SecurityTraversalError):
+                parser.parse_requirements_file(req_file)
+            with pytest.raises(SecurityTraversalError):
+                parser.parse_all()
+
+    def test_parse_requirements_file_allows_intra_workspace_parent_includes(
+        self, tmp_path: Path
+    ) -> None:
+        ws = tmp_path / "project"
+        req_dir = ws / "requirements"
+        req_dir.mkdir(parents=True)
+        (ws / "requirements.txt").write_text("requests>=2.0\n", encoding="utf-8")
+        dev_req = req_dir / "dev.txt"
+        dev_req.write_text("-r ../requirements.txt\n# -r ../outside.txt\npytest>=8.0\n", encoding="utf-8")
+
+        parser = ManifestParser(ws)
+        deps = parser.parse_requirements_file(dev_req)
+        assert "requests" in deps.production
+        assert "pytest" in deps.development
 
     def test_parse_setup_cfg(self, tmp_path: Path) -> None:
         setup_cfg = tmp_path / "setup.cfg"

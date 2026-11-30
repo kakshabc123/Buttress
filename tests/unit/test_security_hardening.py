@@ -111,6 +111,24 @@ class TestHostAndCorsSecurity:
                     urllib.request.urlopen(req_trav)
                 assert exc_info.value.code == 403
 
+                # Nested -r traversal inside a project-local requirements.txt must also return 403
+                outside_req = tmp_path.parent / f"outside_nested_{isolated_project.name}.txt"
+                outside_req.write_text("evil-secret-pkg>=1.0\n", encoding="utf-8")
+                local_req = isolated_project / "requirements.txt"
+                local_req.write_text(f"-r ../{outside_req.name}\n", encoding="utf-8")
+                try:
+                    req_nested_trav = urllib.request.Request(
+                        f"{url}api/v1/dependencies/external?manifest=requirements.txt"
+                    )
+                    with pytest.raises(urllib.error.HTTPError) as exc_nested:
+                        urllib.request.urlopen(req_nested_trav)
+                    assert exc_nested.value.code == 403
+                finally:
+                    if outside_req.exists():
+                        outside_req.unlink()
+                    if local_req.exists():
+                        local_req.unlink()
+
                 req_bad_scope = urllib.request.Request(
                     f"{url}api/v1/remediations/plan?scope=invalid_scope_value"
                 )
