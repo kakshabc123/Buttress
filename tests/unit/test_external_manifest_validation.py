@@ -17,7 +17,7 @@ from buttress.analysis.manifest_parser import (
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
 from buttress.cli.commands.check_external_cmd import check_external_cmd
-from buttress.domain.exceptions import SecurityTraversalError
+from buttress.domain.exceptions import ManifestParseError, SecurityTraversalError
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import Project, SourceLocation
@@ -358,3 +358,116 @@ class TestCliCheckExternal:
         assert res_cfg.exit_code == 1
         assert "requests" in res_cfg.output
         assert "pytest" in res_cfg.output
+
+
+class TestManifestParserErrorHandling:
+    """Issue #28: ManifestParser must surface malformed, unreadable, and missing manifest errors."""
+
+    def test_malformed_pyproject_raises_manifest_parse_error(self, tmp_path: Path) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text("[project\nbroken toml = !!!\n", encoding="utf-8")
+
+        parser = ManifestParser(tmp_path)
+        with pytest.raises(ManifestParseError):
+            parser.parse_pyproject(pyproject)
+        with pytest.raises(ManifestParseError):
+            parser.parse_all()
+
+    def test_malformed_setup_cfg_raises_manifest_parse_error(self, tmp_path: Path) -> None:
+        setup_cfg = tmp_path / "setup.cfg"
+        setup_cfg.write_text("[metadata\nbroken ini\n", encoding="utf-8")
+
+        parser = ManifestParser(tmp_path)
+        with pytest.raises(ManifestParseError):
+            parser.parse_setup_cfg(setup_cfg)
+        with pytest.raises(ManifestParseError):
+            parser.parse_all()
+
+    def test_invalid_utf8_requirements_raises_manifest_parse_error(self, tmp_path: Path) -> None:
+        req = tmp_path / "requirements.txt"
+        req.write_bytes(b"\xff\xfe\xfd invalid utf8\n")
+
+        parser = ManifestParser(tmp_path)
+        with pytest.raises(ManifestParseError):
+            parser.parse_requirements_file(req)
+        with pytest.raises(ManifestParseError):
+            parser.parse_all()
+
+    def test_missing_nested_requirement_include_raises_manifest_parse_error(self, tmp_path: Path) -> None:
+        req = tmp_path / "requirements.txt"
+        req.write_text("-r nonexistent_nested.txt\nclick>=8.0\n", encoding="utf-8")
+
+        parser = ManifestParser(tmp_path)
+        with pytest.raises(ManifestParseError):
+            parser.parse_requirements_file(req)
+        with pytest.raises(ManifestParseError):
+            parser.parse_all()
+
+    def test_cyclic_requirement_includes_do_not_error(self, tmp_path: Path) -> None:
+        a = tmp_path / "requirements.txt"
+        b = tmp_path / "base.txt"
+        a.write_text("-r base.txt\nclick>=8.0\n", encoding="utf-8")
+        b.write_text("-r requirements.txt\nrequests>=2.28\n", encoding="utf-8")
+
+        parser = ManifestParser(tmp_path)
+        deps = parser.parse_requirements_file(a)
+        assert "click" in deps.production
+        assert "requests" in deps.production
+
+    def test_empty_directory_without_manifests_returns_empty_dependencies(self, tmp_path: Path) -> None:
+        parser = ManifestParser(tmp_path)
+        deps = parser.parse_all()
+        assert deps.all_declared == set()
+        assert deps.manifest_sources == []
+
+    def test_discover_manifests_oserror_raises_manifest_parse_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        parser = ManifestParser(tmp_path)
+
+        def _fail_glob(*_args: object, **_kwargs: object) -> list[Path]:
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(Path, "glob", _fail_glob)
+        with pytest.raises(ManifestParseError):
+            parser.discover_manifests(tmp_path)
+
+    def test_cli_project_and_http_surface_manifest_parse_error(self, tmp_path: Path) -> None:
+        from buttress.api.project import Project
+        from buttress.cli.entrypoint import cli
+        from buttress.server.api.handlers import register_api_routes
+        from buttress.server.router import Request, Router
+
+        (tmp_path / "buttress.toml").write_text('packages = ["sample"]\n', encoding="utf-8")
+        src = tmp_path / "sample"
+        src.mkdir()
+        (src / "__init__.py").write_text("", encoding="utf-8")
+        (src / "app.py").write_text("import click\n", encoding="utf-8")
+        (tmp_path / "pyproject.toml").write_text("[project\nbroken = !!!\n", encoding="utf-8")
+
+        # 1. CLI exits cleanly with configuration error code 3
+        runner = CliRunner()
+        res_cli = runner.invoke(cli, ["--root", str(tmp_path), "check-external"])
+        assert res_cli.exit_code == 3
+
+        # 2. Project API raises ManifestParseError on missing explicit manifest or malformed auto-manifest
+        proj = Project.open(tmp_path)
+        with pytest.raises(ManifestParseError):
+            proj.check_external_dependencies()
+        with pytest.raises(ManifestParseError):
+            proj.check_external_dependencies(manifest_path="does_not_exist.txt")
+
+        # 3. HTTP GET /api/v1/dependencies/external returns 400 CFG_MANIFEST_INVALID
+        router = Router()
+        register_api_routes(router, proj)
+        req = Request(
+            method="GET",
+            path="/api/v1/dependencies/external",
+            query_params={},
+            headers={},
+            body_bytes=b"",
+        )
+        resp = router.dispatch(req)
+        assert resp is not None
+        assert resp.status_code == 400
+        assert b"CFG_MANIFEST_INVALID" in resp.body

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Set
 
-from buttress.domain.exceptions import SecurityTraversalError
+from buttress.domain.exceptions import ManifestParseError
 from buttress.utils.path_utils import validate_safe_path
 
 if sys.version_info >= (3, 11):
@@ -134,8 +134,11 @@ class ManifestParser:
                 for req in req_dir.glob("*.txt"):
                     if req.is_file():
                         manifests.append(req)
-        except Exception:
-            pass
+        except OSError as exc:
+            raise ManifestParseError(
+                manifest_path=str(search_dir),
+                reason=f"Failed to scan directory for dependency manifests: {exc}",
+            ) from exc
 
         # 3. setup.cfg
         setup_cfg = search_dir / "setup.cfg"
@@ -158,95 +161,115 @@ class ManifestParser:
         result = DeclaredDependencies()
 
         for manifest in manifests:
-            try:
-                if manifest.name == "pyproject.toml":
-                    deps = self.parse_pyproject(manifest)
-                    result.production |= deps.production
-                    result.optional |= deps.optional
-                    result.development |= deps.development
-                    result.manifest_sources.append(manifest)
-                elif manifest.suffix == ".txt":
-                    deps = self.parse_requirements_file(manifest)
-                    result.production |= deps.production
-                    result.development |= deps.development
-                    result.manifest_sources.append(manifest)
-                elif manifest.name == "setup.cfg":
-                    deps = self.parse_setup_cfg(manifest)
-                    result.production |= deps.production
-                    result.optional |= deps.optional
-                    result.manifest_sources.append(manifest)
-            except SecurityTraversalError:
-                raise
-            except Exception:
-                # Malformed manifests are recorded as inspected without crashing
-                result.manifest_sources.append(manifest)
+            if manifest.name == "pyproject.toml":
+                deps = self.parse_pyproject(manifest)
+                result.production |= deps.production
+                result.optional |= deps.optional
+                result.development |= deps.development
+                result.manifest_sources.extend(deps.manifest_sources)
+            elif manifest.suffix == ".txt":
+                deps = self.parse_requirements_file(manifest)
+                result.production |= deps.production
+                result.development |= deps.development
+                result.manifest_sources.extend(deps.manifest_sources)
+            elif manifest.name == "setup.cfg":
+                deps = self.parse_setup_cfg(manifest)
+                result.production |= deps.production
+                result.optional |= deps.optional
+                result.development |= deps.development
+                result.manifest_sources.extend(deps.manifest_sources)
 
         return result
 
     def parse_pyproject(self, path: Path) -> DeclaredDependencies:
         """Parse pyproject.toml dependencies (PEP 621, Poetry, Flit, dependency-groups)."""
+        if not path.is_file():
+            raise ManifestParseError(str(path), "Manifest file does not exist or is not a file.")
+
         deps = DeclaredDependencies()
         try:
             content = path.read_text(encoding="utf-8")
             data = tomllib.loads(content)
-        except Exception:
-            return deps
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            raise ManifestParseError(str(path), str(exc)) from exc
 
         # PEP 621 [project.dependencies]
         project = data.get("project", {})
-        for req_str in project.get("dependencies", []):
+        if not isinstance(project, dict):
+            raise ManifestParseError(str(path), "Expected [project] section to be a table.")
+
+        raw_project_deps = project.get("dependencies", [])
+        if not isinstance(raw_project_deps, list):
+            raise ManifestParseError(str(path), "Expected [project].dependencies to be a list.")
+        for req_str in raw_project_deps:
+            if not isinstance(req_str, str):
+                raise ManifestParseError(str(path), "Expected string entries in [project].dependencies.")
             name = self._extract_req_name(req_str)
             if name:
                 deps.production.add(name)
 
         # PEP 621 [project.optional-dependencies]
         opt_deps = project.get("optional-dependencies", {})
-        if isinstance(opt_deps, dict):
-            for group, req_list in opt_deps.items():
-                is_dev_group = group.lower() in {"dev", "development", "test", "tests", "testing", "lint", "ci"}
-                target_set = deps.development if is_dev_group else deps.optional
-                for req_str in req_list:
-                    name = self._extract_req_name(req_str)
-                    if name:
-                        target_set.add(name)
+        if not isinstance(opt_deps, dict):
+            raise ManifestParseError(str(path), "Expected [project.optional-dependencies] to be a table.")
+        for group, req_list in opt_deps.items():
+            if not isinstance(req_list, list):
+                raise ManifestParseError(str(path), f"Expected list in [project.optional-dependencies.{group}].")
+            is_dev_group = group.lower() in {"dev", "development", "test", "tests", "testing", "lint", "ci"}
+            target_set = deps.development if is_dev_group else deps.optional
+            for req_str in req_list:
+                if not isinstance(req_str, str):
+                    raise ManifestParseError(str(path), f"Expected string entries in [project.optional-dependencies.{group}].")
+                name = self._extract_req_name(req_str)
+                if name:
+                    target_set.add(name)
 
         # PEP 735 [dependency-groups]
         dep_groups = data.get("dependency-groups", {})
-        if isinstance(dep_groups, dict):
-            for _group, req_list in dep_groups.items():
-                for req_item in req_list:
-                    if isinstance(req_item, str):
-                        name = self._extract_req_name(req_item)
-                        if name:
-                            deps.development.add(name)
-                    elif isinstance(req_item, dict) and "include-group" in req_item:
-                        pass
+        if not isinstance(dep_groups, dict):
+            raise ManifestParseError(str(path), "Expected [dependency-groups] to be a table.")
+        for group, req_list in dep_groups.items():
+            if not isinstance(req_list, list):
+                raise ManifestParseError(str(path), f"Expected list in [dependency-groups.{group}].")
+            for req_item in req_list:
+                if isinstance(req_item, str):
+                    name = self._extract_req_name(req_item)
+                    if name:
+                        deps.development.add(name)
+                elif isinstance(req_item, dict) and "include-group" in req_item:
+                    pass
+                else:
+                    raise ManifestParseError(str(path), f"Invalid entry in [dependency-groups.{group}].")
 
         # Poetry [tool.poetry.dependencies]
-        poetry = data.get("tool", {}).get("poetry", {})
-        if isinstance(poetry, dict):
-            p_deps = poetry.get("dependencies", {})
-            if isinstance(p_deps, dict):
-                for pkg_name in p_deps:
-                    if pkg_name.lower() != "python":
-                        deps.production.add(normalize_distribution_name(pkg_name))
+        tool_sec = data.get("tool", {})
+        if isinstance(tool_sec, dict):
+            poetry = tool_sec.get("poetry", {})
+            if isinstance(poetry, dict):
+                p_deps = poetry.get("dependencies", {})
+                if isinstance(p_deps, dict):
+                    for pkg_name in p_deps:
+                        if pkg_name.lower() != "python":
+                            deps.production.add(normalize_distribution_name(pkg_name))
 
-            # Poetry group dependencies [tool.poetry.group.<name>.dependencies]
-            p_groups = poetry.get("group", {})
-            if isinstance(p_groups, dict):
-                for _group_name, group_data in p_groups.items():
-                    if isinstance(group_data, dict):
-                        g_deps = group_data.get("dependencies", {})
-                        if isinstance(g_deps, dict):
-                            for pkg_name in g_deps:
-                                deps.development.add(normalize_distribution_name(pkg_name))
+                # Poetry group dependencies [tool.poetry.group.<name>.dependencies]
+                p_groups = poetry.get("group", {})
+                if isinstance(p_groups, dict):
+                    for _group_name, group_data in p_groups.items():
+                        if isinstance(group_data, dict):
+                            g_deps = group_data.get("dependencies", {})
+                            if isinstance(g_deps, dict):
+                                for pkg_name in g_deps:
+                                    deps.development.add(normalize_distribution_name(pkg_name))
 
-        # Flit [tool.flit.metadata.requires]
-        flit_reqs = data.get("tool", {}).get("flit", {}).get("metadata", {}).get("requires", [])
-        for req_str in flit_reqs:
-            name = self._extract_req_name(req_str)
-            if name:
-                deps.production.add(name)
+            # Flit [tool.flit.metadata.requires]
+            flit_reqs = tool_sec.get("flit", {}).get("metadata", {}).get("requires", [])
+            if isinstance(flit_reqs, list):
+                for req_str in flit_reqs:
+                    if isinstance(req_str, str):
+                        name = self._extract_req_name(req_str)
+                        if name:
+                            deps.production.add(name)
 
         deps.manifest_sources.append(path)
         return deps
@@ -258,18 +281,24 @@ class ManifestParser:
     ) -> DeclaredDependencies:
         """Parse requirements.txt file with recursive -r inclusion support bounded to workspace_root."""
         deps = DeclaredDependencies()
-        visited = visited or set()
+        visited = visited if visited is not None else set()
         resolved_path = validate_safe_path(path, self.workspace_root)
-        if resolved_path in visited or not resolved_path.is_file():
+        if resolved_path in visited:
             return deps
+        if not resolved_path.is_file():
+            raise ManifestParseError(
+                str(path),
+                f"Requirements file not found: '{resolved_path}'.",
+                remediation="Verify the requirements file and any nested -r/-requirement include paths exist.",
+            )
         visited.add(resolved_path)
 
         is_dev = any(k in resolved_path.name.lower() for k in ["dev", "test", "ci", "tox"])
 
         try:
             lines = resolved_path.read_text(encoding="utf-8").splitlines()
-        except Exception:
-            return deps
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ManifestParseError(str(path), str(exc)) from exc
 
         for line in lines:
             line = line.strip()
@@ -279,11 +308,12 @@ class ManifestParser:
             # Nested requirements: -r / --requirement directives (confined to workspace_root)
             include_target = self._extract_requirement_include(line)
             if include_target is not None:
-                if include_target:
-                    sub_file = validate_safe_path(resolved_path.parent / include_target, self.workspace_root)
-                    sub_deps = self.parse_requirements_file(sub_file, visited)
-                    deps.production |= sub_deps.production
-                    deps.development |= sub_deps.development
+                if not include_target:
+                    raise ManifestParseError(str(path), "Empty -r/--requirement include directive.")
+                sub_file = validate_safe_path(resolved_path.parent / include_target, self.workspace_root)
+                sub_deps = self.parse_requirements_file(sub_file, visited)
+                deps.production |= sub_deps.production
+                deps.development |= sub_deps.development
                 continue
 
             # Skip options (-f, -i, -c, --extra-index-url, etc.)
@@ -302,29 +332,35 @@ class ManifestParser:
 
     def parse_setup_cfg(self, path: Path) -> DeclaredDependencies:
         """Parse setup.cfg install_requires and extras_require."""
+        if not path.is_file():
+            raise ManifestParseError(str(path), "Manifest file does not exist or is not a file.")
+
+        import configparser
+
         deps = DeclaredDependencies()
+        cfg = configparser.ConfigParser()
         try:
-            import configparser
-            cfg = configparser.ConfigParser()
-            cfg.read(str(path), encoding="utf-8")
-            if cfg.has_section("options"):
-                install_reqs = cfg.get("options", "install_requires", fallback="")
-                for line in install_reqs.splitlines():
+            content = path.read_text(encoding="utf-8")
+            cfg.read_string(content, source=str(path))
+        except (OSError, UnicodeDecodeError, configparser.Error) as exc:
+            raise ManifestParseError(str(path), str(exc)) from exc
+
+        if cfg.has_section("options"):
+            install_reqs = cfg.get("options", "install_requires", fallback="")
+            for line in install_reqs.splitlines():
+                name = self._extract_req_name(line)
+                if name:
+                    deps.production.add(name)
+
+        if cfg.has_section("options.extras_require"):
+            for extra, val in cfg.items("options.extras_require"):
+                is_dev = extra.lower() in {"dev", "test", "docs"}
+                target_set = deps.development if is_dev else deps.optional
+                for line in val.splitlines():
                     name = self._extract_req_name(line)
                     if name:
-                        deps.production.add(name)
-
-            if cfg.has_section("options.extras_require"):
-                for extra, val in cfg.items("options.extras_require"):
-                    is_dev = extra.lower() in {"dev", "test", "docs"}
-                    target_set = deps.development if is_dev else deps.optional
-                    for line in val.splitlines():
-                        name = self._extract_req_name(line)
-                        if name:
-                            target_set.add(name)
-            deps.manifest_sources.append(path)
-        except Exception:
-            pass
+                        target_set.add(name)
+        deps.manifest_sources.append(path)
         return deps
 
     @staticmethod

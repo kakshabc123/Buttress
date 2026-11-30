@@ -671,6 +671,8 @@ def register_api_routes(router: Router, project: Project) -> None:
             return json_response(res.to_dict())
         except SecurityTraversalError as exc:
             return error_response(exc.message, status_code=403, code=exc.error_code)
+        except ConfigurationError as exc:
+            return error_response(exc.message, status_code=400, code=exc.error_code)
         except Exception as exc:
             return error_response(f"External dependency check failed: {exc}", status_code=500)
 

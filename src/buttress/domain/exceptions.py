@@ -140,6 +140,25 @@ class ConflictingConfigurationError(ConfigurationError):
         )
 
 
+class ManifestParseError(ConfigurationError):
+    """Raised when a dependency manifest file cannot be read or contains invalid syntax."""
+
+    def __init__(
+        self,
+        manifest_path: str,
+        reason: str,
+        *,
+        remediation: Optional[str] = "Verify that the manifest file exists, is UTF-8 encoded, and has valid syntax.",
+    ) -> None:
+        super().__init__(
+            f"Failed to parse manifest '{manifest_path}': {reason}",
+            error_code="CFG_MANIFEST_INVALID",
+            resource=manifest_path,
+            details={"manifest_path": manifest_path, "reason": reason},
+            remediation=remediation,
+        )
+
+
 # ==============================================================================
 # Source Analysis Errors (SRC_xxx)
 # ==============================================================================

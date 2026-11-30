@@ -631,8 +631,7 @@ class Project:
                     reason=f"Manifest path '{manifest_path}' resolves outside project root '{self.root}'.",
                 ) from exc
             parser = ManifestParser(self.root)
-            if m_path.is_file():
-                declared_deps = parser.parse_file(m_path)
+            declared_deps = parser.parse_file(m_path)
 
         return self._analysis_service.check_external_dependencies(
             scan_result=self._cached_scan,
