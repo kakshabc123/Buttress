@@ -242,6 +242,99 @@ class TestModulePolicyContract:
         # Should flag cannot_depend_on for infrastructure
         assert any("cannot_depend_on" in f.message for f in res.findings)
 
+    def test_unconfigured_callers_cannot_bypass_target_visibility_or_interfaces(self) -> None:
+        """Issue #16: unconfigured source modules must still be checked against target visibility/interfaces."""
+        loc = SourceLocation(Path("app/rogue.py"), 1, 0)
+        stmts = [
+            ImportStatement("app.rogue", "app.secret", loc, ImportKind.DIRECT),
+            ImportStatement("app.rogue_pub", "app.billing", loc, ImportKind.FROM, imported_symbol="internal_secret"),
+            ImportStatement("app.rogue_excl", "app.billing.sub", loc, ImportKind.DIRECT),
+            ImportStatement("app.rogue_priv", "app.helpers", loc, ImportKind.FROM, imported_symbol="_priv_fn"),
+        ]
+        graph = DependencyGraph.from_import_statements(stmts)
+
+        contract = ModulePolicyContract(
+            policies=[
+                ModulePolicy(path="app.secret", visibility=("app.admin",)),
+                ModulePolicy(
+                    path="app.billing",
+                    public_interface=("charge",),
+                    exclusive_interface=True,
+                ),
+                ModulePolicy(path="app.helpers"),
+            ]
+        )
+        res = contract.evaluate(graph)
+        assert not res.passed
+        ids = [f.id for f in res.findings]
+        assert ids == [
+            "visibility_breach_app.rogue_app.secret",
+            "exclusive_interface_app.rogue_excl_app.billing.sub",
+            "private_symbol_app.rogue_priv_app.helpers__priv_fn",
+            "public_interface_app.rogue_pub_app.billing_internal_secret",
+        ]
+
+    def test_wildcard_policy_does_not_duplicate_or_flag_internal_imports(self) -> None:
+        """Issue #16: global '*' policy (e.g. from deprecated_dependencies) must not duplicate or flag internal imports."""
+        from buttress.application.contract_service import ContractService
+        from buttress.configuration.models import ModuleConfig
+
+        loc = SourceLocation(Path("app/caller.py"), 1, 0)
+        internal_loc = SourceLocation(Path("app/secret/sub.py"), 2, 0)
+        stmts = [
+            ImportStatement("app.caller", "app.secret", loc, ImportKind.FROM, imported_symbol="hidden_fn"),
+            ImportStatement("app.caller", "app.legacy", loc, ImportKind.DIRECT),
+            ImportStatement("app.secret.sub", "app.secret.helper", internal_loc, ImportKind.FROM, imported_symbol="_priv"),
+        ]
+        graph = DependencyGraph.from_import_statements(stmts)
+
+        contracts = ContractService().build_contracts(
+            contract_dicts=[],
+            module_policies=[
+                ModuleConfig(path="app.caller", depends_on=["app.secret", "app.legacy"]),
+                ModuleConfig(
+                    path="app.secret",
+                    depends_on=["*"],
+                    visibility=["app.admin"],
+                    public_interface=["PUBLIC_API"],
+                    exclusive_interface=True,
+                ),
+            ],
+            deprecated_dependencies=[{"source": "app.caller", "target": "app.legacy", "reason": "Use app.new"}],
+        )
+        assert len(contracts) == 1
+        res = contracts[0].evaluate(graph)
+        assert not res.passed
+
+        vis_findings = [f for f in res.findings if f.id.startswith("visibility_breach_")]
+        pub_findings = [f for f in res.findings if f.id.startswith("public_interface_")]
+        excl_findings = [f for f in res.findings if f.id.startswith("exclusive_interface_")]
+        dep_findings = [f for f in res.findings if f.id.startswith("deprecated_dep_")]
+
+        assert len(vis_findings) == 1
+        assert vis_findings[0].id == "visibility_breach_app.caller_app.secret"
+        assert len(pub_findings) == 1
+        assert pub_findings[0].id == "public_interface_app.caller_app.secret_hidden_fn"
+        assert excl_findings == []
+        assert len(dep_findings) == 1
+        assert all("app.secret.sub" not in f.id for f in res.findings)
+
+    def test_unchecked_policy_exempt_even_with_wildcard_policy(self) -> None:
+        loc = SourceLocation(Path("app/legacy.py"), 1, 0)
+        graph = DependencyGraph.from_import_statements(
+            [ImportStatement("app.legacy.spaghetti", "app.secret", loc, ImportKind.DIRECT)]
+        )
+        contract = ModulePolicyContract(
+            policies=[
+                ModulePolicy(path="app.legacy", is_unchecked=True),
+                ModulePolicy(path="app.secret", visibility=("app.admin",)),
+                ModulePolicy(path="*", depends_on=("*",), cannot_depend_on=("app.secret",)),
+            ]
+        )
+        res = contract.evaluate(graph)
+        assert res.passed
+        assert res.findings == ()
+
 
 class TestPublicInterfaceContract:
     def test_public_interface_enforcement(self) -> None:

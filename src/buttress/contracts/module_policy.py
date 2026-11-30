@@ -79,22 +79,39 @@ class ModulePolicyContract(BaseContract):
         start_time = time.time()
         findings: list[Finding] = []
 
+        self._evaluate_source_policies(graph, findings)
+        self._evaluate_target_policies(graph, findings)
+
+        elapsed = time.time() - start_time
+        has_error = any(f.severity == Severity.ERROR for f in findings)
+
+        return ContractResult(
+            contract_name=self.name,
+            contract_type=self.contract_type,
+            passed=not has_error,
+            findings=tuple(findings),
+            execution_time_seconds=elapsed,
+        )
+
+    def _is_node_unchecked(self, module_name: str) -> bool:
+        """Return True if the most specific explicit policy for module_name marks it unchecked."""
+        policy = self._find_matching_policy(module_name)
+        return bool(policy and policy.is_unchecked)
+
+    def _evaluate_source_policies(self, graph: DependencyGraph, findings: list[Finding]) -> None:
+        """Evaluate source-side cannot_depend_on, deprecated_dependencies, and depends_on rules."""
         for policy in self.policies:
             if policy.is_unchecked:
                 continue
 
-            # Find all nodes governed by this policy
             governed_nodes = [
                 n for n in graph.nodes
-                if policy.matches_source(n)
+                if policy.matches_source(n) and not self._is_node_unchecked(n)
             ]
 
             for src_node in sorted(governed_nodes):
-                direct_deps = graph.direct_dependencies(src_node)
-
-                for tgt_node in sorted(direct_deps):
+                for tgt_node in sorted(graph.direct_dependencies(src_node)):
                     # Internal dependencies within the policy module itself are always allowed
-                    # (skip self-imports, but do not skip all targets for wildcard '*' / '**' global policies)
                     if tgt_node == src_node:
                         continue
                     if policy.path not in ("*", "**") and policy.matches_source(tgt_node):
@@ -188,115 +205,132 @@ class ModulePolicyContract(BaseContract):
                             )
                         )
 
-                    # 4. Check target module's visibility constraints
-                    if target_policy and not target_policy.allows_dependent(src_node):
-                        fp = compute_finding_fingerprint(
+    def _evaluate_target_policies(self, graph: DependencyGraph, findings: list[Finding]) -> None:
+        """Evaluate target-side visibility, interface, and private-symbol rules once per cross-boundary edge."""
+        for src_node in sorted(graph.nodes):
+            if self._is_node_unchecked(src_node):
+                continue
+
+            for tgt_node in sorted(graph.direct_dependencies(src_node)):
+                if tgt_node == src_node:
+                    continue
+
+                target_policy = self._find_matching_policy(tgt_node)
+                if not target_policy or target_policy.is_unchecked:
+                    continue
+                if target_policy.matches_source(src_node):
+                    continue
+
+                edge = graph.get_edge(src_node, tgt_node)
+                loc = edge.sites[0].location if edge and edge.sites else None
+
+                if not target_policy.allows_dependent(src_node):
+                    fp = compute_finding_fingerprint(
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        source_module=src_node,
+                        target_module=tgt_node,
+                        relative_file_path=loc.file_path.as_posix() if loc else None,
+                    )
+                    findings.append(
+                        Finding(
+                            id=f"visibility_breach_{src_node}_{tgt_node}",
                             rule_name=self.name,
                             contract_type=self.contract_type,
-                            source_module=src_node,
-                            target_module=tgt_node,
-                            relative_file_path=loc.file_path.as_posix() if loc else None,
+                            severity=self.severity,
+                            message=f"Visibility violation: '{src_node}' is not permitted to import '{tgt_node}' due to visibility restrictions on '{target_policy.path}'.",
+                            location=loc,
+                            import_chain=(src_node, tgt_node),
+                            guidance=self.guidance or f"Update visibility rules for '{target_policy.path}' or decouple '{src_node}'.",
+                            rationale=self.rationale,
+                            team_owner=self.team_owner,
+                            fingerprint=fp,
                         )
-                        findings.append(
-                            Finding(
-                                id=f"visibility_breach_{src_node}_{tgt_node}",
-                                rule_name=self.name,
-                                contract_type=self.contract_type,
-                                severity=self.severity,
-                                message=f"Visibility violation: '{src_node}' is not permitted to import '{tgt_node}' due to visibility restrictions on '{target_policy.path}'.",
-                                location=loc,
-                                import_chain=(src_node, tgt_node),
-                                guidance=self.guidance or f"Update visibility rules for '{target_policy.path}' or decouple '{src_node}'.",
-                                rationale=self.rationale,
-                                team_owner=self.team_owner,
-                                fingerprint=fp,
-                            )
+                    )
+
+                if edge and edge.sites:
+                    self._check_target_interfaces(src_node, tgt_node, edge, target_policy, findings)
+
+    def _check_target_interfaces(
+        self,
+        src_node: str,
+        tgt_node: str,
+        edge: Any,
+        target_policy: ModulePolicy,
+        findings: list[Finding],
+    ) -> None:
+        """Validate public_interface, exclusive_interface, and private-symbol rules for an edge."""
+        for site in edge.sites:
+            sym = site.symbol
+            loc_site = site.location
+            # A. Explicit public_interface declared
+            if target_policy.public_interface is not None:
+                if sym and sym not in target_policy.public_interface:
+                    fp = compute_finding_fingerprint(
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        source_module=src_node,
+                        target_module=tgt_node,
+                        imported_symbol=sym,
+                        relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                    )
+                    findings.append(
+                        Finding(
+                            id=f"public_interface_{src_node}_{tgt_node}_{sym}",
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            severity=self.severity,
+                            message=f"Public interface violation: '{src_node}' imports unexposed symbol '{sym}' from '{tgt_node}'.",
+                            location=loc_site,
+                            import_chain=(src_node, tgt_node),
+                            guidance=f"Only symbols in public interface ({', '.join(sorted(target_policy.public_interface))}) may be consumed from '{target_policy.path}'.",
+                            fingerprint=fp,
                         )
-
-                    # 4. Check public interface and private symbol constraints
-                    if target_policy and edge and edge.sites:
-                        for site in edge.sites:
-                            sym = site.symbol
-                            loc_site = site.location
-                            # A. Explicit public_interface declared
-                            if target_policy.public_interface is not None:
-                                if sym and sym not in target_policy.public_interface:
-                                    fp = compute_finding_fingerprint(
-                                        rule_name=self.name,
-                                        contract_type=self.contract_type,
-                                        source_module=src_node,
-                                        target_module=tgt_node,
-                                        imported_symbol=sym,
-                                        relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
-                                    )
-                                    findings.append(
-                                        Finding(
-                                            id=f"public_interface_{src_node}_{tgt_node}_{sym}",
-                                            rule_name=self.name,
-                                            contract_type=self.contract_type,
-                                            severity=self.severity,
-                                            message=f"Public interface violation: '{src_node}' imports unexposed symbol '{sym}' from '{tgt_node}'.",
-                                            location=loc_site,
-                                            import_chain=(src_node, tgt_node),
-                                            guidance=f"Only symbols in public interface ({', '.join(sorted(target_policy.public_interface))}) may be consumed from '{target_policy.path}'.",
-                                            fingerprint=fp,
-                                        )
-                                    )
-                                elif not sym and target_policy.exclusive_interface and tgt_node != target_policy.path:
-                                    fp = compute_finding_fingerprint(
-                                        rule_name=self.name,
-                                        contract_type=self.contract_type,
-                                        source_module=src_node,
-                                        target_module=tgt_node,
-                                        relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
-                                    )
-                                    findings.append(
-                                        Finding(
-                                            id=f"exclusive_interface_{src_node}_{tgt_node}",
-                                            rule_name=self.name,
-                                            contract_type=self.contract_type,
-                                            severity=self.severity,
-                                            message=f"Exclusive interface violation: '{src_node}' directly imports internal submodule '{tgt_node}'. External callers must import from '{target_policy.path}'.",
-                                            location=loc_site,
-                                            import_chain=(src_node, tgt_node),
-                                            guidance=f"Import exposed symbols directly from package root '{target_policy.path}'.",
-                                            fingerprint=fp,
-                                        )
-                                    )
-                            # B. Default Python private symbol convention: starts with underscore
-                            elif sym and sym.startswith("_") and not (sym.startswith("__") and sym.endswith("__")):
-                                fp = compute_finding_fingerprint(
-                                    rule_name=self.name,
-                                    contract_type=self.contract_type,
-                                    source_module=src_node,
-                                    target_module=tgt_node,
-                                    imported_symbol=sym,
-                                    relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
-                                )
-                                findings.append(
-                                    Finding(
-                                        id=f"private_symbol_{src_node}_{tgt_node}_{sym}",
-                                        rule_name=self.name,
-                                        contract_type=self.contract_type,
-                                        severity=Severity.WARNING,
-                                        message=f"Private symbol access: '{src_node}' imports private symbol '{sym}' starting with underscore from '{tgt_node}'.",
-                                        location=loc_site,
-                                        import_chain=(src_node, tgt_node),
-                                        guidance=f"Consume public API symbols instead of private implementation details from '{tgt_node}'.",
-                                        fingerprint=fp,
-                                    )
-                                )
-
-        elapsed = time.time() - start_time
-        has_error = any(f.severity == Severity.ERROR for f in findings)
-
-        return ContractResult(
-            contract_name=self.name,
-            contract_type=self.contract_type,
-            passed=not has_error,
-            findings=tuple(findings),
-            execution_time_seconds=elapsed,
-        )
+                    )
+                elif not sym and target_policy.exclusive_interface and tgt_node != target_policy.path:
+                    fp = compute_finding_fingerprint(
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        source_module=src_node,
+                        target_module=tgt_node,
+                        relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                    )
+                    findings.append(
+                        Finding(
+                            id=f"exclusive_interface_{src_node}_{tgt_node}",
+                            rule_name=self.name,
+                            contract_type=self.contract_type,
+                            severity=self.severity,
+                            message=f"Exclusive interface violation: '{src_node}' directly imports internal submodule '{tgt_node}'. External callers must import from '{target_policy.path}'.",
+                            location=loc_site,
+                            import_chain=(src_node, tgt_node),
+                            guidance=f"Import exposed symbols directly from package root '{target_policy.path}'.",
+                            fingerprint=fp,
+                        )
+                    )
+            # B. Default Python private symbol convention: starts with underscore
+            elif sym and sym.startswith("_") and not (sym.startswith("__") and sym.endswith("__")):
+                fp = compute_finding_fingerprint(
+                    rule_name=self.name,
+                    contract_type=self.contract_type,
+                    source_module=src_node,
+                    target_module=tgt_node,
+                    imported_symbol=sym,
+                    relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                )
+                findings.append(
+                    Finding(
+                        id=f"private_symbol_{src_node}_{tgt_node}_{sym}",
+                        rule_name=self.name,
+                        contract_type=self.contract_type,
+                        severity=Severity.WARNING,
+                        message=f"Private symbol access: '{src_node}' imports private symbol '{sym}' starting with underscore from '{tgt_node}'.",
+                        location=loc_site,
+                        import_chain=(src_node, tgt_node),
+                        guidance=f"Consume public API symbols instead of private implementation details from '{tgt_node}'.",
+                        fingerprint=fp,
+                    )
+                )
 
     def _find_matching_policy(self, module_name: str) -> Optional[ModulePolicy]:
         """Find the most specific policy governing module_name."""
