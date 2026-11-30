@@ -9,6 +9,7 @@ import json
 from typing import Any, Sequence
 
 from buttress.domain.finding import Finding, Severity
+from buttress.domain.module import SourceLocation
 from buttress.version import __version__
 
 SARIF_SCHEMA_URI = (
@@ -23,6 +24,23 @@ def _map_severity_to_sarif_level(severity: Severity) -> str:
     if severity == Severity.WARNING:
         return "warning"
     return "note"
+
+
+def _build_physical_location(location: SourceLocation) -> dict[str, Any]:
+    """Build an OASIS SARIF 2.1.0 physicalLocation object from a SourceLocation."""
+    region: dict[str, Any] = {
+        "startLine": max(1, location.line),
+        "startColumn": max(1, location.column or 1),
+        "endLine": max(1, location.end_line or location.line),
+    }
+    if location.end_column is not None:
+        region["endColumn"] = max(1, location.end_column)
+    return {
+        "artifactLocation": {
+            "uri": location.file_path.as_posix(),
+        },
+        "region": region,
+    }
 
 
 def export_sarif(findings: Sequence[Finding], *, indent: int = 2) -> str:
@@ -58,21 +76,7 @@ def export_sarif(findings: Sequence[Finding], *, indent: int = 2) -> str:
         if finding.location:
             result_obj["locations"] = [
                 {
-                    "physicalLocation": {
-                        "artifactLocation": {
-                            "uri": finding.location.file_path.as_posix(),
-                        },
-                        "region": {
-                            "startLine": max(1, finding.location.line),
-                            "startColumn": max(1, finding.location.column or 1),
-                            "endLine": max(1, finding.location.end_line or finding.location.line),
-                            **(
-                                {"endColumn": max(1, finding.location.end_column)}
-                                if finding.location.end_column is not None
-                                else {}
-                            ),
-                        },
-                    }
+                    "physicalLocation": _build_physical_location(finding.location),
                 }
             ]
 
@@ -80,9 +84,14 @@ def export_sarif(findings: Sequence[Finding], *, indent: int = 2) -> str:
         if finding.import_chain and len(finding.import_chain) > 1:
             thread_flow_steps = []
             for idx, mod in enumerate(finding.import_chain):
-                thread_flow_steps.append({
-                    "step": idx + 1,
+                step_location: dict[str, Any] = {
                     "message": {"text": f"Module: {mod}"},
+                }
+                if idx == 0 and finding.location:
+                    step_location["physicalLocation"] = _build_physical_location(finding.location)
+                thread_flow_steps.append({
+                    "executionOrder": idx + 1,
+                    "location": step_location,
                 })
             result_obj["codeFlows"] = [
                 {

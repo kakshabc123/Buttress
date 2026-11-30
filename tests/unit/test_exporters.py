@@ -67,3 +67,68 @@ class TestExporters:
         assert res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "src/app/core.py"
         assert res["locations"][0]["physicalLocation"]["region"]["startLine"] == 42
 
+    def test_sarif_code_flows_conform_to_oasis_2_1_0_schema(self) -> None:
+        """Issue #18: threadFlowLocation entries must use executionOrder + location.message.text (no step/top-level message)."""
+        loc = SourceLocation(Path("src/app/ui.py"), 10, 0, end_line=10, end_column=18)
+        chain = ("app.ui", "app.services", "app.db")
+        finding = Finding(
+            id="viol_chain",
+            rule_name="NoUiToDb",
+            contract_type="forbidden",
+            severity=Severity.WARNING,
+            message="Forbidden import chain from 'app.ui' to 'app.db'",
+            location=loc,
+            import_chain=chain,
+        )
+
+        data = json.loads(export_sarif([finding]))
+        assert set(data.keys()) == {"$schema", "version", "runs"}
+        assert data["version"] == "2.1.0"
+
+        run = data["runs"][0]
+        assert set(run.keys()) == {"tool", "results"}
+        result = run["results"][0]
+        assert result["level"] == "warning"
+
+        # Strict OASIS SARIF 2.1.0 allowed keys check on codeFlows -> threadFlows -> threadFlowLocation
+        allowed_code_flow_keys = {"message", "threadFlows", "properties"}
+        allowed_thread_flow_keys = {"id", "message", "initialState", "immutableState", "locations", "properties"}
+        allowed_tfl_keys = {
+            "index",
+            "location",
+            "stack",
+            "kinds",
+            "taxa",
+            "module",
+            "state",
+            "nestingLevel",
+            "executionOrder",
+            "executionTimeUtc",
+            "importance",
+            "webRequest",
+            "webResponse",
+            "properties",
+        }
+        allowed_location_keys = {"id", "physicalLocation", "logicalLocations", "message", "annotations", "relationships", "properties"}
+
+        code_flows = result["codeFlows"]
+        assert len(code_flows) == 1
+        assert set(code_flows[0].keys()) <= allowed_code_flow_keys
+        thread_flows = code_flows[0]["threadFlows"]
+        assert len(thread_flows) == 1
+        assert set(thread_flows[0].keys()) <= allowed_thread_flow_keys
+
+        tfls = thread_flows[0]["locations"]
+        assert len(tfls) == len(chain)
+        for idx, (tfl, mod) in enumerate(zip(tfls, chain, strict=True)):
+            assert set(tfl.keys()) <= allowed_tfl_keys
+            assert "step" not in tfl
+            assert "message" not in tfl
+            assert tfl["executionOrder"] == idx + 1
+            assert set(tfl["location"].keys()) <= allowed_location_keys
+            assert tfl["location"]["message"] == {"text": f"Module: {mod}"}
+            if idx == 0:
+                assert tfl["location"]["physicalLocation"]["artifactLocation"]["uri"] == "src/app/ui.py"
+                assert tfl["location"]["physicalLocation"]["region"]["startLine"] == 10
+                assert tfl["location"]["physicalLocation"]["region"]["endColumn"] == 18
+
