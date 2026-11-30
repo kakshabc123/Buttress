@@ -72,8 +72,8 @@ def test_cmd(
         console.print("[yellow]No tests/ directory found in project root.[/yellow]")
         return
 
-    # Discover test files
-    discovered_test_files = sorted(tests_dir.rglob("test_*.py"))
+    # Discover test files (support both test_*.py and *_test.py)
+    discovered_test_files = TestImpactService.discover_test_files(tests_dir)
     all_test_paths = [p.relative_to(ctx.project_root).as_posix() for p in discovered_test_files]
 
     console.print("\n[bold cyan]Buttress Test Impact Analysis[/bold cyan]\n")

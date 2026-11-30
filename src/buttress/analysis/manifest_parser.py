@@ -144,6 +144,14 @@ class ManifestParser:
 
         return sorted(list(set(manifests)))
 
+    def parse_file(self, path: Path) -> DeclaredDependencies:
+        """Dispatch manifest parsing for a single explicit file path by format."""
+        if path.name == "pyproject.toml":
+            return self.parse_pyproject(path)
+        if path.suffix == ".cfg":
+            return self.parse_setup_cfg(path)
+        return self.parse_requirements_file(path)
+
     def parse_all(self, target_dir: Optional[Path] = None) -> DeclaredDependencies:
         """Parse all discovered manifests in the workspace."""
         manifests = self.discover_manifests(target_dir)
@@ -314,6 +322,7 @@ class ManifestParser:
                         name = self._extract_req_name(line)
                         if name:
                             target_set.add(name)
+            deps.manifest_sources.append(path)
         except Exception:
             pass
         return deps

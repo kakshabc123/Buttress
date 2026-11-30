@@ -84,6 +84,7 @@ def sync_cmd(
         scan_result.project,
         scan_result.graph,
         config,
+        workspace=workspace,
     )
 
     console.print(f"\n[bold cyan]Buttress Dependency Synchronization ({config_file.name})[/bold cyan]\n")

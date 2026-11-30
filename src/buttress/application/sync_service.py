@@ -6,7 +6,7 @@ Synchronizes declared module dependencies with actual source code dependencies.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from buttress.configuration.loader import load_raw_toml
 from buttress.configuration.models import ButtressConfig
@@ -22,12 +22,28 @@ class SyncService:
         project: Project,
         graph: DependencyGraph,
         config: ButtressConfig,
+        *,
+        workspace: Optional[str] = None,
     ) -> dict[str, list[str]]:
         """Compute the actual dependencies for each declared module in the project."""
         proposals: dict[str, list[str]] = {}
 
-        # If modules are declared in config, use them
-        target_paths = [m.path for m in config.modules] if config.modules else list(project.modules.keys())
+        # If modules are declared in config, filter to the active workspace when scoped
+        if config.modules:
+            if workspace:
+                discovered_modules = set(project.modules.keys())
+                target_paths = [
+                    m.path
+                    for m in config.modules
+                    if any(
+                        mod == m.path or mod.startswith(f"{m.path}.")
+                        for mod in discovered_modules
+                    )
+                ]
+            else:
+                target_paths = [m.path for m in config.modules]
+        else:
+            target_paths = list(project.modules.keys())
 
         for mod_path in target_paths:
             # Find all nodes in graph belonging to this module

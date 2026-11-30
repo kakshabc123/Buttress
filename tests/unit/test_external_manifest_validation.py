@@ -309,3 +309,52 @@ class TestCliCheckExternal:
         assert result.exit_code == 1
         assert "Undeclared Modules" in result.output
         assert "click" in result.output
+
+    def test_cli_check_external_manifest_respects_flags_and_setup_cfg(self, tmp_path: Path) -> None:
+        (tmp_path / "pyproject.toml").write_text(
+            '[project]\nname="sample"\nversion="0.1"\n'
+            'dependencies=["click"]\n'
+            '[project.optional-dependencies]\nextra=["requests"]\n'
+            '[dependency-groups]\ndev=["pytest"]\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "setup.cfg").write_text(
+            "[options]\ninstall_requires =\n    click\n[options.extras_require]\ndev =\n    pytest\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "buttress.toml").write_text('packages = ["sample"]\n', encoding="utf-8")
+        src_dir = tmp_path / "sample"
+        src_dir.mkdir()
+        (src_dir / "__init__.py").write_text("", encoding="utf-8")
+        (src_dir / "main.py").write_text("import click\nimport requests\nimport pytest\n", encoding="utf-8")
+
+        ctx = ApplicationContext(project_root=tmp_path)
+        runner = CliRunner()
+
+        # --manifest pyproject.toml --no-optional must flag 'requests' and 'pytest' as undeclared
+        res_no_opt = runner.invoke(
+            check_external_cmd,
+            ["--manifest", str(tmp_path / "pyproject.toml"), "--no-optional", "--no-dev"],
+            obj=ctx,
+        )
+        assert res_no_opt.exit_code == 1
+        assert "requests" in res_no_opt.output
+        assert "pytest" in res_no_opt.output
+
+        # --manifest pyproject.toml --include-dev must declare pytest too
+        res_with_dev = runner.invoke(
+            check_external_cmd,
+            ["--manifest", str(tmp_path / "pyproject.toml"), "--include-dev"],
+            obj=ctx,
+        )
+        assert res_with_dev.exit_code == 0
+
+        # --manifest setup.cfg must parse setup.cfg directly (NOT fallback to parse_all picking up pyproject extras)
+        res_cfg = runner.invoke(
+            check_external_cmd,
+            ["--manifest", str(tmp_path / "setup.cfg"), "--no-dev"],
+            obj=ctx,
+        )
+        assert res_cfg.exit_code == 1
+        assert "requests" in res_cfg.output
+        assert "pytest" in res_cfg.output

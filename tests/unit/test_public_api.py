@@ -185,4 +185,63 @@ forbidden_modules = ["b"]
         assert "declared_dependencies" in data
         assert "status" in data
 
+    def test_check_project_loads_plugins_deprecated_and_treat_warnings_as_errors(self, tmp_path: Path) -> None:
+        src = tmp_path / "src"
+        pkg = src / "myapp"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "old.py").write_text("", encoding="utf-8")
+        (pkg / "caller.py").write_text("import myapp.old\n", encoding="utf-8")
+        (tmp_path / "custom_plug.py").write_text(
+            "from buttress.contracts.base import ContractBase\n"
+            "class PlugContract(ContractBase):\n"
+            "    contract_type = 'plug_ok'\n"
+            "    def evaluate(self, graph, context=None):\n"
+            "        return self.create_result(passed=True)\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "buttress.toml").write_text(
+            'source_roots = ["src"]\n'
+            'project_packages = ["myapp"]\n'
+            'plugins = ["custom_plug.py"]\n'
+            'treat_warnings_as_errors = true\n\n'
+            '[[contracts]]\n'
+            'name = "Plug"\n'
+            'type = "plug_ok"\n\n'
+            '[[deprecated_dependencies]]\n'
+            'target_module = "myapp.old"\n'
+            'replacement = "myapp.new"\n'
+            'severity = "warning"\n',
+            encoding="utf-8",
+        )
+
+        res = check_project(root=tmp_path)
+        assert res.warning_count >= 1
+        assert res.passed is False
+
+    def test_project_sync_and_update_settings_preserve_profile(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "a.py").write_text("import myapp.b\n", encoding="utf-8")
+        (pkg / "b.py").write_text("", encoding="utf-8")
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["."]\n'
+            'project_packages = ["myapp"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path, profile="ci")
+        assert proj.config.treat_warnings_as_errors is True
+
+        proj.update_settings({"strict": False})
+        assert proj.config.strict is False
+        assert proj.config.treat_warnings_as_errors is True
+
+        proj.sync(dry_run=False)
+        assert proj.config.treat_warnings_as_errors is True
+
 

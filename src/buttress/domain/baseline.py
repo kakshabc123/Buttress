@@ -132,14 +132,30 @@ class Baseline:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any], file_path: Optional[Path] = None) -> Baseline:
-        entries = {
-            item["fingerprint"]: BaselineEntry.from_dict(item)
-            for item in data.get("entries", [])
-        }
+    def from_dict(cls, data: Any, file_path: Optional[Path] = None) -> Baseline:
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"Baseline root payload must be a JSON object, got {type(data).__name__}."
+            )
+        raw_entries = data.get("entries", [])
+        if not isinstance(raw_entries, list):
+            raise ValueError(
+                f"Baseline 'entries' field must be a list, got {type(raw_entries).__name__}."
+            )
+        entries: dict[str, BaselineEntry] = {}
+        for idx, item in enumerate(raw_entries):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"Baseline entry at index {idx} must be an object, got {type(item).__name__}."
+                )
+            entries[item["fingerprint"]] = BaselineEntry.from_dict(item)
+        version = data.get("version", "1.0")
+        generated_at = data.get("generated_at", "")
+        if not isinstance(version, str) or not isinstance(generated_at, str):
+            raise ValueError("Baseline 'version' and 'generated_at' fields must be strings.")
         return cls(
-            version=data.get("version", "1.0"),
-            generated_at=data.get("generated_at", ""),
+            version=version,
+            generated_at=generated_at,
             entries=entries,
             file_path=file_path,
         )

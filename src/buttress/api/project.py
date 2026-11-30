@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional, Sequence, cast
 
-from buttress.analysis.manifest_parser import ManifestParser
+from buttress.analysis.manifest_parser import DeclaredDependencies, ManifestParser
 from buttress.analysis.scanner import ScanResult
 from buttress.application.analysis_service import AnalysisService, ExternalCheckResult
 from buttress.application.baseline_service import BaselineService
@@ -165,9 +165,9 @@ class Project:
             self.config_path, proposals, dry_run=dry_run
         )
         if changed and not dry_run and self.config_path.is_file():
-            from buttress.configuration.loader import load_config
-
-            self.config.modules = list(load_config(self.config_path).modules)
+            reload_ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
+            reloaded_cfg, _ = resolve_project_configuration(reload_ctx, profile=self._profile)
+            self.config.modules = list(reloaded_cfg.modules)
         return applied_proposals, changed
 
     @property
@@ -573,7 +573,7 @@ class Project:
             self.scan()
         assert self._cached_scan is not None
 
-        declared_deps = None
+        declared_deps: Optional[DeclaredDependencies] = None
         if manifest_path:
             raw = Path(manifest_path)
             m_path = raw.resolve() if raw.is_absolute() else (self.root / raw).resolve()
@@ -586,12 +586,8 @@ class Project:
                     reason=f"Manifest path '{manifest_path}' resolves outside project root '{self.root}'.",
                 ) from exc
             parser = ManifestParser(self.root)
-            if m_path.name == "pyproject.toml":
-                declared_deps = sorted(list(parser.parse_pyproject(m_path).all_declared))
-            elif m_path.name.endswith(".cfg"):
-                declared_deps = sorted(list(parser.parse_setup_cfg(m_path).all_declared))
-            elif m_path.is_file():
-                declared_deps = sorted(list(parser.parse_requirements_file(m_path).all_declared))
+            if m_path.is_file():
+                declared_deps = parser.parse_file(m_path)
 
         return self._analysis_service.check_external_dependencies(
             scan_result=self._cached_scan,
@@ -724,7 +720,6 @@ class Project:
         from buttress.configuration.loader import (
             apply_env_overrides,
             extract_buttress_section,
-            load_config,
             load_raw_toml,
         )
         from buttress.configuration.validator import validate_configuration_semantics
@@ -841,17 +836,9 @@ class Project:
             # Persist atomically preserving comments and unrelated TOML sections
             atomic_update_toml_preserving_comments(cfg_file, normalized)
 
-            # Reload active runtime project config cleanly
-            self.config_path = cfg_file
-            reloaded_cfg = load_config(cfg_file)
-            if not reloaded_cfg.source_roots:
-                ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
-                reloaded_cfg, cfg_file = resolve_project_configuration(ctx)
-            elif not reloaded_cfg.project_packages:
-                from buttress.configuration.discovery import discover_project_packages
-
-                s_paths = [self.root / r if r != "." else self.root for r in reloaded_cfg.source_roots]
-                reloaded_cfg.project_packages = discover_project_packages(s_paths)
+            # Reload active runtime project config cleanly preserving active profile
+            reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
+            reloaded_cfg, cfg_file = resolve_project_configuration(reload_ctx, profile=self._profile)
 
             self.config = reloaded_cfg
             self.config_path = cfg_file

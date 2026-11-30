@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from buttress.domain.baseline import Baseline
 from buttress.domain.finding import (
     Finding,
@@ -122,4 +124,15 @@ class TestFindingsAndFingerprints:
         # Project property integration
         proj = Project(root=tmp_path, config=cfg_custom)
         assert proj.baseline_path == (tmp_path / ".custom/my_baseline.json").resolve()
+
+    def test_baseline_service_rejects_non_object_json_with_configuration_error(self, tmp_path: Path) -> None:
+        from buttress.application.baseline_service import BaselineService
+        from buttress.domain.exceptions import ConfigurationError
+
+        service = BaselineService()
+        for payload in ("[]", '"not-an-object"', '{"entries": "bad"}', '{"entries": [123]}'):
+            b_file = tmp_path / "buttress.baseline.json"
+            b_file.write_text(payload, encoding="utf-8")
+            with pytest.raises(ConfigurationError):
+                service.load_baseline(b_file)
 

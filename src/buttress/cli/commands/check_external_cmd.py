@@ -11,7 +11,7 @@ import click
 from rich.console import Console
 from rich.table import Table
 
-from buttress.analysis.manifest_parser import ManifestParser
+from buttress.analysis.manifest_parser import DeclaredDependencies, ManifestParser
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
 from buttress.configuration.precedence import resolve_project_configuration
@@ -98,16 +98,10 @@ def check_external_cmd(
         err_console.print(f"[bold red]Workspace Error:[/bold red] {exc}")
         sys.exit(2)
 
-    declared_deps_override = None
+    declared_deps_override: Optional[DeclaredDependencies] = None
     if manifest:
         mp = ManifestParser(ws_root)
-        if manifest.name == "pyproject.toml":
-            parsed = mp.parse_pyproject(manifest)
-        elif manifest.suffix == ".txt":
-            parsed = mp.parse_requirements_file(manifest)
-        else:
-            parsed = mp.parse_all(manifest.parent)
-        declared_deps_override = list(parsed.all_declared)
+        declared_deps_override = mp.parse_file(manifest)
 
     check_result = analysis_service.check_external_dependencies(
         scan_result,

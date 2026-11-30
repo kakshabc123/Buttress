@@ -66,9 +66,13 @@ def check_project(
     AnalysisService.enforce_strict_analysis(scan_res, cfg, strict_override=strict)
 
     service = ContractService()
+    if cfg.plugins:
+        service.load_plugins(cfg.plugins, project_root=ctx.project_root)
+
     contracts = service.build_contracts(
         contract_dicts=cfg.contracts,
         module_policies=cfg.modules,
+        deprecated_dependencies=cfg.deprecated_dependencies,
         contract_filter=contract_filter,
     )
 
@@ -78,7 +82,12 @@ def check_project(
         suppressions=scan_res.suppressions,
     )
 
-    passed = not any(f.severity == Severity.ERROR for f in active)
+    failing_severities = (
+        {Severity.ERROR, Severity.WARNING}
+        if cfg.treat_warnings_as_errors
+        else {Severity.ERROR}
+    )
+    passed = not any(f.severity in failing_severities for f in active)
 
     return CheckResult(
         passed=passed,

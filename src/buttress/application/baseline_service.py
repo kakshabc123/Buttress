@@ -24,7 +24,7 @@ class BaselineService:
         try:
             content = json.loads(baseline_path.read_text(encoding="utf-8"))
             return Baseline.from_dict(content, file_path=baseline_path)
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        except (AttributeError, OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(
                 f"Failed to load baseline file '{baseline_path}': {exc}",
                 resource=str(baseline_path),

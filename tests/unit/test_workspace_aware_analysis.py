@@ -147,3 +147,24 @@ class TestWorkspaceCli:
         result = runner.invoke(cli, ["--root", str(monorepo_env), "check-external", "--workspace", "billing"])
         assert result.exit_code == 0
         assert "All external imports are installed and declared" in result.output
+
+    def test_sync_workspace_preserves_out_of_workspace_modules(self, monorepo_env: Path) -> None:
+        cfg_file = monorepo_env / "buttress.toml"
+        original_cfg = cfg_file.read_text(encoding="utf-8")
+        cfg_file.write_text(
+            original_cfg
+            + '\n[[modules]]\npath = "auth"\ndepends_on = ["external_core"]\n'
+            + '\n[[modules]]\npath = "billing"\ndepends_on = ["stale_dep"]\n',
+            encoding="utf-8",
+        )
+
+        runner = CliRunner()
+        result = runner.invoke(cli, ["--root", str(monorepo_env), "sync", "--workspace", "billing", "--apply"])
+        assert result.exit_code == 0
+
+        from buttress.configuration.loader import load_config
+
+        updated = load_config(cfg_file)
+        deps_by_path = {m.path: m.depends_on for m in updated.modules}
+        assert deps_by_path["auth"] == ["external_core"]
+        assert deps_by_path["billing"] == []

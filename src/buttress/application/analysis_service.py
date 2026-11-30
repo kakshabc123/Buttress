@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from buttress.analysis.external import ExternalDependencyResolver
 from buttress.analysis.manifest_parser import (
@@ -157,7 +157,7 @@ class AnalysisService:
     def check_external_dependencies(
         self,
         scan_result: ScanResult,
-        declared_dependencies: Optional[list[str]] = None,
+        declared_dependencies: Optional[Sequence[str] | DeclaredDependencies] = None,
         workspace_root: Optional[Path] = None,
         include_optional: bool = True,
         include_dev: bool = False,
@@ -171,6 +171,10 @@ class AnalysisService:
         if declared_dependencies is None:
             parser = ManifestParser(root_dir)
             declared_obj = parser.parse_all()
+            manifest_sources = [str(p) for p in declared_obj.manifest_sources]
+            declared_names = sorted(list(declared_obj.all_declared))
+        elif isinstance(declared_dependencies, DeclaredDependencies):
+            declared_obj = declared_dependencies
             manifest_sources = [str(p) for p in declared_obj.manifest_sources]
             declared_names = sorted(list(declared_obj.all_declared))
         else:

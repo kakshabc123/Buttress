@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from buttress.analysis.scanner import ProjectScanner
-from buttress.configuration.discovery import find_config_file
+from buttress.configuration.discovery import discover_source_roots, find_config_file
 from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
 from buttress.infrastructure.vcs.git_adapter import GitAdapter
@@ -77,6 +77,13 @@ class TestImpactService:
             config=config,
         )
 
+    @staticmethod
+    def discover_test_files(tests_dir: Path) -> list[Path]:
+        """Discover pytest test files matching `test_*.py` or `*_test.py` recursively."""
+        if not tests_dir.is_dir():
+            return []
+        return sorted(set(tests_dir.rglob("test_*.py")) | set(tests_dir.rglob("*_test.py")))
+
     def compute_affected_tests(
         self,
         repo_dir: Path,
@@ -90,11 +97,7 @@ class TestImpactService:
         tests_dir = root / "tests"
 
         # Find all test files in project (support both test_*.py and *_test.py)
-        all_test_files = (
-            sorted(set(tests_dir.rglob("test_*.py")) | set(tests_dir.rglob("*_test.py")))
-            if tests_dir.is_dir()
-            else []
-        )
+        all_test_files = self.discover_test_files(tests_dir)
 
         # 1. Check if git repo exists; if not, conservative fallback: select all tests
         if not self.git.is_git_repository(root):
@@ -147,6 +150,12 @@ class TestImpactService:
         # Temporarily enable tests scanning and include tests/ so test->source edges resolve
         scan_cfg = config.model_copy(deep=True)
         scan_cfg.exclude_patterns = [p for p in scan_cfg.exclude_patterns if "test" not in p]
+        if not scan_cfg.source_roots:
+            discovered_roots = discover_source_roots(root)
+            scan_cfg.source_roots = [
+                "." if p.resolve() == root else p.resolve().relative_to(root).as_posix()
+                for p in discovered_roots
+            ]
         if tests_dir.is_dir():
             resolved_roots = [
                 (root / r).resolve() if r != "." else root for r in scan_cfg.source_roots

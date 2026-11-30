@@ -140,6 +140,53 @@ class TestTestImpactService:
         assert test_service in result.affected_test_files
         assert test_other not in result.affected_test_files
 
+    def test_src_layout_discovers_source_roots_when_config_omits_them(self, tmp_path: Path) -> None:
+        src_pkg = tmp_path / "src" / "myapp"
+        src_pkg.mkdir(parents=True)
+        (src_pkg / "__init__.py").write_text("", encoding="utf-8")
+        core_file = src_pkg / "core.py"
+        core_file.write_text("VALUE = 1\n", encoding="utf-8")
+
+        tests_dir = tmp_path / "tests"
+        tests_dir.mkdir()
+        t_core = tests_dir / "core_test.py"
+        t_core.write_text("from myapp.core import VALUE\n\ndef test_val(): assert VALUE == 1\n", encoding="utf-8")
+        t_other = tests_dir / "test_unrelated.py"
+        t_other.write_text("def test_other(): assert True\n", encoding="utf-8")
+
+        mock_git = MagicMock()
+        mock_git.is_git_repository.return_value = True
+        mock_git.get_changed_files.return_value = [core_file]
+        mock_git.get_uncommitted_changes.return_value = []
+
+        def fake_map(files, proj):
+            return ["myapp.core"] if any(f == core_file for f in files) else []
+
+        mock_git.map_files_to_modules.side_effect = fake_map
+
+        service = TestImpactService(git_adapter=mock_git)
+        result = service.compute_affected_tests(repo_dir=tmp_path, config=None)
+        assert not result.is_full_run_required
+        assert t_core in result.affected_test_files
+        assert t_other not in result.affected_test_files
+
+    def test_cli_test_all_includes_suffix_test_files(self, tmp_path: Path) -> None:
+        from click.testing import CliRunner
+
+        from buttress.application.context import ApplicationContext
+        from buttress.cli.commands.test_cmd import test_cmd
+
+        tests_dir = tmp_path / "tests"
+        tests_dir.mkdir()
+        (tests_dir / "test_alpha.py").write_text("def test_a(): pass\n", encoding="utf-8")
+        (tests_dir / "beta_test.py").write_text("def test_b(): pass\n", encoding="utf-8")
+
+        runner = CliRunner()
+        res = runner.invoke(test_cmd, ["--all"], obj=ApplicationContext(project_root=tmp_path))
+        assert res.exit_code == 0
+        assert "test_alpha.py" in res.output
+        assert "beta_test.py" in res.output
+
 
 class TestPytestPluginIntegration:
     def test_pytest_addoption(self) -> None:
