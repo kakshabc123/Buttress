@@ -36,10 +36,23 @@ def resolve_project_configuration(
         start_path=context.project_root,
         explicit_path=context.config_path,
     )
+    effective_profile = profile if profile is not None else getattr(context, "profile", None)
+    if effective_profile is not None and not str(effective_profile).strip():
+        raise ConfigurationError(
+            "Configuration profile name cannot be empty.",
+            resource=str(config_file or context.project_root),
+            remediation="Provide a non-empty profile name via --profile NAME.",
+        )
 
     if config_file:
-        config = load_config(config_file, profile=profile)
+        config = load_config(config_file, profile=effective_profile)
     else:
+        if effective_profile:
+            raise ConfigurationError(
+                f"Requested configuration profile '{effective_profile}' cannot be activated because no configuration file was found.",
+                resource=str(context.project_root),
+                remediation="Create buttress.toml / pyproject.toml defining [profiles.<name>] or pass --config PATH.",
+            )
         # Default configuration if no config file discovered, still honoring BUTTRESS_* env overrides
         config = ButtressConfig(**apply_env_overrides({}))
         config_file = context.project_root / "buttress.toml"

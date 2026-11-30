@@ -47,11 +47,23 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
     config_file = find_config_file(ctx.project_root, ctx.config_path)
     if config_file:
         try:
-            cfg = load_config(config_file)
-            table.add_row("Configuration", "[bold green]OK[/bold green]", f"{config_file.name} ({len(cfg.contracts)} contracts, {len(cfg.modules)} modules)")
+            cfg = load_config(config_file, profile=ctx.profile)
+            profile_label = f", profile='{ctx.profile}'" if ctx.profile else ""
+            table.add_row(
+                "Configuration",
+                "[bold green]OK[/bold green]",
+                f"{config_file.name} ({len(cfg.contracts)} contracts, {len(cfg.modules)} modules{profile_label})",
+            )
         except Exception as e:
             has_failure = True
-            table.add_row("Configuration", "[bold red]FAIL[/bold red]", f"Syntax error in {config_file.name}: {e}")
+            table.add_row("Configuration", "[bold red]FAIL[/bold red]", f"Configuration error in {config_file.name}: {e}")
+    elif ctx.profile:
+        has_failure = True
+        table.add_row(
+            "Configuration",
+            "[bold red]FAIL[/bold red]",
+            f"Requested profile '{ctx.profile}' cannot be loaded because no configuration file was found",
+        )
     else:
         table.add_row("Configuration", "[yellow]WARNING[/yellow]", "No configuration file found in project root")
 

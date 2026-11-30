@@ -17,6 +17,7 @@ class ApplicationContext:
 
     project_root: Path
     config_path: Optional[Path] = None
+    profile: Optional[str] = None
     cache_dir: Path = field(default_factory=lambda: Path(".buttress/cache"))
     cache_dir_explicit: bool = False
     cache_enabled: bool = True

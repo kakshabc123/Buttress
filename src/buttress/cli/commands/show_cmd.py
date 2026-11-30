@@ -40,8 +40,9 @@ def show(
     """
     effective_root = project_path if project_path != Path(".") else (app_ctx.project_root if app_ctx else project_path)
     effective_config = config or (app_ctx.config_path if app_ctx else None)
+    effective_profile = app_ctx.profile if app_ctx else None
     try:
-        project = Project.open(root=effective_root, config=effective_config)
+        project = Project.open(root=effective_root, config=effective_config, profile=effective_profile)
     except ButtressError as exc:
         err_console.print(f"[bold red]Configuration Error:[/bold red] {exc}")
         sys.exit(3)

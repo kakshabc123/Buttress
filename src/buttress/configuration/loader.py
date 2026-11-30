@@ -187,10 +187,16 @@ def load_config(
         profiles = merged_data.get("profiles", {})
         if not isinstance(profiles, dict) or profile not in profiles:
             available = list(profiles.keys()) if isinstance(profiles, dict) else []
+            remediation = (
+                f"Available profiles: {', '.join(available)}."
+                if available
+                else f"Define [profiles.{profile}] in '{canonical_path.name}'."
+            )
             raise ConfigurationError(
                 f"Requested configuration profile '{profile}' does not exist.",
                 resource=str(canonical_path),
                 details={"available_profiles": available},
+                remediation=remediation,
             )
         profile_override = profiles[profile]
         if not isinstance(profile_override, dict):

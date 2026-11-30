@@ -112,7 +112,7 @@ def fix_cmd(
     include_stale: bool,
 ) -> None:
     """Preview, apply, or undo architectural repairs for contract violations."""
-    project = Project.open(root=app_ctx.project_root, config=app_ctx.config_path)
+    project = Project.open(root=app_ctx.project_root, config=app_ctx.config_path, profile=app_ctx.profile)
 
     # 1. Handle Undo Mode
     if undo:

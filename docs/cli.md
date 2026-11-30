@@ -1,10 +1,10 @@
 # CLI Command Reference
 
-The `buttress` CLI (`src/buttress/cli/entrypoint.py`) is powered by Click and Rich. Global flags such as `--root`, `--config`, `--verbose`, and `--no-cache` are automatically reordered so they behave identically whether placed before or after subcommands:
+The `buttress` CLI (`src/buttress/cli/entrypoint.py`) is powered by Click and Rich. Global flags such as `--root`, `--config`, `--profile`, `--verbose`, and `--no-cache` are automatically reordered so they behave identically whether placed before or after subcommands:
 
 ```bash
-buttress --root ./services/billing check --json
-buttress check --root ./services/billing --json
+buttress --root ./services/billing --profile ci check --json
+buttress check --root ./services/billing --profile ci --json
 ```
 
 ## 1. Global Root Options
@@ -12,6 +12,7 @@ buttress check --root ./services/billing --json
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-c`, `--config PATH` | Auto-discovered | Explicit path to `buttress.toml` or `pyproject.toml`. |
+| `--profile NAME` | None | Activate a named `[profiles.<name>]` overlay on top of base/included configuration. |
 | `-r`, `--root PATH` | Current working directory | Target project root directory. |
 | `-v`, `--verbose` | Disabled | Enable detailed progress output and stack traces on failures. |
 | `-q`, `--quiet` | Disabled | Suppress informational output; print only violations and errors. |

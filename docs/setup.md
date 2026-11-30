@@ -94,12 +94,21 @@ buttress config migrate --from-tach tach.toml
 buttress config validate
 ```
 
-Validate resolved configuration across all precedence tiers at any time:
+Validate resolved configuration across all precedence tiers at any time (and test named `[profiles.<name>]` overlays with `--profile`):
 
 ```bash
 buttress config show
+buttress --profile ci config show
 buttress config validate
+buttress check --profile ci
 ```
+
+Configuration merges in deterministic precedence order:
+1. CLI runtime overrides (`--root`, `--config`, `--cache-dir`, `--strict-analysis` / `--no-strict-analysis`)
+2. `BUTTRESS_*` environment variables (for example `BUTTRESS_STRICT`)
+3. Named `[profiles.<name>]` overlay selected via `--profile` (or SDK `profile=`)
+4. Project root configuration (`buttress.toml` / `[tool.buttress]`) merged over `includes`
+5. Built-in `ButtressConfig` defaults
 
 ## 4. Directory Layout & Runtime Artifacts
 

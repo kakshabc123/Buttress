@@ -15,6 +15,7 @@ from buttress.application.context import ApplicationContext
 from buttress.configuration.discovery import find_config_file
 from buttress.configuration.loader import load_config
 from buttress.contracts.registry import ContractRegistry
+from buttress.domain.exceptions import ConfigurationError
 from buttress.plugins.loader import PluginLoader
 
 console = Console()
@@ -59,17 +60,29 @@ def contracts_list(
     # Discover plugins defined in project configuration if available
     project_root = app_ctx.project_root if app_ctx else Path.cwd()
     config_path = app_ctx.config_path if app_ctx else None
+    profile = app_ctx.profile if app_ctx else None
 
     found_cfg = find_config_file(project_root, config_path)
     if found_cfg:
         try:
-            cfg = load_config(found_cfg)
+            cfg = load_config(found_cfg, profile=profile)
             if cfg.plugins:
                 loader = PluginLoader(registry=registry, project_root=found_cfg.parent)
                 loader.load_all(cfg.plugins)
+        except ConfigurationError:
+            if profile:
+                raise
+            if not as_json:
+                err_console.print(f"[yellow]Warning: Could not load project plugins from {found_cfg.name}.[/yellow]")
         except Exception as exc:
             if not as_json:
                 err_console.print(f"[yellow]Warning: Could not load project plugins from {found_cfg.name}: {exc}[/yellow]")
+    elif profile:
+        raise ConfigurationError(
+            f"Requested configuration profile '{profile}' cannot be activated because no configuration file was found.",
+            resource=str(project_root),
+            remediation="Create buttress.toml / pyproject.toml defining [profiles.<name>] or pass --config PATH.",
+        )
 
     metadata_list = registry.list_metadata()
 
@@ -149,9 +162,10 @@ def contracts_audit(
     use_json = as_json or output_format.lower() == "json"
     project_root = app_ctx.project_root if app_ctx else Path.cwd()
     config_path = app_ctx.config_path if app_ctx else None
+    profile = app_ctx.profile if app_ctx else None
 
     try:
-        project = Project.open(root=project_root, config=config_path)
+        project = Project.open(root=project_root, config=config_path, profile=profile)
         audit_res = project.audit_contracts()
     except Exception as exc:
         if use_json:

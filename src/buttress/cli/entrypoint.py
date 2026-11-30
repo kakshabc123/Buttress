@@ -97,7 +97,7 @@ def _reorder_global_args(args: Optional[Sequence[str]]) -> Optional[list[str]]:
     if not args:
         return list(args)
 
-    global_options_with_value = {"--root", "-r", "--config", "-c", "--cache-dir"}
+    global_options_with_value = {"--root", "-r", "--config", "-c", "--cache-dir", "--profile"}
     global_flags = {"--verbose", "-v", "--quiet", "-q", "--no-cache"}
 
     extracted: list[str] = []
@@ -213,6 +213,13 @@ class ButtressCLI(click.Group):
     help="Path to buttress.toml or pyproject.toml configuration file.",
 )
 @click.option(
+    "--profile",
+    "profile_name",
+    type=str,
+    default=None,
+    help="Activate a named [profiles.<name>] configuration override profile.",
+)
+@click.option(
     "-r",
     "--root",
     "project_root",
@@ -252,6 +259,7 @@ class ButtressCLI(click.Group):
 def cli(
     ctx: click.Context,
     config_path: Optional[Path],
+    profile_name: Optional[str],
     project_root: Path,
     verbose: bool,
     quiet: bool,
@@ -259,6 +267,12 @@ def cli(
     cache_dir: Optional[Path],
 ) -> None:
     """Buttress — Enterprise-grade Python architecture analysis and enforcement."""
+    if profile_name is not None and not profile_name.strip():
+        raise ConfigurationError(
+            "Configuration profile name cannot be empty.",
+            remediation="Specify a valid profile name via --profile NAME, or omit the flag.",
+        )
+
     resolved_root = project_root.resolve()
     if config_path is None:
         resolved_config = None
@@ -269,6 +283,7 @@ def cli(
     app_context = ApplicationContext(
         project_root=resolved_root,
         config_path=resolved_config,
+        profile=profile_name.strip() if profile_name is not None else None,
         cache_dir=cache_dir or (resolved_root / ".buttress" / "cache"),
         cache_dir_explicit=cache_dir is not None,
         cache_enabled=not no_cache,
