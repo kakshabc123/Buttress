@@ -13,6 +13,7 @@ from buttress.analysis.scanner import ProjectScanner
 from buttress.configuration.discovery import discover_source_roots, find_config_file
 from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
+from buttress.domain.exceptions import VcsError
 from buttress.infrastructure.vcs.git_adapter import GitAdapter
 
 
@@ -111,7 +112,20 @@ class TestImpactService:
             )
 
         # 2. Get changed files from Git
-        changed_files = self.git.get_changed_files(root, base_ref, head_ref)
+        try:
+            changed_files = self.git.get_changed_files(root, base_ref, head_ref)
+        except VcsError as exc:
+            return TestImpactResult(
+                changed_files=[],
+                changed_modules=set(),
+                affected_modules=set(),
+                affected_test_files=all_test_files,
+                is_full_run_required=True,
+                reason=(
+                    f"Git comparison failed ({exc.message}); "
+                    "running all tests conservatively."
+                ),
+            )
         if include_uncommitted:
             uncommitted = self.git.get_uncommitted_changes(root)
             for u in uncommitted:

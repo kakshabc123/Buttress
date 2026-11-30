@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from buttress.application.test_impact_service import TestImpactResult, TestImpactService
+from buttress.domain.exceptions import VcsError
 from buttress.domain.graph import DependencyGraph
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import (
@@ -36,6 +37,33 @@ class TestGitAdapter:
         head = adapter.get_head_commit(Path.cwd())
         assert len(head) == 40
         assert all(c in "0123456789abcdefABCDEF" for c in head)
+
+    def test_get_changed_files_raises_when_both_diff_strategies_fail(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        adapter = GitAdapter()
+        run_git = MagicMock(
+            side_effect=[
+                VcsError("git diff", "unknown revision"),
+                VcsError("git diff", "invalid comparison"),
+            ]
+        )
+        monkeypatch.setattr(adapter, "_run_git", run_git)
+
+        with pytest.raises(VcsError, match="invalid comparison"):
+            adapter.get_changed_files(tmp_path, "missing-base", "HEAD")
+
+        assert run_git.call_count == 2
+
+    def test_get_changed_files_returns_empty_for_successful_empty_diff(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        adapter = GitAdapter()
+        run_git = MagicMock(return_value="")
+        monkeypatch.setattr(adapter, "_run_git", run_git)
+
+        assert adapter.get_changed_files(tmp_path, "HEAD", "HEAD") == []
+        run_git.assert_called_once()
 
     def test_map_files_to_modules(self, tmp_path: Path) -> None:
         adapter = GitAdapter()
@@ -75,6 +103,48 @@ class TestTestImpactService:
         assert result.is_full_run_required is True
         assert t1 in result.affected_test_files
         assert "not a Git working tree" in result.reason
+
+    def test_failed_git_comparison_falls_back_to_all_tests(self, tmp_path: Path) -> None:
+        mock_git = MagicMock()
+        mock_git.is_git_repository.return_value = True
+        mock_git.get_changed_files.side_effect = VcsError(
+            "git diff", "unknown revision: missing-base"
+        )
+
+        tests_dir = tmp_path / "tests"
+        tests_dir.mkdir()
+        test_files = [tests_dir / "test_a.py", tests_dir / "test_b.py"]
+        for test_file in test_files:
+            test_file.write_text("def test_ok(): pass\n", encoding="utf-8")
+
+        result = TestImpactService(git_adapter=mock_git).compute_affected_tests(
+            repo_dir=tmp_path,
+            base_ref="missing-base",
+        )
+
+        assert result.is_full_run_required is True
+        assert result.affected_test_files == test_files
+        assert "Git comparison failed" in result.reason
+        assert "running all tests conservatively" in result.reason
+        mock_git.get_uncommitted_changes.assert_not_called()
+
+    def test_successful_empty_diff_keeps_no_tests_selected(self, tmp_path: Path) -> None:
+        mock_git = MagicMock()
+        mock_git.is_git_repository.return_value = True
+        mock_git.get_changed_files.return_value = []
+        mock_git.get_uncommitted_changes.return_value = []
+
+        tests_dir = tmp_path / "tests"
+        tests_dir.mkdir()
+        (tests_dir / "test_a.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+
+        result = TestImpactService(git_adapter=mock_git).compute_affected_tests(
+            repo_dir=tmp_path
+        )
+
+        assert result.is_full_run_required is False
+        assert result.affected_test_files == []
+        assert result.reason == "Zero modified files detected across revisions."
 
     def test_core_config_change_triggers_full_run(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
@@ -187,6 +257,49 @@ class TestTestImpactService:
         assert "test_alpha.py" in res.output
         assert "beta_test.py" in res.output
 
+    def test_cli_runs_all_tests_when_git_comparison_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from click.testing import CliRunner
+
+        from buttress.application.context import ApplicationContext
+        from buttress.cli.commands.test_cmd import test_cmd
+
+        tests_dir = tmp_path / "tests"
+        tests_dir.mkdir()
+        (tests_dir / "test_a.py").write_text("def test_a(): pass\n", encoding="utf-8")
+        (tests_dir / "test_b.py").write_text("def test_b(): pass\n", encoding="utf-8")
+
+        mock_git = MagicMock()
+        mock_git.is_git_repository.return_value = True
+        mock_git.get_changed_files.side_effect = VcsError("git diff", "unknown revision")
+        service = TestImpactService(git_adapter=mock_git)
+        run_pytest = MagicMock()
+        run_pytest.return_value.returncode = 0
+        service_factory = MagicMock(return_value=service)
+        service_factory.discover_test_files = TestImpactService.discover_test_files
+        monkeypatch.setattr(
+            "buttress.cli.commands.test_cmd.TestImpactService", service_factory
+        )
+        monkeypatch.setattr(
+            "buttress.cli.commands.test_cmd.resolve_project_configuration",
+            lambda _ctx: (None, None),
+        )
+        monkeypatch.setattr("buttress.cli.commands.test_cmd.subprocess.run", run_pytest)
+
+        result = CliRunner().invoke(
+            test_cmd,
+            ["--run"],
+            obj=ApplicationContext(project_root=tmp_path),
+        )
+
+        assert result.exit_code == 0
+        assert "running all tests conservatively" in result.output
+        assert run_pytest.call_args.args[0][3:] == [
+            "tests/test_a.py",
+            "tests/test_b.py",
+        ]
+
 
 class TestPytestPluginIntegration:
     def test_pytest_addoption(self) -> None:
@@ -229,3 +342,31 @@ class TestPytestPluginIntegration:
             assert len(items) == 1
             assert items[0] == item1
             config.hook.pytest_deselected.assert_called_once_with(items=[item2])
+
+    def test_collection_keeps_all_items_when_git_comparison_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config = MagicMock()
+        config.getoption.side_effect = (
+            lambda option, default=None: True if option == "--buttress-impact" else default
+        )
+        config.rootpath = tmp_path
+
+        item1 = MagicMock()
+        item1.path = tmp_path / "tests" / "test_a.py"
+        item2 = MagicMock()
+        item2.path = tmp_path / "tests" / "test_b.py"
+        items = [item1, item2]
+
+        mock_git = MagicMock()
+        mock_git.is_git_repository.return_value = True
+        mock_git.get_changed_files.side_effect = VcsError("git diff", "unknown revision")
+        service = TestImpactService(git_adapter=mock_git)
+        monkeypatch.setattr(
+            "buttress.integrations.pytest_plugin.TestImpactService", lambda: service
+        )
+
+        pytest_collection_modifyitems(session=MagicMock(), config=config, items=items)
+
+        assert items == [item1, item2]
+        config.hook.pytest_deselected.assert_not_called()
