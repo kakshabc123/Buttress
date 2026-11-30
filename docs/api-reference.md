@@ -83,7 +83,7 @@ The local server enforces loopback `Host` validation, loopback `Origin` CSRF val
 | --- | --- | --- |
 | `GET /api/v1/contracts` | None | List all declared contracts (`name`, `type`, `description`, `severity`, type fields) |
 | `GET /api/v1/contracts/types` | None | Schema catalog (`contract_type`, `required_fields`, `optional_fields`, `is_builtin`) |
-| `GET /api/v1/contracts/audit` | None | Contract consistency audit (`conflicts`, `ineffective`, `stale_suppressions`, `healthy`) |
+| `GET /api/v1/contracts/audit` | None | Contract consistency audit (`conflicts`, `ineffective`, `stale_suppressions`, `evaluation_errors`, `healthy`) |
 | `GET /api/v1/contracts/{contract_name}` | Path: `contract_name` | Fetch one contract by exact name (`404` if absent) |
 | `POST /api/v1/contracts` | JSON contract body | Create/update contract and persist cleanly to `buttress.toml` (`201`) |
 | `PUT /api/v1/contracts/{contract_name}` | JSON contract body | Update contract fields and validate schema/severity (`200` / `400`) |
@@ -95,7 +95,7 @@ The local server enforces loopback `Host` validation, loopback `Origin` CSRF val
 
 | Method & Endpoint | Parameters | Description |
 | --- | --- | --- |
-| `GET /api/v1/dependencies/external` | `?include_optional=&include_dev=&strict_conditional=&manifest=` | Third-party dependency audit (`manifest` restricted to `project_root`; returns `403` on traversal) |
+| `GET /api/v1/dependencies/external` | `?include_optional=&include_dev=&strict_conditional=&manifest=` | Third-party dependency audit (`manifest` restricted to `project_root`; returns `403` on traversal, `400` on invalid/missing manifests) |
 | `GET /api/v1/dependencies/path` | `?source=&target=` | Shortest dependency chain between two modules |
 | `GET /api/v1/remediations/rules` | None | List registered built-in and entry-point remediation rules |
 | `GET /api/v1/remediations/plan` | `?scope=project|file|contract|violation&file=&contract=&rule=&include_stale=true|false` | Compute proposals, AST diffs, `safe_eligible_proposals_count`, and conflict reports (`400` on invalid scope) |

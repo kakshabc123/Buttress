@@ -18,7 +18,7 @@ buttress check --root ./services/billing --profile ci --json
 | `-q`, `--quiet` | Disabled | Suppress informational output; print only violations and errors. |
 | `--no-cache` | Disabled | Bypass reading or writing `.buttress/cache` SQLite entries for this run. |
 | `--cache-dir PATH` | `.buttress/cache` | Override cache directory path relative to root. |
-| `--version` | N/A | Print `buttress version 0.2.0` and exit `0`. |
+| `--version` | N/A | Print the installed Buttress version and exit `0`. |
 | `-h`, `--help` | N/A | Show help for root command or any subcommand. |
 
 ## 2. Deterministic Exit Codes
@@ -64,6 +64,8 @@ Parses source files into the dependency graph and warms `.buttress/cache`:
 ```bash
 buttress scan --full
 buttress scan -f json
+buttress scan -o scan.txt
+buttress scan -q
 ```
 
 ### `buttress check`
@@ -87,7 +89,7 @@ buttress check-external --manifest requirements.txt -f json -o external_deps.jso
 
 ### `buttress contracts`
 - `buttress contracts list`: Print configured contracts, types, and severity levels.
-- `buttress contracts audit [-f terminal|json] [--json] [--strict]`: Detect conflicting contracts, ineffective patterns matching zero modules, and stale `# buttress: ignore` comments (`--strict` exits `1` on warnings/stale suppressions).
+- `buttress contracts audit [-f terminal|json] [--json] [--strict]`: Detect conflicting contracts, evaluation errors (exit `4`), ineffective patterns matching zero modules, and stale `# buttress: ignore` comments (`--strict` exits `1` on warnings/stale suppressions).
 
 ## 5. Inspection, Graph & Reporting Commands
 

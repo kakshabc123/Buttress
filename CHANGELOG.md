@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Analysis, Cache & Resolver Correctness (`#13`, `#14`, `#15`, `#27`, `#28`)**:
+  - Excluded unverified descendants of local packages from `ImportResolver.is_project_module()` (`#13`) and excluded local/stdlib modules from `ScanResult.external_imports` for editable-installed packages (`#15`).
+  - Attached enclosing multi-line import `line_span` bounds to statement-level `# buttress: ignore` suppressions (`#15`) and isolated SQLite cache entries (`SCHEMA_VERSION = "2"`) by `(file_path, source_module, relative_path)` (`#14`).
+  - Replaced non-deterministic cyclic `dependency_depth()` traversal with bottom-up Tarjan SCC decomposition (`#27`).
+  - Added `ManifestParseError(ConfigurationError)` and surfaced malformed, unreadable, or missing manifest/nested `-r` errors across `ManifestParser`, `Project`, CLI, and REST API (`#28`).
+- **Contract Engine, Plugins & Remediation (`#16`, `#17`, `#22`, `#25`, `#26`)**:
+  - Separated source-side and target-side checks in `ModulePolicyContract.evaluate()` so unconfigured callers cannot bypass visibility/interface rules and wildcard `*` policies do not duplicate or flag internal imports (`#16`).
+  - Fixed multi-level exhaustive `LayersContract` collapse onto shared parent namespaces and filtered `ignore_imports` edges prior to transitive shortest-path searches in `ForbiddenContract`, `IndependenceContract`, and `DeclarativeContract` (`#17`).
+  - Fixed `CustomRemediationRule` edit offsets, multiline `def` indentation in `LazyImportWrapperRule`, `__future__` ordering in `wrap_in_type_checking()`, multi-alias `ast.Import` splits, and semicolon statement cleanup (`#22`).
+  - Surfaced `PluginLoader` remediation rule instantiation/registration/hook failures as `PluginLoadError` (`#25`) and recorded `evaluation_errors` with `healthy=False` in `Project.audit_contracts()` (`#26`).
+- **CLI, REST API, Web UI & SARIF Exporter (`#18`, `#19`, `#20`, `#21`, `#23`, `#24`)**:
+  - Confined nested `-r`/`--requirement` includes to `workspace_root` (`#24`).
+  - Preserved `--manifest` flags & `setup.cfg` parsing, workspace-scoped `sync`, `*_test.py` discovery, `Baseline` schema validation, `check_project()` config parity, and `Project` profile retention (`#21`).
+  - Kept `buttress mod --list`/`--delete` read-only without auto-creating `buttress.toml`, preserved unpassed `[[modules]]` fields, and aligned CLI exit codes (`#20`).
+  - Made `_reorder_global_args()` grammar-aware via Click option metadata, implemented `-q`/`--quiet`, and enabled `buttress scan -o` in terminal mode (`#19`).
+  - Validated contracts before Web UI persistence, honored `treat_warnings_as_errors` in `POST /api/v1/check`, added `422`/`403`/`400` error mappings, fixed Web UI async races/timers/selects (`#23`), and emitted OASIS SARIF 2.1.0 compliant `threadFlowLocation` objects in `export_sarif()` (`#18`).
+- **CI Quality Gates (`#11`)**:
+  - Enforced `ruff check src tests`, `mypy src/buttress`, `pytest tests/unit --cov=buttress --cov-fail-under=68`, and headless Chromium Playwright E2E checks (`tests/e2e/test_browser_audit.py`) in `.github/workflows/ci.yml` gating `publish-pypi`.
 - **MIT License Metadata Consistency (`#9`)**: Standardized all package, documentation, server API, and UI license declarations to `MIT` matching `LICENSE` (`pyproject.toml`, `README.md`, `docs/contributing.md`, `src/buttress/server/api/metadata.py`, `src/buttress/server/static/js/views/about_panel.js`).
 - **CLI `--json` Shorthand & `public_interface` Remediation Guidance**: Added `--json` flag support to `buttress explain` and `buttress check` matching CLI documentation (`src/buttress/cli/commands/explain_cmd.py`, `src/buttress/cli/commands/check_cmd.py`), and aligned `PublicInterfaceContract` exclusive breach guidance with `replace_with_public_facade` auto-remediation (`src/buttress/contracts/public_interface.py`).
 - **Python 3.11+ `except*` (`ast.TryStar`) Conditional Import Classification (`#8`)**: Extracted shared `_visit_try_block()` logic across `ImportExtractorVisitor.visit_Try` and `visit_TryStar` with Python 3.10-safe `Any` typing and `try/finally` conditional-depth restoration so `try/except* ImportError` exception-group blocks classify fallback imports accurately (`src/buttress/analysis/extractor.py`).
