@@ -221,138 +221,85 @@ class LazyImportWrapperRule(BaseRemediationRule):
         # Build lazy transformation
         lines = source.replace("\r\n", "\n").split("\n")
         first_stmt = target_func_node.body[0] if target_func_node.body else None
-        if first_stmt and first_stmt.lineno == target_func_node.lineno:
-            return RemediationProposal(
-                proposal_id=f"prop_{finding.id}",
-                finding_id=finding.id,
-                rule_id=self.rule_id,
-                rule_name=self.name,
-                fixability=FixabilityStatus.MANUAL,
-                explanation=f"Function '{target_func_name}' uses a single-line body; convert it to a multi-line block before wrapping imports lazily.",
-            )
+        if first_stmt:
+            first_stmt_line = lines[first_stmt.lineno - 1]
+            before_first_stmt = first_stmt_line[: SourceCodeTransformer._byte_col_to_char_col(first_stmt_line, first_stmt.col_offset)]
+            if first_stmt.lineno == target_func_node.lineno or bool(before_first_stmt.strip()):
+                return RemediationProposal(
+                    proposal_id=f"prop_{finding.id}",
+                    finding_id=finding.id,
+                    rule_id=self.rule_id,
+                    rule_name=self.name,
+                    fixability=FixabilityStatus.MANUAL,
+                    explanation=f"Function '{target_func_name}' uses a single-line body; convert it to a multi-line block before wrapping imports lazily.",
+                )
+            # Detect actual indentation from the function body's first statement (handles 2-space, 4-space, tabs)
+            inner_indent = before_first_stmt
+        else:
+            func_first_line = lines[target_func_node.lineno - 1]
+            base_indent = len(func_first_line) - len(func_first_line.lstrip(" \t"))
+            inner_indent = func_first_line[:base_indent] + "    "
+
         rel_path = finding.location.file_path
-        end_line = getattr(node, "end_lineno", node.lineno)
-        raw_import_stmt = "\n".join(lines[node.lineno - 1:end_line])
-
-        # Determine function indentation
-        func_first_line = lines[target_func_node.lineno - 1]
-        base_indent = len(func_first_line) - len(func_first_line.lstrip())
-        inner_indent = " " * (base_indent + 4)
-
         edits: list[FileEdit] = []
 
-        # Check multi-symbol import splitting
-        if isinstance(node, ast.ImportFrom) and len(node.names) > 1:
-            matching_alias = next((a for a in node.names if a.name == target_sym or a.asname == target_sym), None)
-            if matching_alias:
-                remaining_names = [
-                    (f"{a.name} as {a.asname}" if a.asname else a.name)
-                    for a in node.names
-                    if a != matching_alias
-                ]
-                indent = lines[node.lineno - 1][:node.col_offset]
-                mod_str = ("." * (node.level or 0)) + (node.module or "")
-                new_top_stmt = f"{indent}from {mod_str} import {', '.join(remaining_names)}"
+        # Remove or split the top-level import cleanly via shared transformer helper
+        primary_edit, extracted_stmt, _ = SourceCodeTransformer.build_import_extraction_edit(
+            lines=lines,
+            node=node,
+            file_path=rel_path,
+            symbol=target_sym,
+        )
+        edits.append(primary_edit)
 
-                edits.append(
-                    FileEdit(
-                        file_path=rel_path,
-                        start_line=node.lineno,
-                        start_col=0,
-                        end_line=end_line,
-                        end_col=len(lines[end_line - 1]),
-                        replacement=new_top_stmt,
-                        original_text=raw_import_stmt,
-                    )
-                )
+        stmt_lines = extracted_stmt.splitlines() or [extracted_stmt]
+        indented_stmt = "\n".join(f"{inner_indent}{ln}" if ln.strip() else "" for ln in stmt_lines) + "\n"
 
-                sym_part = f"{matching_alias.name} as {matching_alias.asname}" if matching_alias.asname else matching_alias.name
-                func_import_stmt = f"from {mod_str} import {sym_part}"
-                indented_stmt = f"{inner_indent}{func_import_stmt}\n"
-            else:
-                edits.append(
-                    FileEdit(
-                        file_path=rel_path,
-                        start_line=node.lineno,
-                        start_col=0,
-                        end_line=end_line + 1 if end_line < len(lines) else end_line,
-                        end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
-                        replacement="",
-                        original_text=raw_import_stmt,
-                    )
-                )
-                indented_stmt = f"{inner_indent}{raw_import_stmt.strip()}\n"
-        elif isinstance(node, ast.Import) and len(node.names) > 1:
-            matching_alias = next((a for a in node.names if a.name == target_sym or a.asname == target_sym), None)
-            if matching_alias:
-                remaining_names = [
-                    (f"{a.name} as {a.asname}" if a.asname else a.name)
-                    for a in node.names
-                    if a != matching_alias
-                ]
-                indent = lines[node.lineno - 1][:node.col_offset]
-                new_top_stmt = f"{indent}import {', '.join(remaining_names)}"
-
-                edits.append(
-                    FileEdit(
-                        file_path=rel_path,
-                        start_line=node.lineno,
-                        start_col=0,
-                        end_line=end_line,
-                        end_col=len(lines[end_line - 1]),
-                        replacement=new_top_stmt,
-                        original_text=raw_import_stmt,
-                    )
-                )
-
-                sym_part = f"{matching_alias.name} as {matching_alias.asname}" if matching_alias.asname else matching_alias.name
-                func_import_stmt = f"import {sym_part}"
-                indented_stmt = f"{inner_indent}{func_import_stmt}\n"
-            else:
-                edits.append(
-                    FileEdit(
-                        file_path=rel_path,
-                        start_line=node.lineno,
-                        start_col=0,
-                        end_line=end_line + 1 if end_line < len(lines) else end_line,
-                        end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
-                        replacement="",
-                        original_text=raw_import_stmt,
-                    )
-                )
-                indented_stmt = f"{inner_indent}{raw_import_stmt.strip()}\n"
-        else:
+        # Insert as first executable statement in function body (after docstring if present, else right before body[0])
+        is_docstring = bool(
+            first_stmt
+            and isinstance(first_stmt, ast.Expr)
+            and isinstance(first_stmt.value, ast.Constant)
+            and isinstance(first_stmt.value.value, str)
+        )
+        if first_stmt and is_docstring:
+            doc_end = getattr(first_stmt, "end_lineno", first_stmt.lineno)
             edits.append(
                 FileEdit(
                     file_path=rel_path,
-                    start_line=node.lineno,
-                    start_col=0,
-                    end_line=end_line + 1 if end_line < len(lines) else end_line,
-                    end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
-                    replacement="",
-                    original_text=raw_import_stmt,
+                    start_line=doc_end,
+                    start_col=len(lines[doc_end - 1]),
+                    end_line=doc_end,
+                    end_col=len(lines[doc_end - 1]),
+                    replacement="\n" + indented_stmt.rstrip("\n"),
+                    original_text="",
                 )
             )
-            indented_stmt = f"{inner_indent}{raw_import_stmt.strip()}\n"
-
-        # Insert as first statement in function body (or after docstring if docstring exists)
-        insert_line = target_func_node.lineno
-        first_stmt = target_func_node.body[0] if target_func_node.body else None
-        if first_stmt and isinstance(first_stmt, ast.Expr) and isinstance(first_stmt.value, ast.Constant) and isinstance(first_stmt.value.value, str):
-            # Has docstring
-            insert_line = getattr(first_stmt, "end_lineno", first_stmt.lineno)
-
-        edits.append(
-            FileEdit(
-                file_path=rel_path,
-                start_line=insert_line,
-                start_col=len(lines[insert_line - 1]),
-                end_line=insert_line,
-                end_col=len(lines[insert_line - 1]),
-                replacement="\n" + indented_stmt.rstrip("\n"),
-                original_text="",
+        elif first_stmt:
+            edits.append(
+                FileEdit(
+                    file_path=rel_path,
+                    start_line=first_stmt.lineno,
+                    start_col=0,
+                    end_line=first_stmt.lineno,
+                    end_col=0,
+                    replacement=indented_stmt,
+                    original_text="",
+                )
             )
-        )
+        else:
+            insert_line = target_func_node.lineno
+            edits.append(
+                FileEdit(
+                    file_path=rel_path,
+                    start_line=insert_line,
+                    start_col=len(lines[insert_line - 1]),
+                    end_line=insert_line,
+                    end_col=len(lines[insert_line - 1]),
+                    replacement="\n" + indented_stmt.rstrip("\n"),
+                    original_text="",
+                )
+            )
 
         mod_content = SourceCodeTransformer.apply_edits(source, edits)
         diff = DiffGenerator.compute_diff(

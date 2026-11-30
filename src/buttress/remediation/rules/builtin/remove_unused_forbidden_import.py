@@ -124,7 +124,7 @@ class RemoveUnusedForbiddenImportRule(BaseRemediationRule):
                 file_path=rel_path,
                 source=source,
                 target_line=finding.location.line,
-                symbol=target_sym if isinstance(node, ast.ImportFrom) and len(node.names) > 1 else None,
+                symbol=target_sym,
             )
         except Exception as exc:
             return RemediationProposal(

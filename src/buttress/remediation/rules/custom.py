@@ -90,30 +90,71 @@ class CustomRemediationRule(BaseRemediationRule):
         checksum = hashlib.sha256(original_source.encode("utf-8")).hexdigest()
 
         if edits is None:
-            # Surgically compute line-level edits via SequenceMatcher instead of whole-file 1..N
-            orig_lines = original_source.splitlines(keepends=True)
-            mod_lines = modified_source.splitlines(keepends=True)
+            # Surgically compute line-level edits aligned with apply_edits() (\n split/join)
+            orig_lines = original_source.replace("\r\n", "\n").split("\n")
+            mod_lines = modified_source.replace("\r\n", "\n").split("\n")
             matcher = difflib.SequenceMatcher(None, orig_lines, mod_lines)
             computed_edits_list: list[FileEdit] = []
             for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-                if tag != "equal":
+                if tag == "equal":
+                    continue
+                rep_lines = mod_lines[j1:j2]
+                orig_slice = orig_lines[i1:i2]
+                orig_text = "\n".join(orig_slice)
+
+                if i1 == i2:
+                    # Pure insertion before 0-indexed line i1
+                    if i1 < len(orig_lines):
+                        s_line = i1 + 1
+                        s_col = 0
+                        e_line = s_line
+                        e_col = 0
+                        rep_text = "\n".join(rep_lines) + "\n"
+                    else:
+                        # Appending after the final line when no trailing newline existed
+                        anchor_idx = max(0, len(orig_lines) - 1)
+                        s_line = anchor_idx + 1
+                        s_col = len(orig_lines[anchor_idx])
+                        e_line = s_line
+                        e_col = s_col
+                        rep_text = "\n" + "\n".join(rep_lines)
+                elif j1 == j2:
+                    # Pure deletion of orig_lines[i1:i2]
+                    rep_text = ""
+                    if i2 < len(orig_lines):
+                        s_line = i1 + 1
+                        s_col = 0
+                        e_line = i2 + 1
+                        e_col = 0
+                    elif i1 > 0:
+                        s_line = i1
+                        s_col = len(orig_lines[i1 - 1])
+                        e_line = i2
+                        e_col = len(orig_lines[i2 - 1])
+                    else:
+                        s_line = 1
+                        s_col = 0
+                        e_line = i2
+                        e_col = len(orig_lines[i2 - 1])
+                else:
+                    # Replacement of orig_lines[i1:i2] with mod_lines[j1:j2]
                     s_line = i1 + 1
-                    e_line = max(s_line, i2)
                     s_col = 0
-                    e_col = len(orig_lines[e_line - 1]) if 0 <= e_line - 1 < len(orig_lines) else 0
-                    rep_text = "".join(mod_lines[j1:j2])
-                    orig_text = "".join(orig_lines[i1:i2])
-                    computed_edits_list.append(
-                        FileEdit(
-                            file_path=Path(file_path),
-                            start_line=s_line,
-                            start_col=s_col,
-                            end_line=e_line,
-                            end_col=e_col,
-                            replacement=rep_text,
-                            original_text=orig_text,
-                        )
+                    e_line = i2
+                    e_col = len(orig_lines[i2 - 1])
+                    rep_text = "\n".join(rep_lines)
+
+                computed_edits_list.append(
+                    FileEdit(
+                        file_path=Path(file_path),
+                        start_line=s_line,
+                        start_col=s_col,
+                        end_line=e_line,
+                        end_col=e_col,
+                        replacement=rep_text,
+                        original_text=orig_text,
                     )
+                )
             computed_edits = tuple(computed_edits_list)
         else:
             computed_edits = tuple(edits)

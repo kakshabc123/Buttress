@@ -399,8 +399,123 @@ def test_type_checking_guard_splits_multi_symbol_import(tmp_path: Path, mock_con
     assert proposal.diff is not None
     # calculate_tax must remain at the top level
     assert "from mypkg.models import calculate_tax" in proposal.diff.modified_content
-    # HeavyModel must be wrapped inside if TYPE_CHECKING:
+    # HeavyModel must be wrapped inside if TYPE_CHECKING: and future annotations must be injected
+    assert "from __future__ import annotations" in proposal.diff.modified_content
     assert "if TYPE_CHECKING:\n    from mypkg.models import HeavyModel" in proposal.diff.modified_content
+
+
+def test_type_checking_guard_splits_multi_module_import(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "import bad_models, os\n\n"
+        "def process(item: bad_models.HeavyModel) -> str:\n"
+        "    return os.getcwd()\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_tc_import_multi",
+        rule_name="forbidden_boundary",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import 'bad_models'",
+        location=loc,
+        import_chain=("pkg.mod", "bad_models"),
+    )
+
+    rule = WrapTypeCheckingGuardRule()
+    assert rule.can_remediate(finding, mock_context)
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.AUTOMATIC
+    assert proposal.diff is not None
+    assert "from __future__ import annotations" in proposal.diff.modified_content
+    assert "\nimport os\n" in proposal.diff.modified_content
+    assert "if TYPE_CHECKING:\n    import bad_models" in proposal.diff.modified_content
+
+
+def test_remove_unused_forbidden_import_splits_multi_module_import(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "import bad_mod, os\n\n"
+        "def cwd() -> str:\n"
+        "    return os.getcwd()\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_rm_import_multi",
+        rule_name="forbidden_boundary",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import 'bad_mod'",
+        location=loc,
+        import_chain=("pkg.mod", "bad_mod"),
+    )
+
+    rule = RemoveUnusedForbiddenImportRule()
+    assert rule.can_remediate(finding, mock_context)
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.AUTOMATIC
+    assert proposal.diff is not None
+    assert "import os" in proposal.diff.modified_content
+    assert "bad_mod" not in proposal.diff.modified_content
+
+
+def test_lazy_import_wrapper_multiline_def_and_custom_indentation(tmp_path: Path, mock_context):
+    file_p = tmp_path / "pkg" / "mod.py"
+    file_p.parent.mkdir()
+    file_p.write_text(
+        "import sibling_mod\n\n"
+        "def compute(\n"
+        "    first_arg: int,\n"
+        "    second_arg: int,\n"
+        ") -> int:\n"
+        "  return first_arg + second_arg + sibling_mod.offset()\n",
+        encoding="utf-8",
+    )
+
+    loc = SourceLocation(file_path=Path("pkg/mod.py"), line=1, column=0)
+    finding = Finding(
+        id="f_lazy_multiline",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular sibling cycle on 'sibling_mod'",
+        location=loc,
+        import_chain=("pkg.mod", "sibling_mod"),
+    )
+
+    rule = LazyImportWrapperRule()
+    assert rule.can_remediate(finding, mock_context)
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.AUTOMATIC
+    assert proposal.diff is not None
+    assert ") -> int:\n  import sibling_mod\n  return first_arg + second_arg" in proposal.diff.modified_content
+
+    # Multi-line signature with an inline single-line body must stay MANUAL
+    inline_p = tmp_path / "pkg" / "inline_mod.py"
+    inline_p.write_text(
+        "import sibling_mod\n\n"
+        "def compute(\n"
+        "    x: int,\n"
+        "): return x + sibling_mod.offset()\n",
+        encoding="utf-8",
+    )
+    inline_finding = Finding(
+        id="f_lazy_inline",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular sibling cycle on 'sibling_mod'",
+        location=SourceLocation(file_path=Path("pkg/inline_mod.py"), line=1, column=0),
+        import_chain=("pkg.inline_mod", "sibling_mod"),
+    )
+    inline_prop = rule.evaluate(inline_finding, mock_context)
+    assert inline_prop.fixability == FixabilityStatus.MANUAL
 
 
 def test_lazy_import_wrapper_splits_multi_symbol_import(tmp_path: Path, mock_context):

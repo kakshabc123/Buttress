@@ -159,3 +159,57 @@ def test_transformer_replace_module_target_avoids_substring_false_positive():
     )
     assert "myapp.internal" in modified
     assert "mycore" not in modified
+
+
+def test_transformer_removes_single_module_from_multi_import():
+    source = "import bad, os\nx = os.getcwd()\n"
+    modified, _ = SourceCodeTransformer.remove_import(
+        Path("test.py"), source, target_line=1, symbol="bad"
+    )
+    assert modified == "import os\nx = os.getcwd()\n"
+
+
+def test_transformer_handles_semicolon_lines_in_remove_and_wrap():
+    assert (
+        SourceCodeTransformer.remove_import(Path("test.py"), "import bad; x = 1\n", target_line=1, symbol="bad")[0]
+        == "x = 1\n"
+    )
+    assert (
+        SourceCodeTransformer.remove_import(
+            Path("test.py"), "a = 1; import bad; x = 2\n", target_line=1, symbol="bad"
+        )[0]
+        == "a = 1; x = 2\n"
+    )
+    assert (
+        SourceCodeTransformer.remove_import(Path("test.py"), "a = 1; import bad\n", target_line=1, symbol="bad")[0]
+        == "a = 1\n"
+    )
+    assert (
+        SourceCodeTransformer.remove_import(
+            Path("test.py"), "import good; import bad\ngood.ok()\n", target_line=1, symbol="bad"
+        )[0]
+        == "import good\ngood.ok()\n"
+    )
+
+    wrapped, _ = SourceCodeTransformer.wrap_in_type_checking(
+        Path("test.py"),
+        "import bad; x = 1\n\ndef f(y: bad.T) -> int:\n    return x\n",
+        target_line=1,
+        symbol="bad",
+    )
+    assert "from __future__ import annotations" in wrapped
+    assert "if TYPE_CHECKING:\n    import bad" in wrapped
+    assert "\nx = 1\n" in wrapped
+
+
+def test_transformer_wrap_in_type_checking_injects_future_when_split_touches_line_one():
+    source = (
+        "from mod import A, B\n\n"
+        "def f(x: A) -> int:\n"
+        "    return B()\n"
+    )
+    modified, _ = SourceCodeTransformer.wrap_in_type_checking(
+        Path("test.py"), source, target_line=1, symbol="A"
+    )
+    assert modified.startswith("from __future__ import annotations\n\nfrom mod import B")
+    assert "if TYPE_CHECKING:\n    from mod import A" in modified

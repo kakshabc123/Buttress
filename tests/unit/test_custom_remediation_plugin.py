@@ -13,6 +13,7 @@ from buttress.remediation.models import FixabilityStatus, SafetyClassification
 from buttress.remediation.rules.custom import CustomRemediationRule
 from buttress.remediation.rules.registry import RemediationRuleRegistry
 from buttress.remediation.service import RemediationService
+from buttress.remediation.transformer import SourceCodeTransformer
 
 
 class MockCustomRule(CustomRemediationRule):
@@ -210,3 +211,42 @@ def test_end_to_end_custom_remediation_lifecycle(tmp_path: Path):
     service.rollback(record.tx_id, mock_project)
     rolled_back_content = src_file.read_text(encoding="utf-8")
     assert rolled_back_content == "import raw_database_module\n\ndef run():\n    pass\n"
+
+
+def test_custom_rule_build_proposal_roundtrips_through_apply_edits() -> None:
+    """CustomRemediationRule.build_proposal offsets must match apply_edits for insert, replace, delete, and EOF."""
+
+    class DiffRoundtripRule(CustomRemediationRule):
+        rule_id = "diff_roundtrip"
+        name = "Diff Roundtrip"
+
+        def can_remediate(self, finding: Finding, context=None) -> bool:
+            return True
+
+        def evaluate(self, finding: Finding, context=None):
+            return None
+
+    rule = DiffRoundtripRule()
+    finding = Finding(
+        id="f_rt",
+        rule_name="custom",
+        contract_type="custom",
+        severity=Severity.ERROR,
+        message="msg",
+        location=SourceLocation(file_path=Path("app.py"), line=1, column=0),
+        import_chain=("app", "mod"),
+    )
+
+    cases = [
+        ("a = 1\nb = 2\n", "a = 1\nx = 0\nb = 2\n"),
+        ("a = 1\nb = 2\nc = 3\n", "a = 1\nb = 99\nc = 3\n"),
+        ("a = 1\nb = 2\nc = 3\n", "a = 1\nc = 3\n"),
+        ("a = 1\nb = 2", "a = 1"),
+        ("a = 1", "a = 1\nb = 2"),
+        ("a = 1\r\nb = 2\r\n", "a = 1\r\nx = 0\r\nb = 99\r\n"),
+    ]
+    for orig, mod in cases:
+        proposal = rule.build_proposal(finding, orig, mod, "app.py", "apply test")
+        applied = SourceCodeTransformer.apply_edits(orig, proposal.edits)
+        assert applied == mod
+

@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import re
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Sequence
@@ -585,14 +586,192 @@ class SourceCodeTransformer:
         return result
 
     @staticmethod
-    def find_import_node_at_line(tree: ast.AST, target_line: int) -> Optional[ast.Import | ast.ImportFrom]:
+    def _byte_col_to_char_col(line: str, byte_col: Optional[int]) -> int:
+        """Convert an AST UTF-8 byte column offset into a Python str character index."""
+        if byte_col is None or byte_col <= 0:
+            return 0
+        encoded = line.encode("utf-8")
+        clamped = min(byte_col, len(encoded))
+        return len(encoded[:clamped].decode("utf-8", errors="ignore"))
+
+    @staticmethod
+    def _find_matching_alias(
+        node: ast.Import | ast.ImportFrom,
+        symbol: Optional[str],
+    ) -> Optional[ast.alias]:
+        """Match the target alias within an Import or ImportFrom AST node."""
+        if not symbol:
+            return None
+        if isinstance(node, ast.ImportFrom):
+            return next(
+                (a for a in node.names if a.asname == symbol or a.name == symbol),
+                None,
+            )
+        return next(
+            (
+                a
+                for a in node.names
+                if a.asname == symbol
+                or a.name == symbol
+                or (not a.asname and a.name.split(".")[0] == symbol)
+            ),
+            None,
+        )
+
+    @staticmethod
+    def find_import_node_at_line(
+        tree: ast.AST,
+        target_line: int,
+        symbol: Optional[str] = None,
+    ) -> Optional[ast.Import | ast.ImportFrom]:
         """Find the Import or ImportFrom AST node covering the specified line."""
+        candidates: list[ast.Import | ast.ImportFrom] = []
         for node in ast.walk(tree):
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 end_lineno = getattr(node, "end_lineno", node.lineno)
                 if node.lineno <= target_line <= end_lineno:
-                    return node
-        return None
+                    candidates.append(node)
+        if not candidates:
+            return None
+        if symbol and len(candidates) > 1:
+            for cand in candidates:
+                if SourceCodeTransformer._find_matching_alias(cand, symbol) is not None:
+                    return cand
+        return candidates[0]
+
+    @staticmethod
+    def build_import_extraction_edit(
+        lines: list[str],
+        node: ast.Import | ast.ImportFrom,
+        file_path: Path,
+        symbol: Optional[str] = None,
+    ) -> tuple[FileEdit, str, bool]:
+        """Compute the edit to remove/split an import node and extract its standalone statement.
+
+        Returns `(edit, extracted_stmt, is_full_line_delete)`.
+        """
+        start_line = node.lineno
+        end_line = getattr(node, "end_lineno", start_line)
+        first_line = lines[start_line - 1]
+        last_line = lines[end_line - 1]
+        start_col = SourceCodeTransformer._byte_col_to_char_col(first_line, node.col_offset)
+        end_col_byte = getattr(node, "end_col_offset", None)
+        end_col = (
+            SourceCodeTransformer._byte_col_to_char_col(last_line, end_col_byte)
+            if end_col_byte is not None
+            else len(last_line)
+        )
+
+        # Case 1: Multi-alias split (ast.Import or ast.ImportFrom) removing/moving one symbol
+        matching_alias = SourceCodeTransformer._find_matching_alias(node, symbol)
+        if matching_alias is not None and len(node.names) > 1:
+            remaining_names = [
+                (f"{a.name} as {a.asname}" if a.asname else a.name)
+                for a in node.names
+                if a != matching_alias
+            ]
+            sym_part = (
+                f"{matching_alias.name} as {matching_alias.asname}"
+                if matching_alias.asname
+                else matching_alias.name
+            )
+            if isinstance(node, ast.ImportFrom):
+                mod_str = ("." * (node.level or 0)) + (node.module or "")
+                new_top_stmt = f"from {mod_str} import {', '.join(remaining_names)}"
+                extracted_stmt = f"from {mod_str} import {sym_part}"
+            else:
+                new_top_stmt = f"import {', '.join(remaining_names)}"
+                extracted_stmt = f"import {sym_part}"
+
+            if start_line == end_line:
+                orig_node_text = first_line[start_col:end_col]
+            else:
+                middle = lines[start_line : end_line - 1]
+                orig_node_text = "\n".join(
+                    [first_line[start_col:], *middle, last_line[:end_col]]
+                )
+
+            edit = FileEdit(
+                file_path=file_path,
+                start_line=start_line,
+                start_col=start_col,
+                end_line=end_line,
+                end_col=end_col,
+                replacement=new_top_stmt,
+                original_text=orig_node_text,
+            )
+            return edit, extracted_stmt, False
+
+        # Extract standalone import statement text cleanly (excluding semicolon siblings)
+        if start_line == end_line:
+            raw_node_text = first_line[start_col:end_col].strip()
+        else:
+            middle = lines[start_line : end_line - 1]
+            combined = "\n".join(
+                [(" " * start_col) + first_line[start_col:], *middle, last_line[:end_col]]
+            )
+            raw_node_text = textwrap.dedent(combined).strip()
+
+        # Case 2: Semicolon-separated statements on start_line/end_line
+        before = first_line[:start_col]
+        after = last_line[end_col:]
+
+        semi_after = re.match(r"\s*;\s*", after)
+        has_stmt_after = False
+        if semi_after:
+            rest_after = after[semi_after.end() :].strip()
+            has_stmt_after = bool(rest_after) and not rest_after.startswith("#")
+
+        has_stmt_before = bool(before.strip())
+
+        if has_stmt_before or has_stmt_after:
+            del_start_col = start_col
+            del_end_col = end_col
+
+            if has_stmt_after and semi_after:
+                # Consume the trailing '; ' so `import bad; x = 1` or `a = 1; import bad; x = 2` cleans cleanly
+                del_end_col += semi_after.end()
+            else:
+                # No statement after: drop lone trailing ';' (preserving any '# comment') and leading '; '
+                if semi_after:
+                    after_semi = after[semi_after.start() :]
+                    lone_semi = re.match(r"\s*;", after_semi)
+                    if lone_semi:
+                        del_end_col += lone_semi.end()
+                leading_semi = re.search(r"\s*;\s*$", before)
+                if leading_semi:
+                    del_start_col = leading_semi.start()
+
+            orig_slice = (
+                first_line[del_start_col:del_end_col]
+                if start_line == end_line
+                else "\n".join([first_line[del_start_col:], *lines[start_line : end_line - 1], last_line[:del_end_col]])
+            )
+            edit = FileEdit(
+                file_path=file_path,
+                start_line=start_line,
+                start_col=del_start_col,
+                end_line=end_line,
+                end_col=del_end_col,
+                replacement="",
+                original_text=orig_slice,
+            )
+            return edit, raw_node_text, False
+
+        # Case 3: Standalone import statement occupying full line(s)
+        orig_text = "\n".join(lines[start_line - 1 : end_line])
+        del_end_line = end_line + 1 if end_line < len(lines) else end_line
+        del_end_col = 0 if end_line < len(lines) else len(last_line)
+        edit = FileEdit(
+            file_path=file_path,
+            start_line=start_line,
+            start_col=0,
+            end_line=del_end_line,
+            end_col=del_end_col,
+            replacement="",
+            original_text=orig_text,
+        )
+        return edit, raw_node_text, True
 
     @staticmethod
     def remove_import(
@@ -603,7 +782,7 @@ class SourceCodeTransformer:
     ) -> tuple[str, list[FileEdit]]:
         """Remove an import statement or a specific imported symbol from an import statement."""
         tree = ast.parse(source)
-        node = SourceCodeTransformer.find_import_node_at_line(tree, target_line)
+        node = SourceCodeTransformer.find_import_node_at_line(tree, target_line, symbol=symbol)
         if not node:
             raise SourceTransformationError(
                 f"No import statement found at line {target_line}",
@@ -611,68 +790,13 @@ class SourceCodeTransformer:
                 line=target_line,
             )
 
-        end_line = getattr(node, "end_lineno", node.lineno)
         lines = source.replace("\r\n", "\n").split("\n")
-
-        # Case 1: ImportFrom with multiple symbols, removing only one symbol
-        if symbol and isinstance(node, ast.ImportFrom) and len(node.names) > 1:
-            matching_alias = next((a for a in node.names if a.name == symbol or a.asname == symbol), None)
-            if matching_alias:
-                # Remove just this symbol from the import line
-                remaining_names = [
-                    (f"{a.name} as {a.asname}" if a.asname else a.name)
-                    for a in node.names
-                    if a != matching_alias
-                ]
-                indent = lines[node.lineno - 1][:node.col_offset]
-                mod_str = ("." * (node.level or 0)) + (node.module or "")
-                new_stmt = f"{indent}from {mod_str} import {', '.join(remaining_names)}"
-
-                edit = FileEdit(
-                    file_path=file_path,
-                    start_line=node.lineno,
-                    start_col=0,
-                    end_line=end_line,
-                    end_col=len(lines[end_line - 1]),
-                    replacement=new_stmt,
-                    original_text="\n".join(lines[node.lineno - 1:end_line]),
-                )
-                modified = SourceCodeTransformer.apply_edits(source, [edit])
-                return modified, [edit]
-
-        # Case 2: Entire import statement removal
-        # Check if entire lines can be cleanly removed
-        start_line = node.lineno
-        # If the line after is empty and the line before is empty, clean removal
-        orig_text = "\n".join(lines[start_line - 1:end_line])
-
-        # If the line contains other statements (separated by semicolon), handle column offsets
-        raw_first_line = lines[start_line - 1]
-        if ";" in raw_first_line:
-            edit = FileEdit(
-                file_path=file_path,
-                start_line=start_line,
-                start_col=node.col_offset,
-                end_line=end_line,
-                end_col=getattr(node, "end_col_offset", len(lines[end_line - 1])),
-                replacement="",
-                original_text=orig_text,
-            )
-        else:
-            # Delete full line(s)
-            # If the next line exists and is empty and previous line is empty, avoid double blank line
-            end_col = len(lines[end_line - 1])
-            # If there's a trailing newline, consume it by replacing with empty string
-            edit = FileEdit(
-                file_path=file_path,
-                start_line=start_line,
-                start_col=0,
-                end_line=end_line + 1 if end_line < len(lines) else end_line,
-                end_col=0 if end_line < len(lines) else end_col,
-                replacement="",
-                original_text=orig_text,
-            )
-
+        edit, _, _ = SourceCodeTransformer.build_import_extraction_edit(
+            lines=lines,
+            node=node,
+            file_path=file_path,
+            symbol=symbol,
+        )
         modified = SourceCodeTransformer.apply_edits(source, [edit])
         return modified, [edit]
 
@@ -685,7 +809,7 @@ class SourceCodeTransformer:
     ) -> tuple[str, list[FileEdit]]:
         """Wrap an import statement into an `if TYPE_CHECKING:` guard block."""
         tree = ast.parse(source)
-        node = SourceCodeTransformer.find_import_node_at_line(tree, target_line)
+        node = SourceCodeTransformer.find_import_node_at_line(tree, target_line, symbol=symbol)
         if not node:
             raise SourceTransformationError(
                 f"No import statement found at line {target_line}",
@@ -695,7 +819,6 @@ class SourceCodeTransformer:
 
         lines = source.replace("\r\n", "\n").split("\n")
         end_line = getattr(node, "end_lineno", node.lineno)
-        import_stmt_lines = lines[node.lineno - 1:end_line]
 
         # Check if TYPE_CHECKING and `from __future__ import annotations` are already imported in tree
         has_type_checking_import = False
@@ -717,67 +840,38 @@ class SourceCodeTransformer:
                 if is_tc:
                     existing_type_checking_if = n
 
-        edits: list[FileEdit] = []
+        # 1. Compute removal / split edit for the target import
+        primary_edit, extracted_stmt, is_full_delete = SourceCodeTransformer.build_import_extraction_edit(
+            lines=lines,
+            node=node,
+            file_path=file_path,
+            symbol=symbol,
+        )
+        edits: list[FileEdit] = [primary_edit]
 
-        # 1. Remove the original import (or specific symbol from multi-symbol import)
-        if symbol and isinstance(node, ast.ImportFrom) and len(node.names) > 1:
-            matching_alias = next((a for a in node.names if a.name == symbol or a.asname == symbol), None)
-            if matching_alias:
-                remaining_names = [
-                    (f"{a.name} as {a.asname}" if a.asname else a.name)
-                    for a in node.names
-                    if a != matching_alias
-                ]
-                indent = lines[node.lineno - 1][:node.col_offset]
-                mod_str = ("." * (node.level or 0)) + (node.module or "")
-                new_top_stmt = f"{indent}from {mod_str} import {', '.join(remaining_names)}"
-
-                edits.append(
-                    FileEdit(
-                        file_path=file_path,
-                        start_line=node.lineno,
-                        start_col=0,
-                        end_line=end_line,
-                        end_col=len(lines[end_line - 1]),
-                        replacement=new_top_stmt,
-                        original_text="\n".join(lines[node.lineno - 1:end_line]),
-                    )
-                )
-
-                sym_part = f"{matching_alias.name} as {matching_alias.asname}" if matching_alias.asname else matching_alias.name
-                import_stmt_lines = [f"from {mod_str} import {sym_part}"]
+        # Determine insert position for `from __future__ import annotations` if absent
+        insert_at = 1
+        if not has_future_annotations:
+            body = getattr(tree, "body", [])
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                doc_end = getattr(body[0], "end_lineno", body[0].lineno)
+                insert_at = doc_end + 1
             else:
-                orig_text = "\n".join(import_stmt_lines)
-                edits.append(
-                    FileEdit(
-                        file_path=file_path,
-                        start_line=node.lineno,
-                        start_col=0,
-                        end_line=end_line + 1 if end_line < len(lines) else end_line,
-                        end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
-                        replacement="",
-                        original_text=orig_text,
-                    )
-                )
-        else:
-            orig_text = "\n".join(import_stmt_lines)
-            edits.append(
-                FileEdit(
-                    file_path=file_path,
-                    start_line=node.lineno,
-                    start_col=0,
-                    end_line=end_line + 1 if end_line < len(lines) else end_line,
-                    end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
-                    replacement="",
-                    original_text=orig_text,
-                )
-            )
+                while insert_at <= len(lines) and (
+                    lines[insert_at - 1].startswith("#") or not lines[insert_at - 1].strip()
+                ):
+                    insert_at += 1
 
         # 2. Insert inside existing TYPE_CHECKING block or create a new block
-        indented_import = "\n".join("    " + line.strip() for line in import_stmt_lines)
+        stmt_lines = extracted_stmt.splitlines() or [extracted_stmt]
+        indented_import = "\n".join("    " + ln if ln.strip() else "" for ln in stmt_lines)
 
         if existing_type_checking_if:
-            # Append indented import to the end of the existing IF block body
             last_body_node = existing_type_checking_if.body[-1]
             insert_line = getattr(last_body_node, "end_lineno", last_body_node.lineno)
             edits.append(
@@ -792,13 +886,11 @@ class SourceCodeTransformer:
                 )
             )
         else:
-            # Need a new `if TYPE_CHECKING:` block
             tc_block = ""
             if not has_type_checking_import:
                 tc_block += "from typing import TYPE_CHECKING\n\n"
             tc_block += f"if TYPE_CHECKING:\n{indented_import}\n"
 
-            # Insert after the last top-level import statement in the module
             last_import_line = 1
             for n in tree.body:
                 if isinstance(n, (ast.Import, ast.ImportFrom)):
@@ -806,20 +898,26 @@ class SourceCodeTransformer:
                     if end_l > last_import_line:
                         last_import_line = end_l
 
-            if last_import_line <= end_line and len(edits) == 1 and edits[0].start_line == 1 and edits[0].replacement == "":
-                # Replaced the only/first import at line 1 cleanly without leaving a leading blank line
-                prefix_future = "from __future__ import annotations\n\n" if not has_future_annotations else ""
+            if is_full_delete and last_import_line <= end_line:
+                # Removed the final/only import cleanly: replace that line slot with tc_block directly
+                at_eof = end_line >= len(lines)
+                prefix_future = ""
+                if not has_future_annotations and node.lineno == insert_at:
+                    prefix_future = "from __future__ import annotations\n\n"
+                    has_future_annotations = True
+                elif node.lineno > insert_at:
+                    # Preceding imports/code existed before this deleted line; separate with blank line if needed
+                    prefix_future = "\n"
                 full_block = prefix_future + tc_block
                 edits[0] = FileEdit(
                     file_path=file_path,
-                    start_line=1,
-                    start_col=0,
-                    end_line=end_line + 1 if end_line < len(lines) else end_line,
-                    end_col=0 if end_line < len(lines) else len(lines[end_line - 1]),
-                    replacement=full_block if end_line < len(lines) else full_block.rstrip("\n"),
-                    original_text=edits[0].original_text,
+                    start_line=primary_edit.start_line,
+                    start_col=primary_edit.start_col,
+                    end_line=primary_edit.end_line,
+                    end_col=primary_edit.end_col,
+                    replacement=full_block.rstrip("\n") if at_eof else full_block,
+                    original_text=primary_edit.original_text,
                 )
-                has_future_annotations = True  # Already emitted at top of file
             else:
                 edits.append(
                     FileEdit(
@@ -828,46 +926,54 @@ class SourceCodeTransformer:
                         start_col=len(lines[last_import_line - 1]),
                         end_line=last_import_line,
                         end_col=len(lines[last_import_line - 1]),
-                        replacement="\n\n" + tc_block,
+                        replacement="\n\n" + tc_block.rstrip("\n"),
                         original_text="",
                     )
                 )
 
-        if not has_future_annotations:
-            # Place `from __future__ import annotations` after module docstring / encoding header
-            insert_at = 1
-            body = getattr(tree, "body", [])
-            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
-                doc_end = getattr(body[0], "end_lineno", body[0].lineno)
-                insert_at = doc_end + 1
-            else:
-                while insert_at <= len(lines) and (lines[insert_at - 1].startswith("#") or not lines[insert_at - 1].strip()):
-                    insert_at += 1
-            if insert_at <= len(lines):
-                # Avoid colliding at line 1 if an edit already touches line 1
-                touches_insert = any(e.start_line <= insert_at <= e.end_line for e in edits)
-                if not touches_insert:
-                    edits.append(
-                        FileEdit(
-                            file_path=file_path,
-                            start_line=insert_at,
-                            start_col=0,
-                            end_line=insert_at,
-                            end_col=0,
-                            replacement="from __future__ import annotations\n\n",
-                            original_text="",
-                        )
-                    )
-                elif edits and edits[0].start_line == insert_at and edits[0].start_col == 0 and edits[0].replacement == "":
+        # 3. Ensure `from __future__ import annotations` is injected cleanly when still missing
+        if not has_future_annotations and insert_at <= len(lines):
+            future_prefix = "from __future__ import annotations\n\n"
+            e0 = edits[0]
+            e0_touches_insert = (
+                e0.start_line <= insert_at <= e0.end_line
+                and not (e0.end_line == insert_at and e0.end_col == 0)
+            )
+            if e0_touches_insert and e0.start_line == insert_at and e0.start_col == 0:
+                if is_full_delete:
+                    # Line was fully deleted (e.g., another import exists below or existing TYPE_CHECKING block)
                     edits[0] = FileEdit(
-                        file_path=edits[0].file_path,
-                        start_line=edits[0].start_line,
+                        file_path=e0.file_path,
+                        start_line=e0.start_line,
                         start_col=0,
-                        end_line=edits[0].end_line,
-                        end_col=edits[0].end_col,
+                        end_line=e0.end_line,
+                        end_col=e0.end_col,
                         replacement="from __future__ import annotations\n",
-                        original_text=edits[0].original_text,
+                        original_text=e0.original_text,
                     )
+                else:
+                    # Line was rewritten in place (multi-alias split or leading semicolon cleanup)
+                    edits[0] = FileEdit(
+                        file_path=e0.file_path,
+                        start_line=e0.start_line,
+                        start_col=0,
+                        end_line=e0.end_line,
+                        end_col=e0.end_col,
+                        replacement=future_prefix + e0.replacement,
+                        original_text=e0.original_text,
+                    )
+            else:
+                edits.append(
+                    FileEdit(
+                        file_path=file_path,
+                        start_line=insert_at,
+                        start_col=0,
+                        end_line=insert_at,
+                        end_col=0,
+                        replacement=future_prefix,
+                        original_text="",
+                    )
+                )
 
         modified = SourceCodeTransformer.apply_edits(source, edits)
         return modified, edits
