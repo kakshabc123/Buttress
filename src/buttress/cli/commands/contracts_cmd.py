@@ -168,11 +168,18 @@ def contracts_audit(
         project = Project.open(root=project_root, config=config_path, profile=profile)
         audit_res = project.audit_contracts()
     except Exception as exc:
+        from buttress.cli.errors import get_exit_code_and_title
+        from buttress.domain.exceptions import ButtressError
+
+        if isinstance(exc, ButtressError):
+            exit_code, _ = get_exit_code_and_title(exc)
+        else:
+            exit_code = 5
         if use_json:
             click.echo(json.dumps({"error": str(exc)}, indent=2))
         else:
             err_console.print(f"[bold red]Contract Audit Error:[/bold red] {exc}")
-        sys.exit(1)
+        sys.exit(exit_code)
 
     conflicts = audit_res.get("conflicts", [])
     ineffective = audit_res.get("ineffective", [])

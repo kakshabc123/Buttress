@@ -32,16 +32,8 @@ from buttress.cli.commands.scan_cmd import scan_cmd
 from buttress.cli.commands.show_cmd import show
 from buttress.cli.commands.sync_cmd import sync_cmd
 from buttress.cli.commands.test_cmd import test_cmd
-from buttress.domain.exceptions import (
-    ButtressError,
-    ConfigurationError,
-    ContractEvaluationError,
-    ContractViolationError,
-    GraphError,
-    InfrastructureError,
-    ResolutionError,
-    SourceAnalysisError,
-)
+from buttress.cli.errors import get_exit_code_and_title
+from buttress.domain.exceptions import ButtressError, ConfigurationError
 from buttress.version import __version__
 
 console = Console()
@@ -49,16 +41,7 @@ err_console = Console(stderr=True)
 
 
 def _get_exit_code_and_title(exc: ButtressError) -> tuple[int, str]:
-    if isinstance(exc, ConfigurationError):
-        return 3, "Configuration Error"
-    elif isinstance(exc, ContractViolationError):
-        return 1, "Architectural Violation"
-    elif isinstance(exc, (SourceAnalysisError, ResolutionError, GraphError, ContractEvaluationError)):
-        return 4, "Analysis Error"
-    elif isinstance(exc, InfrastructureError):
-        return 5, "Operational Error"
-    else:
-        return 5, "Operational Error"
+    return get_exit_code_and_title(exc)
 
 
 def _handle_buttress_error(exc: ButtressError, verbose: bool = False) -> None:

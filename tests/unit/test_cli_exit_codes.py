@@ -124,3 +124,38 @@ def test_cli_subprocess_console_script_exit_3(tmp_path: Path):
     assert proc.returncode == 3
     assert "Configuration Error" in proc.stderr or "Configuration Error" in proc.stdout
     assert "Traceback" not in proc.stderr
+
+
+def test_cli_exit_5_operational_failures_cache_clear_and_install_pre_commit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Exit code 5: Operational failures in cache clear and install pre-commit."""
+    cache_dir = tmp_path / ".buttress" / "cache"
+    cache_dir.mkdir(parents=True)
+
+    def fail_rmtree(*args, **kwargs):
+        raise PermissionError("Access denied")
+
+    monkeypatch.setattr("shutil.rmtree", fail_rmtree)
+    runner = CliRunner()
+    res_cache = runner.invoke(cli, ["--root", str(tmp_path), "cache", "clear"])
+    assert res_cache.exit_code == 5
+
+    monkeypatch.setattr(
+        "buttress.cli.commands.install_cmd.install_pre_commit_hook",
+        lambda root, force=False: (False, "Write permission denied"),
+    )
+    res_install = runner.invoke(cli, ["--root", str(tmp_path), "install", "pre-commit"])
+    assert res_install.exit_code == 5
+
+
+def test_cli_contracts_audit_configuration_error_exits_3(tmp_path: Path) -> None:
+    """Exit code 3: contracts audit propagates ConfigurationError (e.g., unknown --profile)."""
+    (tmp_path / "buttress.toml").write_text('source_roots = ["."]\n', encoding="utf-8")
+    runner = CliRunner()
+
+    res_term = runner.invoke(cli, ["--root", str(tmp_path), "--profile", "missing", "contracts", "audit"])
+    assert res_term.exit_code == 3
+
+    res_json = runner.invoke(cli, ["--root", str(tmp_path), "--profile", "missing", "contracts", "audit", "--json"])
+    assert res_json.exit_code == 3

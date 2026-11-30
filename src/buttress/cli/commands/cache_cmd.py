@@ -85,7 +85,7 @@ def cache_clear(ctx: ApplicationContext, clear_all: bool) -> None:
             shutil.rmtree(cache_dir)
         except OSError as exc:
             Console(stderr=True).print(f"\n[bold red]Error:[/bold red] Failed to clear cache at {cache_dir}: {exc}\n")
-            sys.exit(1)
+            sys.exit(5)
         console.print(f"\n[bold green]✓ Successfully cleared cache at {cache_dir}[/bold green]\n")
     else:
         console.print(f"\n[yellow]Cache at {cache_dir} is already clean.[/yellow]\n")

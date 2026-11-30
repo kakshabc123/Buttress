@@ -100,19 +100,7 @@ def mod_cmd(
     interactive: bool,
 ) -> None:
     """Inspect, declare, modify, or delete explicit module boundaries."""
-    config_file = find_config_file(ctx.project_root, ctx.config_path)
-    if not config_file:
-        config_file = ctx.project_root / "buttress.toml"
-        config_file.write_text("", encoding="utf-8")
-
-    config = load_config(config_file)
-    raw_data = load_raw_toml(config_file)
-    is_pyproject = config_file.name == "pyproject.toml"
-    target_dict = raw_data.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw_data
-
-    existing_modules: list[dict[str, Any]] = target_dict.get("modules", [])
-
-    # Normalize action / path keywords:
+    # Normalize action / path keywords before touching configuration files on disk
     is_list_action = list_all or (action_or_path in ("list", "ls"))
     is_delete_action = delete or (action_or_path in ("delete", "remove", "rm"))
 
@@ -122,8 +110,16 @@ def mod_cmd(
     elif action_or_path not in ("list", "ls"):
         target_module = action_or_path
 
-    # 1. Handle list
+    config_file = find_config_file(ctx.project_root, ctx.config_path)
+
+    # 1. Handle read-only list without creating buttress.toml on disk
     if is_list_action or (not target_module and not interactive and not is_delete_action):
+        if not config_file:
+            console.print("[yellow]No module boundaries declared yet.[/yellow]")
+            console.print("[dim]Use 'buttress mod <path>' to declare a new boundary.[/dim]")
+            return
+
+        config = load_config(config_file)
         table = Table(title=f"Declared Module Boundaries ({config_file.name})", header_style="bold cyan")
         table.add_column("Module Path", style="yellow")
         table.add_column("Depends On (Allowed)", style="green")
@@ -149,11 +145,15 @@ def mod_cmd(
         console.print(table)
         return
 
-    # 2. Handle delete
+    # 2. Handle delete without creating an empty config if none exists
     if is_delete_action:
         if not target_module:
             err_console.print("[bold red]Error:[/bold red] Module path required for delete.")
             sys.exit(2)
+        if not config_file:
+            console.print(f"[yellow]Module boundary '{target_module}' was not found in configuration.[/yellow]")
+            return
+        is_pyproject = config_file.name == "pyproject.toml"
         found = [False]
 
         def _modify_delete(raw: dict[str, Any]) -> None:
@@ -182,8 +182,32 @@ def mod_cmd(
         err_console.print("[bold red]Error:[/bold red] Module path is required.")
         sys.exit(2)
 
+    if config_file and config_file.is_file():
+        raw_data = load_raw_toml(config_file)
+        is_pyproject = config_file.name == "pyproject.toml"
+        target_dict = raw_data.get("tool", {}).get("buttress", {}) if is_pyproject else raw_data
+        existing_modules: list[dict[str, Any]] = (
+            target_dict.get("modules", []) if isinstance(target_dict, dict) else []
+        )
+    else:
+        is_pyproject = False
+        existing_modules = []
+
     # Find existing entry
     existing_entry = next((m for m in existing_modules if m.get("path") == target_path), None)
+
+    click_ctx = click.get_current_context(silent=True)
+
+    def _is_cli_provided(param_name: str) -> bool:
+        return bool(
+            click_ctx is not None
+            and click_ctx.get_parameter_source(param_name) == click.core.ParameterSource.COMMANDLINE
+        )
+
+    has_depends = interactive or _is_cli_provided("depends_on") or bool(depends_on)
+    has_cannot = interactive or _is_cli_provided("cannot_depend_on") or bool(cannot_depend_on)
+    has_public = interactive or _is_cli_provided("public_interface") or bool(public_interface)
+    has_domain = interactive or _is_cli_provided("domain") or domain is not None
 
     mod_depends = list(depends_on)
     mod_cannot = list(cannot_depend_on)
@@ -217,41 +241,49 @@ def mod_cmd(
         dom_in = Prompt.ask("Architectural domain (optional)", default=curr_dom)
         mod_domain = dom_in.strip() if dom_in.strip() else None
 
-    # Check for direct conflicts
-    conflict = set(mod_depends).intersection(set(mod_cannot))
+    # Build entry dictionary, preserving unpassed fields from existing configuration
+    new_entry: dict[str, Any] = dict(existing_entry) if existing_entry else {}
+    new_entry["path"] = target_path
+
+    if has_depends:
+        if mod_depends:
+            new_entry["depends_on"] = sorted(mod_depends)
+        else:
+            new_entry.pop("depends_on", None)
+    if has_cannot:
+        if mod_cannot:
+            new_entry["cannot_depend_on"] = sorted(mod_cannot)
+        else:
+            new_entry.pop("cannot_depend_on", None)
+    if mod_utility is not None:
+        if mod_utility:
+            new_entry["is_utility"] = True
+        else:
+            new_entry.pop("is_utility", None)
+    if has_public:
+        if mod_public:
+            new_entry["public_interface"] = sorted(mod_public)
+        else:
+            new_entry.pop("public_interface", None)
+    if mod_exclusive is not None:
+        new_entry["exclusive_interface"] = mod_exclusive
+    if has_domain:
+        if mod_domain and mod_domain.strip():
+            new_entry["domain"] = mod_domain.strip()
+        else:
+            new_entry.pop("domain", None)
+
+    # Check for direct conflicts against effective merged dependencies
+    conflict = set(new_entry.get("depends_on", [])).intersection(set(new_entry.get("cannot_depend_on", [])))
     if conflict:
         err_console.print(
             f"[bold red]Configuration Conflict:[/bold red] Dependencies {conflict} cannot be in both 'depends_on' and 'cannot_depend_on'."
         )
         sys.exit(1)
 
-    # Build entry dictionary, preserving unpassed fields from existing configuration
-    new_entry: dict[str, Any] = dict(existing_entry) if existing_entry else {}
-    new_entry["path"] = target_path
-    if mod_depends:
-        new_entry["depends_on"] = sorted(mod_depends)
-    elif depends_on:
-        new_entry["depends_on"] = []
-    else:
-        new_entry.pop("depends_on", None)
-    if mod_cannot:
-        new_entry["cannot_depend_on"] = sorted(mod_cannot)
-    else:
-        new_entry.pop("cannot_depend_on", None)
-    if mod_utility:
-        new_entry["is_utility"] = True
-    else:
-        new_entry.pop("is_utility", None)
-    if mod_public:
-        new_entry["public_interface"] = sorted(mod_public)
-    else:
-        new_entry.pop("public_interface", None)
-    if mod_exclusive is not None:
-        new_entry["exclusive_interface"] = mod_exclusive
-    if mod_domain:
-        new_entry["domain"] = mod_domain
-    else:
-        new_entry.pop("domain", None)
+    if not config_file:
+        config_file = ctx.project_root / "buttress.toml"
+        config_file.write_text("", encoding="utf-8")
 
     def _modify_add(raw: dict[str, Any]) -> None:
         t_dict = raw.setdefault("tool", {}).setdefault("buttress", {}) if is_pyproject else raw

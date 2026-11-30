@@ -38,5 +38,5 @@ def install_pre_commit_cmd(ctx: ApplicationContext, force: bool) -> None:
             console.print(f"[yellow]Notice:[/yellow] {msg}")
         else:
             err_console.print(f"[bold red]Installation Error:[/bold red] {msg}")
-            raise click.Abort()
+            raise click.exceptions.Exit(5)
 

@@ -312,6 +312,56 @@ class TestCliCommands:
         assert "conflicts" in audit_data
         assert "healthy" in audit_data
 
+    def test_mod_list_does_not_create_config_and_mod_preserves_unpassed_fields(
+        self, cli_runner: CliRunner, tmp_path: Path
+    ) -> None:
+        # 1. `buttress mod list` in a fresh directory must remain read-only
+        empty_dir = tmp_path / "empty_proj"
+        empty_dir.mkdir()
+        res_empty = cli_runner.invoke(cli, ["mod", "list", "--root", str(empty_dir)])
+        assert res_empty.exit_code == 0
+        assert not (empty_dir / "buttress.toml").exists()
+
+        # 2. Updating a single option preserves existing depends_on, cannot_depend_on, is_utility, public_interface, domain
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["."]\n\n'
+            '[[modules]]\n'
+            'path = "pkg.service"\n'
+            'depends_on = ["pkg.core"]\n'
+            'cannot_depend_on = ["pkg.legacy"]\n'
+            'is_utility = true\n'
+            'public_interface = ["ServiceAPI"]\n'
+            'exclusive_interface = true\n'
+            'domain = "billing"\n',
+            encoding="utf-8",
+        )
+
+        # Pass only --domain; all other configured fields must survive intact
+        res_edit = cli_runner.invoke(
+            cli,
+            ["mod", "pkg.service", "--domain", "payments", "--root", str(tmp_path)],
+        )
+        assert res_edit.exit_code == 0
+
+        from buttress.configuration.loader import load_config
+
+        loaded = load_config(cfg)
+        mod = next(m for m in loaded.modules if m.path == "pkg.service")
+        assert mod.depends_on == ["pkg.core"]
+        assert mod.cannot_depend_on == ["pkg.legacy"]
+        assert mod.is_utility is True
+        assert mod.public_interface == ["ServiceAPI"]
+        assert mod.exclusive_interface is True
+        assert mod.domain == "payments"
+
+        # Passing conflicting --cannot-depend-on against preserved depends_on must fail
+        res_conflict = cli_runner.invoke(
+            cli,
+            ["mod", "pkg.service", "--cannot-depend-on", "pkg.core", "--root", str(tmp_path)],
+        )
+        assert res_conflict.exit_code == 1
+
 
 
 
