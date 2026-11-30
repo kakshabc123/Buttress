@@ -301,3 +301,74 @@ def test_api_dependency_path_and_module_in_cycle(tmp_path: Path) -> None:
     )
     assert mod_resp is not None and mod_resp.status_code == 200
     assert json.loads(mod_resp.body.decode("utf-8"))["in_cycle"] is True
+
+
+def test_audit_contracts_surfaces_evaluation_errors_and_avoids_false_healthy_or_stale(
+    tmp_path: Path,
+) -> None:
+    """Contract evaluate() crashes must mark healthy=False, report errors, and avoid false stale suppressions."""
+    from click.testing import CliRunner
+
+    from buttress.cli.entrypoint import cli
+
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "bad.py").write_text("", encoding="utf-8")
+    (pkg / "app.py").write_text(
+        "import pkg.bad  # buttress: ignore[NoBad]\n"
+        "import os  # buttress: ignore[ExplodingCustom]\n"
+        "import sys  # buttress: ignore[NoBad]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "broken_plugin.py").write_text(
+        "from buttress.contracts.base import ContractBase\n"
+        "class ExplodingCustomContract(ContractBase):\n"
+        "    contract_type = 'broken_custom'\n"
+        "    def evaluate(self, graph, context=None):\n"
+        "        raise RuntimeError('Contract evaluation crashed!')\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "buttress.toml").write_text(
+        'source_roots = ["."]\n'
+        'plugins = ["broken_plugin.py"]\n\n'
+        '[[contracts]]\n'
+        'name = "NoBad"\n'
+        'type = "forbidden"\n'
+        'source_modules = ["pkg.app"]\n'
+        'forbidden_modules = ["pkg.bad"]\n\n'
+        '[[contracts]]\n'
+        'name = "ExplodingCustom"\n'
+        'type = "broken_custom"\n',
+        encoding="utf-8",
+    )
+
+    proj = Project.open(root=tmp_path)
+    audit = proj.audit_contracts()
+    assert audit["healthy"] is False
+    assert len(audit["evaluation_errors"]) == 1
+    assert audit["evaluation_errors"][0]["contract"] == "ExplodingCustom"
+    assert "Contract evaluation crashed!" in audit["evaluation_errors"][0]["error"]
+    # Suppression targeting the crashed contract must not be flagged stale, whereas unmatched NoBad ignore IS stale
+    stale_rules = [s["rule_name"] for s in audit["stale_suppressions"]]
+    assert "ExplodingCustom" not in stale_rules
+    assert stale_rules == ["NoBad"]
+
+    # CLI contracts audit (terminal + JSON) must exit 4 and surface evaluation errors
+    runner = CliRunner()
+    res_cli = runner.invoke(cli, ["--root", str(tmp_path), "contracts", "audit"])
+    assert res_cli.exit_code == 4
+    assert "Contract Evaluation Errors" in res_cli.output
+
+    res_json = runner.invoke(cli, ["--root", str(tmp_path), "contracts", "audit", "--json"])
+    assert res_json.exit_code == 4
+    parsed_json = json.loads(res_json.output)
+    assert parsed_json["healthy"] is False
+    assert len(parsed_json["evaluation_errors"]) == 1
+
+    # Even without any inline suppressions, evaluate() crashes still fail audit_contracts()
+    (pkg / "app.py").write_text("import os\n", encoding="utf-8")
+    proj_no_supp = Project.open(root=tmp_path)
+    audit_no_supp = proj_no_supp.audit_contracts()
+    assert audit_no_supp["healthy"] is False
+    assert len(audit_no_supp["evaluation_errors"]) == 1

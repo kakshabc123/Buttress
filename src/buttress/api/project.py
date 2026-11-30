@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from pathlib import Path
@@ -32,6 +33,8 @@ from buttress.remediation.models import (
     VerificationResult,
 )
 from buttress.remediation.service import RemediationService
+
+logger = logging.getLogger(__name__)
 
 
 class Project:
@@ -549,20 +552,37 @@ class Project:
         conflicts = self._contract_service.check_conflicts(contracts, module_policies=policies)
         ineffective = self._contract_service.check_ineffective_contracts(contracts, known_modules=known_modules)
 
-        # Audit inline suppressions against evaluated findings
+        # Evaluate configured contracts to capture runtime failures and detect stale inline suppressions
+        raw_findings: list[Finding] = []
+        evaluation_errors: list[dict[str, str]] = []
+        failed_rule_identifiers: set[str] = set()
+        for c in contracts:
+            try:
+                raw_findings.extend(c.evaluate(self._cached_scan.graph).findings)
+            except Exception as exc:
+                c_name = getattr(c, "name", c.__class__.__name__)
+                c_type = str(getattr(c, "contract_type", "") or "")
+                logger.warning("Contract evaluation failed during audit for '%s' (%s): %s", c_name, c_type, exc)
+                evaluation_errors.append({
+                    "contract": str(c_name),
+                    "contract_type": c_type,
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                if c_name:
+                    failed_rule_identifiers.add(str(c_name))
+                if c_type:
+                    failed_rule_identifiers.add(c_type)
+
         stale_suppressions: list[dict[str, Any]] = []
         if self._cached_scan.suppressions:
             from buttress.domain.suppression import SuppressionManager
 
             supp_mgr = SuppressionManager(list(self._cached_scan.suppressions))
-            raw_findings: list[Finding] = []
-            for c in contracts:
-                try:
-                    raw_findings.extend(c.evaluate(self._cached_scan.graph).findings)
-                except Exception:
-                    pass
             supp_mgr.filter_findings(raw_findings)
             for s in supp_mgr.get_unmatched_suppressions():
+                # Avoid misclassifying active suppressions as stale when their target contract failed to evaluate
+                if evaluation_errors and (not s.rule_name or s.rule_name in failed_rule_identifiers):
+                    continue
                 stale_suppressions.append({
                     "source_module": s.source_module,
                     "rule_name": s.rule_name,
@@ -576,8 +596,14 @@ class Project:
             "conflicts": conflicts,
             "ineffective": ineffective,
             "stale_suppressions": stale_suppressions,
+            "evaluation_errors": evaluation_errors,
             "total_contracts": len(contracts),
-            "healthy": len(conflicts) == 0 and len(ineffective) == 0 and len(stale_suppressions) == 0,
+            "healthy": (
+                len(conflicts) == 0
+                and len(ineffective) == 0
+                and len(stale_suppressions) == 0
+                and len(evaluation_errors) == 0
+            ),
         }
 
     def check_external_dependencies(

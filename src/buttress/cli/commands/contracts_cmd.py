@@ -184,9 +184,12 @@ def contracts_audit(
     conflicts = audit_res.get("conflicts", [])
     ineffective = audit_res.get("ineffective", [])
     stale_suppressions = audit_res.get("stale_suppressions", [])
+    evaluation_errors = audit_res.get("evaluation_errors", [])
 
     if use_json:
         click.echo(json.dumps(audit_res, indent=2))
+        if evaluation_errors:
+            sys.exit(4)
         if conflicts or (strict and (ineffective or stale_suppressions)):
             sys.exit(1)
         return
@@ -197,10 +200,16 @@ def contracts_audit(
     console.print(f"[bold cyan]Auditing {total} architectural contract(s)...[/bold cyan]")
     console.print()
 
-    if not conflicts and not ineffective and not stale_suppressions:
+    if not conflicts and not ineffective and not stale_suppressions and not evaluation_errors:
         console.print("[bold green]✓ All contracts are healthy and consistent. No conflicts, ineffectiveness, or stale suppressions detected.[/bold green]")
         console.print()
         return
+
+    if evaluation_errors:
+        console.print(f"[bold red]Contract Evaluation Errors ({len(evaluation_errors)}):[/bold red]")
+        for err in evaluation_errors:
+            console.print(f"  [red]•[/red] {err.get('contract', '<unknown>')}: {err.get('error', '')}")
+        console.print()
 
     if conflicts:
         console.print(f"[bold red]Conflicts & Contradictions ({len(conflicts)}):[/bold red]")
@@ -221,6 +230,8 @@ def contracts_audit(
             console.print(f"  [yellow]•[/yellow] {supp.get('rule_name', 'ignore')} at {loc}")
         console.print()
 
+    if evaluation_errors:
+        sys.exit(4)
     if conflicts or (strict and (ineffective or stale_suppressions)):
         sys.exit(1)
 
