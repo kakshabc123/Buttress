@@ -7,6 +7,7 @@ closed layers (adjacent-only traversal), and multi-dimensional orthogonal layer 
 
 from __future__ import annotations
 
+import fnmatch
 import time
 from typing import Any, Dict, List, Optional, Sequence, Set, Union
 
@@ -169,6 +170,8 @@ class LayersContract(BaseContract):
         start_time = time.time()
         findings: list[Finding] = []
         all_nodes = set(graph.nodes)
+        for rule in self.ignore_rules:
+            rule.matched = False
 
         # 1. Evaluate multi-dimensional planes if defined
         if self.dimension_defs:
@@ -198,6 +201,78 @@ class LayersContract(BaseContract):
             findings=tuple(findings),
             execution_time_seconds=elapsed,
         )
+
+    @staticmethod
+    def _is_exhaustive_ignored(full_name: str, rel_name: str, ignores: Set[str]) -> bool:
+        """Check whether a module or container-relative path matches any exhaustive_ignores entry."""
+        for ig in ignores:
+            if rel_name == ig or full_name == ig:
+                return True
+            if rel_name.startswith(f"{ig}.") or full_name.startswith(f"{ig}."):
+                return True
+            if "*" in ig and (fnmatch.fnmatch(rel_name, ig) or fnmatch.fnmatch(full_name, ig)):
+                return True
+        return False
+
+    def _collect_exhaustive_findings(
+        self,
+        *,
+        container: str,
+        all_nodes: Set[str],
+        assigned_nodes: Dict[str, int],
+        exhaustive_ignores: Set[str],
+        graph: DependencyGraph,
+        findings: List[Finding],
+        dimension_name: Optional[str] = None,
+    ) -> None:
+        """Report unassigned modules within scope without collapsing distinct subtrees onto shared ancestors."""
+        scope_nodes = {n for n in all_nodes if n.startswith(f"{container}.")} if container else all_nodes
+        unassigned_roots: list[str] = []
+
+        for c_node in sorted(scope_nodes):
+            if c_node in assigned_nodes:
+                continue
+            # Structural parent namespaces of assigned layer modules (e.g. 'myapp' for 'myapp.api') are not unassigned leaves
+            if any(assigned.startswith(f"{c_node}.") for assigned in assigned_nodes):
+                continue
+
+            rel = c_node[len(container) + 1 :] if container else c_node
+            if self._is_exhaustive_ignored(c_node, rel, exhaustive_ignores):
+                continue
+            if any(c_node.startswith(f"{root}.") for root in unassigned_roots):
+                continue
+            unassigned_roots.append(c_node)
+
+            loc = graph.get_module_location(c_node)
+            fp = compute_finding_fingerprint(
+                rule_name=self.name,
+                contract_type=self.contract_type,
+                source_module=c_node,
+                relative_file_path=loc.file_path.as_posix() if loc else None,
+            )
+            scope_desc = f" in container '{container}'" if container else ""
+            if dimension_name:
+                finding_id = f"unassigned_layer_{dimension_name}_{c_node}"
+                message = f"Exhaustive layer breach in dimension '{dimension_name}': module '{c_node}' does not belong to any configured layer{scope_desc}."
+                guidance = f"Assign the module to a layer in dimension '{dimension_name}' or add it to exhaustive_ignores."
+            else:
+                finding_id = f"unassigned_layer_{c_node}"
+                message = f"Exhaustive layer breach: module '{c_node}' does not belong to any configured layer{scope_desc}."
+                guidance = "Assign the module to a layer or add it to exhaustive_ignores."
+
+            findings.append(
+                Finding(
+                    id=finding_id,
+                    rule_name=self.name,
+                    contract_type=self.contract_type,
+                    severity=self.severity,
+                    message=message,
+                    location=loc,
+                    import_chain=(c_node,),
+                    guidance=guidance,
+                    fingerprint=fp,
+                )
+            )
 
     def _evaluate_dimension(
         self,
@@ -240,44 +315,15 @@ class LayersContract(BaseContract):
 
             # Check exhaustive coverage within this container
             if dim.exhaustive:
-                scope_nodes = {n for n in all_nodes if n.startswith(f"{container}.")} if container else all_nodes
-                seen_unassigned: set[str] = set()
-                for c_node in sorted(scope_nodes):
-                    rel = c_node[len(container) + 1 :] if container else c_node
-                    top_submod = rel.split(".")[0]
-                    full_submod = f"{container}.{top_submod}" if container else top_submod
-
-                    if full_submod in seen_unassigned:
-                        continue
-                    seen_unassigned.add(full_submod)
-
-                    if (
-                        c_node not in node_to_idx
-                        and full_submod not in node_to_idx
-                        and top_submod not in dim.exhaustive_ignores
-                        and full_submod not in dim.exhaustive_ignores
-                    ):
-                        loc = graph.get_module_location(full_submod) or graph.get_module_location(c_node)
-                        fp = compute_finding_fingerprint(
-                            rule_name=self.name,
-                            contract_type=self.contract_type,
-                            source_module=full_submod,
-                            relative_file_path=loc.file_path.as_posix() if loc else None,
-                        )
-                        scope_desc = f" in container '{container}'" if container else ""
-                        findings.append(
-                            Finding(
-                                id=f"unassigned_layer_{dim.name}_{full_submod}",
-                                rule_name=self.name,
-                                contract_type=self.contract_type,
-                                severity=self.severity,
-                                message=f"Exhaustive layer breach in dimension '{dim.name}': module '{full_submod}' does not belong to any configured layer{scope_desc}.",
-                                location=loc,
-                                import_chain=(full_submod,),
-                                guidance=f"Assign the module to a layer in dimension '{dim.name}' or add it to exhaustive_ignores.",
-                                fingerprint=fp,
-                            )
-                        )
+                self._collect_exhaustive_findings(
+                    container=container,
+                    all_nodes=all_nodes,
+                    assigned_nodes=node_to_idx,
+                    exhaustive_ignores=dim.exhaustive_ignores,
+                    graph=graph,
+                    findings=findings,
+                    dimension_name=dim.name,
+                )
 
         # Evaluate dependency directions between layers in this dimension across all mapped modules
         for src_node, src_idx in node_to_idx.items():
@@ -396,44 +442,14 @@ class LayersContract(BaseContract):
 
             # Check exhaustive coverage within container
             if self.exhaustive:
-                scope_nodes = {n for n in all_nodes if n.startswith(f"{container}.")} if container else all_nodes
-                seen_unassigned: set[str] = set()
-                for c_node in sorted(scope_nodes):
-                    rel = c_node[len(container) + 1 :] if container else c_node
-                    top_submod = rel.split(".")[0]
-                    full_submod = f"{container}.{top_submod}" if container else top_submod
-
-                    if full_submod in seen_unassigned:
-                        continue
-                    seen_unassigned.add(full_submod)
-
-                    if (
-                        c_node not in node_to_layer_index
-                        and full_submod not in node_to_layer_index
-                        and top_submod not in self.exhaustive_ignores
-                        and full_submod not in self.exhaustive_ignores
-                    ):
-                        loc = graph.get_module_location(full_submod) or graph.get_module_location(c_node)
-                        fp = compute_finding_fingerprint(
-                            rule_name=self.name,
-                            contract_type=self.contract_type,
-                            source_module=full_submod,
-                            relative_file_path=loc.file_path.as_posix() if loc else None,
-                        )
-                        scope_desc = f" in container '{container}'" if container else ""
-                        findings.append(
-                            Finding(
-                                id=f"unassigned_layer_{full_submod}",
-                                rule_name=self.name,
-                                contract_type=self.contract_type,
-                                severity=self.severity,
-                                message=f"Exhaustive layer breach: module '{full_submod}' does not belong to any configured layer{scope_desc}.",
-                                location=loc,
-                                import_chain=(full_submod,),
-                                guidance="Assign the module to a layer or add it to exhaustive_ignores.",
-                                fingerprint=fp,
-                            )
-                        )
+                self._collect_exhaustive_findings(
+                    container=container,
+                    all_nodes=all_nodes,
+                    assigned_nodes=node_to_layer_index,
+                    exhaustive_ignores=self.exhaustive_ignores,
+                    graph=graph,
+                    findings=findings,
+                )
 
             # Evaluate dependency directions between layers
             for src_node, src_idx in node_to_layer_index.items():

@@ -9,6 +9,7 @@ from typing import Any, Optional, Sequence
 from buttress.domain.contract import BaseContract as BaseContract
 from buttress.domain.contract import ContractResult as ContractResult
 from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
+from buttress.domain.graph import DependencyEdge, DependencyGraph
 from buttress.domain.module import SourceLocation
 
 __all__ = [
@@ -18,6 +19,7 @@ __all__ = [
     "IgnoreRule",
     "create_unmatched_ignore_findings",
     "expand_module_patterns",
+    "filter_ignored_edges",
 ]
 
 
@@ -92,6 +94,39 @@ def expand_module_patterns(
                     matched.add(node)
 
     return matched
+
+
+def filter_ignored_edges(
+    graph: DependencyGraph,
+    ignore_rules: Sequence[IgnoreRule],
+) -> DependencyGraph:
+    """Return a graph copy omitting edges matched by ignore_rules, recording matches on all rules."""
+    if not ignore_rules:
+        return graph
+
+    kept_edges: dict[str, dict[str, DependencyEdge]] = {}
+    for src in sorted(graph.nodes):
+        targets_kept: dict[str, DependencyEdge] = {}
+        for tgt in sorted(graph.direct_dependencies(src)):
+            matched = False
+            for rule in ignore_rules:
+                if rule.matches_edge(src, tgt):
+                    matched = True
+            if matched:
+                continue
+            edge = graph.get_edge(src, tgt)
+            if edge is not None:
+                targets_kept[tgt] = edge
+        if targets_kept:
+            kept_edges[src] = targets_kept
+
+    module_paths = {}
+    for node in graph.nodes:
+        loc = graph.get_module_location(node)
+        if loc is not None:
+            module_paths[node] = loc.file_path
+
+    return DependencyGraph(nodes=set(graph.nodes), edges=kept_edges, module_paths=module_paths)
 
 
 def create_unmatched_ignore_findings(

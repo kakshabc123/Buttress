@@ -180,6 +180,69 @@ class TestIndependenceContract:
         assert not res.passed
         assert "Independence breach" in res.findings[0].message
 
+    def test_ignored_direct_edge_does_not_mask_unignored_alternate_paths(self) -> None:
+        """Issue #17: ignore_imports must omit matching edges before finding shortest paths."""
+        from buttress.contracts.declarative import DeclarativeContract
+
+        loc = SourceLocation(Path("src.py"), 1, 0)
+        stmts = [
+            ImportStatement("app.ui", "app.db", loc, ImportKind.DIRECT),
+            ImportStatement("app.ui", "app.services", loc, ImportKind.DIRECT),
+            ImportStatement("app.services", "app.db", loc, ImportKind.DIRECT),
+        ]
+        graph = DependencyGraph.from_import_statements(stmts)
+
+        # 1. ForbiddenContract (allow_indirect=False): ignoring direct edge must expose app.ui -> app.services -> app.db
+        forbidden = ForbiddenContract(
+            name="NoUiToDb",
+            source_modules=["app.ui"],
+            forbidden_modules=["app.db"],
+            ignore_imports=["app.ui -> app.db"],
+        )
+        res_f = forbidden.evaluate(graph)
+        assert not res_f.passed
+        err_f = [f for f in res_f.findings if f.id.startswith("forbidden_")]
+        assert len(err_f) == 1
+        assert err_f[0].import_chain == ("app.ui", "app.services", "app.db")
+
+        # When BOTH direct and alternate hop are ignored, contract passes cleanly without unmatched-ignore warnings
+        forbidden_all_ignored = ForbiddenContract(
+            name="NoUiToDbIgnoredAll",
+            source_modules=["app.ui"],
+            forbidden_modules=["app.db"],
+            ignore_imports=["app.ui -> app.db", "app.services -> app.db"],
+        )
+        res_f_ok = forbidden_all_ignored.evaluate(graph)
+        assert res_f_ok.passed
+        assert res_f_ok.findings == ()
+
+        # 2. IndependenceContract: ignoring app.ui -> app.db must still report alternate chain via app.services
+        indep = IndependenceContract(
+            name="UiDbIndep",
+            modules=["app.ui", "app.db"],
+            ignore_imports=["app.ui -> app.db"],
+        )
+        res_i = indep.evaluate(graph)
+        assert not res_i.passed
+        err_i = [f for f in res_i.findings if f.id.startswith("independence_")]
+        assert len(err_i) == 1
+        assert err_i[0].import_chain == ("app.ui", "app.services", "app.db")
+
+        # 3. DeclarativeContract (forbidden_dependencies, allow_indirect=False): must still report alternate chain
+        decl = DeclarativeContract(
+            name="DeclNoUiToDb",
+            capability="forbidden_dependencies",
+            source_modules=["app.ui"],
+            forbidden_modules=["app.db"],
+            allow_indirect=False,
+            ignore_imports=["app.ui -> app.db"],
+        )
+        res_d = decl.evaluate(graph)
+        assert not res_d.passed
+        err_d = [f for f in res_d.findings if f.id.startswith("forbidden_")]
+        assert len(err_d) == 1
+        assert err_d[0].import_chain == ("app.ui", "app.services", "app.db")
+
 
 class TestAcyclicSiblingsContract:
     def test_acyclic_siblings_cycle_detected(self) -> None:

@@ -147,3 +147,68 @@ class TestLayersMultidimensionalAndClosed:
 
         assert result.passed
         assert len(result.findings) == 0
+
+    def test_exhaustive_multilevel_layers_without_containers(self) -> None:
+        """Issue #17: multi-level layers without containers must not collapse onto shared root or hide rogue modules."""
+        stmts = [
+            _make_stmt("myapp.api", "myapp.domain"),
+            _make_stmt("myapp.rogue.sub", "myapp.domain"),
+        ]
+        graph = DependencyGraph.from_import_statements(
+            stmts,
+            extra_nodes={"myapp", "myapp.rogue", "myapp.scripts", "myapp.scripts.cli"},
+        )
+
+        contract = LayersContract(
+            "MultiLevelNoContainer",
+            layers=["myapp.api", "myapp.domain"],
+            exhaustive=True,
+            exhaustive_ignores=["myapp.scripts"],
+        )
+        res = contract.evaluate(graph)
+        assert not res.passed
+        unassigned = [f for f in res.findings if "Exhaustive layer breach" in f.message]
+        assert [f.id for f in unassigned] == ["unassigned_layer_myapp.rogue"]
+
+    def test_exhaustive_multilevel_layers_in_container_and_dimensions(self) -> None:
+        """Issue #17: multi-level layers inside a container (1D and dimensions) flag all distinct rogue modules."""
+        stmts = [
+            _make_stmt("myapp.core.api", "myapp.core.domain"),
+            _make_stmt("myapp.core.rogue", "myapp.core.domain"),
+            _make_stmt("myapp.extra", "myapp.core.domain"),
+        ]
+        graph = DependencyGraph.from_import_statements(
+            stmts,
+            extra_nodes={"myapp", "myapp.core", "myapp.core.helpers", "myapp.core.helpers.util"},
+        )
+
+        contract_1d = LayersContract(
+            "MultiLevelContainer1D",
+            containers=["myapp"],
+            layers=["core.api", "core.domain"],
+            exhaustive=True,
+            exhaustive_ignores=["core.helpers"],
+        )
+        res_1d = contract_1d.evaluate(graph)
+        assert not res_1d.passed
+        ids_1d = sorted(f.id for f in res_1d.findings if "Exhaustive layer breach" in f.message)
+        assert ids_1d == ["unassigned_layer_myapp.core.rogue", "unassigned_layer_myapp.extra"]
+
+        contract_nd = LayersContract(
+            "MultiLevelContainerND",
+            dimensions={
+                "core_tier": {
+                    "containers": ["myapp"],
+                    "layers": ["core.api", "core.domain"],
+                    "exhaustive": True,
+                    "exhaustive_ignores": ["core.helpers"],
+                }
+            },
+        )
+        res_nd = contract_nd.evaluate(graph)
+        assert not res_nd.passed
+        ids_nd = sorted(f.id for f in res_nd.findings if "Exhaustive layer breach" in f.message)
+        assert ids_nd == [
+            "unassigned_layer_core_tier_myapp.core.rogue",
+            "unassigned_layer_core_tier_myapp.extra",
+        ]

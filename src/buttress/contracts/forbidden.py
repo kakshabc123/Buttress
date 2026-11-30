@@ -12,6 +12,7 @@ from buttress.contracts.base import (
     IgnoreRule,
     create_unmatched_ignore_findings,
     expand_module_patterns,
+    filter_ignored_edges,
 )
 from buttress.domain.contract import BaseContract, ContractResult
 from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
@@ -56,9 +57,12 @@ class ForbiddenContract(BaseContract):
         start_time = time.time()
         findings: list[Finding] = []
         all_nodes = set(graph.nodes)
+        for rule in self.ignore_rules:
+            rule.matched = False
 
         sources = expand_module_patterns(self.source_modules, all_nodes, as_packages=self.as_packages)
         forbidden_targets = expand_module_patterns(self.forbidden_modules, all_nodes, as_packages=self.as_packages)
+        search_graph = graph if self.allow_indirect else filter_ignored_edges(graph, self.ignore_rules)
 
         for src in sorted(sources):
             if self.allow_indirect:
@@ -95,20 +99,12 @@ class ForbiddenContract(BaseContract):
             else:
                 # Both direct and indirect dependencies are prohibited
                 targets_set = set(forbidden_targets) - {src}
-                chains_map = graph.find_shortest_chains_to_targets(src, targets_set)
+                chains_map = search_graph.find_shortest_chains_to_targets(src, targets_set)
                 for tgt in sorted(chains_map.keys()):
                     chain = chains_map[tgt]
-                    # Check if any edge in the chain is ignored
-                    is_ignored = False
-                    for i in range(len(chain) - 1):
-                        if any(rule.matches_edge(chain[i], chain[i + 1]) for rule in self.ignore_rules):
-                            is_ignored = True
-                            break
-                    if is_ignored:
-                        continue
 
                     # Extract location of the first import in the chain
-                    first_edge = graph.get_edge(chain[0], chain[1])
+                    first_edge = search_graph.get_edge(chain[0], chain[1])
                     loc = first_edge.sites[0].location if first_edge and first_edge.sites else None
                     chain_str = " -> ".join(chain)
                     fp = compute_finding_fingerprint(

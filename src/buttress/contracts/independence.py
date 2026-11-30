@@ -12,6 +12,7 @@ from buttress.contracts.base import (
     IgnoreRule,
     create_unmatched_ignore_findings,
     expand_module_patterns,
+    filter_ignored_edges,
 )
 from buttress.domain.contract import BaseContract, ContractResult
 from buttress.domain.finding import Finding, Severity, compute_finding_fingerprint
@@ -50,12 +51,15 @@ class IndependenceContract(BaseContract):
         start_time = time.time()
         findings: list[Finding] = []
         all_nodes = set(graph.nodes)
+        for rule in self.ignore_rules:
+            rule.matched = False
 
         # Expand each module group
         module_groups: list[set[str]] = [
             expand_module_patterns([mod], all_nodes)
             for mod in self.modules
         ]
+        search_graph = filter_ignored_edges(graph, self.ignore_rules)
 
         # For every pair of distinct module groups
         for i in range(len(module_groups)):
@@ -67,19 +71,11 @@ class IndependenceContract(BaseContract):
 
                 for mod_a in sorted(group_a):
                     targets_set = set(group_b) - {mod_a}
-                    chains_map = graph.find_shortest_chains_to_targets(mod_a, targets_set)
+                    chains_map = search_graph.find_shortest_chains_to_targets(mod_a, targets_set)
                     for mod_b in sorted(chains_map.keys()):
                         chain = chains_map[mod_b]
-                        # Check if ignored
-                        is_ignored = False
-                        for k in range(len(chain) - 1):
-                            if any(rule.matches_edge(chain[k], chain[k + 1]) for rule in self.ignore_rules):
-                                is_ignored = True
-                                break
-                        if is_ignored:
-                            continue
 
-                        first_edge = graph.get_edge(chain[0], chain[1])
+                        first_edge = search_graph.get_edge(chain[0], chain[1])
                         loc = first_edge.sites[0].location if first_edge and first_edge.sites else None
                         chain_str = " -> ".join(chain)
                         fp = compute_finding_fingerprint(
