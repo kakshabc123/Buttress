@@ -291,3 +291,163 @@ mod2 = importlib.import_module(name="pkg.sub.target")
         assert "pkg.kw_target" in dynamic_targets
         assert "pkg.sub.target" in dynamic_targets
 
+    def test_try_except_conditional_import_classification_and_depth_restoration(self, tmp_path: Path) -> None:
+        """Verify conditional classification across try/except clauses, non-import handlers, and nested scopes."""
+        from buttress.analysis.extractor import ImportExtractorVisitor
+
+        code = """
+import top_before
+
+try:
+    import try_body_opt
+except ImportError:
+    import except_imp_fallback
+except ModuleNotFoundError:
+    import except_mod_fallback
+else:
+    import try_else_opt
+finally:
+    import try_finally_opt
+
+try:
+    import non_import_try_body
+except ValueError:
+    import non_import_handler_dep
+else:
+    import non_import_else_dep
+finally:
+    import non_import_finally_dep
+
+if sys.version_info >= (3, 10):
+    try:
+        import nested_env_try_dep
+    except ImportError:
+        import nested_env_fallback
+import after_env_guard
+
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    try:
+        import tc_try_dep
+    except ImportError:
+        import tc_fallback_dep
+
+import top_after
+"""
+        py_file = tmp_path / "try_variants.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        imports, _ = extract_source_imports(code, py_file, "pkg.try_variants")
+        by_target = {imp.target_module: imp for imp in imports}
+
+        assert by_target["top_before"].is_conditional is False
+        assert by_target["try_body_opt"].is_conditional is True
+        assert by_target["except_imp_fallback"].is_conditional is True
+        assert by_target["except_mod_fallback"].is_conditional is True
+        assert by_target["try_else_opt"].is_conditional is True
+        assert by_target["try_finally_opt"].is_conditional is True
+
+        assert by_target["non_import_try_body"].is_conditional is False
+        assert by_target["non_import_handler_dep"].is_conditional is False
+        assert by_target["non_import_else_dep"].is_conditional is False
+        assert by_target["non_import_finally_dep"].is_conditional is False
+
+        assert by_target["nested_env_try_dep"].is_conditional is True
+        assert by_target["nested_env_fallback"].is_conditional is True
+        assert by_target["after_env_guard"].is_conditional is False
+
+        assert by_target["tc_try_dep"].is_type_checking is True
+        assert by_target["tc_try_dep"].is_conditional is True
+        assert by_target["tc_fallback_dep"].is_type_checking is True
+        assert by_target["tc_fallback_dep"].is_conditional is True
+        assert by_target["top_after"].is_conditional is False
+
+        # Ensure _conditional_depth is restored cleanly even when child traversal raises
+        visitor = ImportExtractorVisitor("pkg.err", py_file, ["try:", "    x", "except ImportError:", "    pass"])
+
+        def _failing_generic_visit(_node: object) -> None:
+            raise RuntimeError("traversal error")
+
+        import ast as _ast
+
+        dummy_try = _ast.parse("try:\n    pass\nexcept ImportError:\n    pass\n").body[0]
+        visitor.generic_visit = _failing_generic_visit  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="traversal error"):
+            visitor.visit_Try(dummy_try)  # type: ignore[arg-type]
+        assert visitor._conditional_depth == 0
+
+    def test_try_star_except_star_conditional_imports(self, tmp_path: Path) -> None:
+        """Verify Python 3.11+ try/except* (ast.TryStar) conditional import classification and strict exemptions."""
+        import sys
+
+        if sys.version_info < (3, 11):
+            pytest.skip("except* (PEP 654 / ast.TryStar) syntax requires Python 3.11+")
+
+        code = """
+import top_unconditional
+
+try:
+    import primary_star_opt
+except* ImportError:
+    import fallback_star_imp
+except* ModuleNotFoundError:
+    import fallback_star_mod
+else:
+    import star_else_opt
+finally:
+    import star_finally_opt
+
+try:
+    import nested_outer_star
+    try:
+        import nested_inner_star
+    except* (ImportError, OSError):
+        import nested_inner_fallback
+except* ValueError:
+    import outer_non_import_star_handler
+
+try:
+    import star_non_import_only
+except* ValueError:
+    import star_value_error_dep
+
+import trailing_unconditional
+"""
+        py_file = tmp_path / "trystar_sample.py"
+        py_file.write_text(code, encoding="utf-8")
+
+        imports, _ = extract_source_imports(code, py_file, "pkg.trystar_sample")
+        by_target = {imp.target_module: imp for imp in imports}
+
+        assert by_target["top_unconditional"].is_conditional is False
+        assert by_target["primary_star_opt"].is_conditional is True
+        assert by_target["fallback_star_imp"].is_conditional is True
+        assert by_target["fallback_star_mod"].is_conditional is True
+        assert by_target["star_else_opt"].is_conditional is True
+        assert by_target["star_finally_opt"].is_conditional is True
+
+        # Inner try/except* ImportError is conditional, while outer except* ValueError is not
+        assert by_target["nested_outer_star"].is_conditional is False
+        assert by_target["nested_inner_star"].is_conditional is True
+        assert by_target["nested_inner_fallback"].is_conditional is True
+        assert by_target["outer_non_import_star_handler"].is_conditional is False
+
+        assert by_target["star_non_import_only"].is_conditional is False
+        assert by_target["star_value_error_dep"].is_conditional is False
+        assert by_target["trailing_unconditional"].is_conditional is False
+
+        # End-to-end strict policy exempts unresolved try/except* conditional imports
+        from buttress.api.contracts import check_project
+
+        star_proj = tmp_path / "star_strict_proj"
+        star_pkg = star_proj / "spkg"
+        star_pkg.mkdir(parents=True)
+        (star_pkg / "__init__.py").write_text("", encoding="utf-8")
+        (star_pkg / "app.py").write_text(
+            "try:\n    import missing_opt_star\nexcept* ImportError:\n    missing_opt_star = None\n",
+            encoding="utf-8",
+        )
+        star_cfg = star_proj / "buttress.toml"
+        star_cfg.write_text('packages = ["spkg"]\nstrict = true\n', encoding="utf-8")
+        assert check_project(root=star_proj, config=star_cfg).passed is True
+

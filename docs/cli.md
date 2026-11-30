@@ -75,7 +75,7 @@ buttress check -f json
 buttress check -f sarif -o buttress.sarif
 buttress check --no-baseline --fail-on warning
 ```
-> **Strict analysis default:** Unresolved non-conditional internal imports fail analysis with exit code `4` whenever `strict = true` (the default in `ButtressConfig`, overridable via `BUTTRESS_STRICT` or `--strict-analysis` / `--no-strict-analysis`). Conditional imports guarded by `try/except ImportError` and sibling workspace packages during `--workspace` runs are exempted.
+> **Strict analysis default:** Unresolved non-conditional internal imports fail analysis with exit code `4` whenever `strict = true` (the default in `ButtressConfig`, overridable via `BUTTRESS_STRICT` or `--strict-analysis` / `--no-strict-analysis`). Conditional imports guarded by `try/except ImportError` or Python 3.11+ `try/except* ImportError` and sibling workspace packages during `--workspace` runs are exempted.
 
 ### `buttress check-external`
 Cross-checks imported third-party modules against declared requirements in `pyproject.toml` / requirements files (exiting `1` on failures across both terminal and JSON modes, and supporting `-o path`):

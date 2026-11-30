@@ -10,6 +10,7 @@ import ast
 import io
 import tokenize
 from pathlib import Path
+from typing import Any, Optional
 
 from buttress.domain.exceptions import PythonSyntaxAnalysisError
 from buttress.domain.import_statement import ImportKind, ImportStatement
@@ -52,25 +53,38 @@ class ImportExtractorVisitor(ast.NodeVisitor):
         if not is_type_checking and is_conditional:
             self._conditional_depth -= 1
 
-    def visit_Try(self, node: ast.Try) -> None:
-        """Track entry into try/except blocks (especially ImportError/ModuleNotFoundError fallbacks)."""
-        has_import_handler = any(
-            h.type is None
-            or (isinstance(h.type, ast.Name) and h.type.id in {"ImportError", "ModuleNotFoundError", "Exception"})
-            or (
-                isinstance(h.type, ast.Tuple)
-                and any(
-                    isinstance(elt, ast.Name) and elt.id in {"ImportError", "ModuleNotFoundError"}
-                    for elt in h.type.elts
-                )
-            )
-            for h in node.handlers
-        )
+    @classmethod
+    def _is_import_exception_type(cls, expr: Optional[ast.expr]) -> bool:
+        """Return True if an except/except* handler type expression handles import fallbacks."""
+        if expr is None:
+            return True
+        if isinstance(expr, ast.Name):
+            return expr.id in {"ImportError", "ModuleNotFoundError", "Exception"}
+        if isinstance(expr, ast.Attribute):
+            return expr.attr in {"ImportError", "ModuleNotFoundError", "Exception"}
+        if isinstance(expr, ast.Tuple):
+            return any(cls._is_import_exception_type(elt) for elt in expr.elts)
+        return False
+
+    def _visit_try_block(self, node: Any) -> None:
+        """Share conditional-depth tracking cleanly across try/except and Python 3.11+ try/except* nodes."""
+        handlers = getattr(node, "handlers", ())
+        has_import_handler = any(self._is_import_exception_type(getattr(h, "type", None)) for h in handlers)
         if has_import_handler:
             self._conditional_depth += 1
-        self.generic_visit(node)
-        if has_import_handler:
-            self._conditional_depth -= 1
+        try:
+            self.generic_visit(node)
+        finally:
+            if has_import_handler:
+                self._conditional_depth -= 1
+
+    def visit_Try(self, node: ast.Try) -> None:
+        """Track entry into try/except blocks (especially ImportError/ModuleNotFoundError fallbacks)."""
+        self._visit_try_block(node)
+
+    def visit_TryStar(self, node: Any) -> None:
+        """Track entry into Python 3.11+ try/except* exception-group blocks."""
+        self._visit_try_block(node)
 
     def _is_type_checking_test(self, test_node: ast.AST) -> bool:
         """Check if test node is `TYPE_CHECKING` or `typing.TYPE_CHECKING`."""

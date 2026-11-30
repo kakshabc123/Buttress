@@ -21,7 +21,7 @@ flowchart LR
 1. **Configuration Resolution:** `resolve_project_configuration()` merges defaults, `pyproject.toml`, `buttress.toml`, `BUTTRESS_*` environment variables, and explicit CLI/runtime overrides into `ButtressConfig`.
 2. **Inventory Discovery:** `SourceInventoryScanner` (`src/buttress/analysis/discovery.py`) walks configured `source_roots`, filters excluded paths with `pathspec` (`exclude_patterns`), and maps filesystem paths cleanly to dotted `ModuleId` identifiers.
 3. **Cache Validation:** `CacheManager` checks file modification times and SHA-256 hashes against `SQLiteCacheStore`. Only modified or new files trigger AST/LibCST parsing unless `--no-cache` or `force=True` is supplied.
-4. **AST & Public Interface Extraction:** `extractor.py` distinguishes runtime module-level imports, conditional imports inside `if TYPE_CHECKING:` blocks, dynamic imports, and `# buttress: ignore` inline comments; `interfaces.py` extracts exported `__all__` symbols.
+4. **AST & Public Interface Extraction:** `extractor.py` distinguishes runtime module-level imports, `TYPE_CHECKING` imports inside `if TYPE_CHECKING:` blocks, conditional imports guarded by `sys.version_info`/`sys.platform`, `try/except`, or Python 3.11+ `try/except*` (`ast.TryStar`) import fallbacks, dynamic imports, and `# buttress: ignore` inline comments; `interfaces.py` extracts exported `__all__` symbols.
 5. **Graph Construction:** `GrimpAdapter` builds the full directed graph, calculates per-module coupling metrics (`Ca`, `Ce`, `Instability = Ce / (Ca + Ce)`), detects Strongly Connected Components via iterative Tarjan SCC decomposition, and indexes reverse dependents.
 
 ## 2. Contract Evaluation & Suppression Flow
