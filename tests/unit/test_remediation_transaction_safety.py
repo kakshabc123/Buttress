@@ -491,3 +491,116 @@ def test_backup_path_containment_and_canonical_paths(tmp_path: Path):
         with pytest.raises(SecurityTraversalError):
             mgr.apply_plan(RemediationPlan("pl_sym", 4.0, RemediationScope.PROJECT, proposals=(sym_p,)))
 
+
+def test_cross_platform_path_normalization_and_foreign_drive_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify POSIX/Windows/mixed-separator normalization, traversal rejection, and foreign drive protection."""
+    import buttress.remediation.transaction as tx_mod
+
+    proj = tmp_path / "proj"
+    pkg = proj / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    target = pkg / "mod.py"
+    orig = "import a\nimport b\nimport c\nx = 1\n"
+    target.write_text(orig, encoding="utf-8")
+
+    mgr = TransactionManager(project_root=proj)
+    tx_dir = mgr.backup_dir / "tx_xplat"
+    tx_dir.mkdir(parents=True)
+
+    # 1. Mixed separators and '.' / '..' normalization resolve identically to canonical POSIX
+    for candidate_path in (
+        "src/pkg/mod.py",
+        "src\\pkg\\mod.py",
+        "src\\pkg/../pkg\\./mod.py",
+        "./src/pkg/../pkg/mod.py",
+    ):
+        resolved, canon = mgr._canonical_relative_path(candidate_path)
+        assert resolved == target.resolve()
+        assert canon == "src/pkg/mod.py"
+        bak = mgr._get_backup_file_path(tx_dir, candidate_path)
+        assert bak == (tx_dir / "src" / "pkg" / "mod.py.bak").resolve()
+        bak.relative_to(tx_dir.resolve())
+
+    # 2. Traversal, empty, NUL-byte, root-anchored, and drive-relative paths are rejected on all OSes
+    for bad_path in (
+        "",
+        "   ",
+        "src/\x00mod.py",
+        "../../escape.py",
+        "src\\..\\..\\escape.py",
+        "/etc/passwd",
+        "\\Windows\\System32\\drivers\\etc\\hosts",
+        "D:relative.py",
+        ".",
+    ):
+        with pytest.raises(SecurityTraversalError):
+            mgr._get_backup_file_path(tx_dir, bad_path)
+        if bad_path != ".":
+            with pytest.raises(SecurityTraversalError):
+                mgr._resolve_safe_path(bad_path)
+
+    # 3. Foreign Windows drive/UNC paths are always rejected on POSIX (never treated as relative dirs)
+    monkeypatch.setattr(tx_mod.os, "name", "posix")
+    for foreign_win_path in (
+        "C:\\outside\\evil.py",
+        "C:/outside/evil.py",
+        "D:relative.py",
+        "\\\\server\\share\\evil.py",
+    ):
+        with pytest.raises(SecurityTraversalError, match="Foreign Windows|cannot resolve|Drive-relative"):
+            mgr._resolve_safe_path(foreign_win_path)
+        with pytest.raises(SecurityTraversalError, match="Foreign Windows|cannot resolve|Drive-relative"):
+            mgr._get_backup_file_path(tx_dir, foreign_win_path)
+    monkeypatch.undo()
+
+    # 4. Canonical grouping across POSIX, Windows-backslash, and mixed-separator proposals
+    orig_hash = TransactionManager.compute_file_hash(orig)
+    plan = RemediationPlan(
+        "pl_xplat",
+        1.0,
+        RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_posix",
+                finding_id="f1",
+                rule_id="r1",
+                rule_name="Remove a",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove a",
+                file_path="src/pkg/mod.py",
+                source_hash_before=orig_hash,
+                edits=(FileEdit(Path("src/pkg/mod.py"), 1, 0, 2, 0, ""),),
+            ),
+            RemediationProposal(
+                proposal_id="p_win_sep",
+                finding_id="f2",
+                rule_id="r2",
+                rule_name="Remove b",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove b",
+                file_path="src\\pkg\\..\\pkg\\mod.py",
+                source_hash_before=orig_hash,
+                edits=(FileEdit(Path("src/pkg/mod.py"), 2, 0, 3, 0, ""),),
+            ),
+            RemediationProposal(
+                proposal_id="p_mixed",
+                finding_id="f3",
+                rule_id="r3",
+                rule_name="Remove c",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove c",
+                file_path="src\\pkg/./mod.py",
+                source_hash_before=orig_hash,
+                edits=(FileEdit(Path("src/pkg/mod.py"), 3, 0, 4, 0, ""),),
+            ),
+        ),
+    )
+    record = mgr.apply_plan(plan)
+    assert record.modified_files == ["src/pkg/mod.py"]
+    assert target.read_text(encoding="utf-8") == "x = 1\n"
+    assert (Path(record.backup_path) / "src" / "pkg" / "mod.py.bak").is_file()
+    mgr.rollback_transaction(record.tx_id)
+    assert target.read_text(encoding="utf-8") == orig
+

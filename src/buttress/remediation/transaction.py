@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Optional, Sequence
 
 from buttress.domain.exceptions import ButtressError, SecurityTraversalError
@@ -70,10 +71,49 @@ class TransactionManager:
         self.backup_dir = Path(backup_dir).resolve() if backup_dir else (self.project_root / ".buttress" / "backups")
         self.history_file = Path(history_file).resolve() if history_file else (self.project_root / ".buttress" / "remediation_history.json")
 
+    def _normalize_transaction_path(self, file_path: str | Path) -> Path:
+        """Normalize path separators cross-platform while rejecting empty, NUL, drive-relative, or foreign drive paths."""
+        raw_str = os.fspath(file_path) if isinstance(file_path, Path) else str(file_path)
+        if not raw_str or not raw_str.strip():
+            raise SecurityTraversalError(
+                path=str(file_path),
+                base_dir=str(self.project_root),
+                reason="Transaction target path cannot be empty.",
+            )
+        if "\x00" in raw_str:
+            raise SecurityTraversalError(
+                path=str(file_path),
+                base_dir=str(self.project_root),
+                reason="Transaction target path contains NUL byte.",
+            )
+
+        win_path = PureWindowsPath(raw_str)
+        if win_path.drive:
+            if os.name != "nt":
+                raise SecurityTraversalError(
+                    path=str(file_path),
+                    base_dir=str(self.project_root),
+                    reason=f"Foreign Windows drive/UNC path '{file_path}' cannot resolve on POSIX host.",
+                )
+            if not win_path.is_absolute():
+                raise SecurityTraversalError(
+                    path=str(file_path),
+                    base_dir=str(self.project_root),
+                    reason=f"Drive-relative path '{file_path}' is not permitted.",
+                )
+            return Path(raw_str)
+
+        posix_str = raw_str.replace("\\", "/")
+        if posix_str.startswith("/"):
+            return Path(posix_str)
+
+        posix_path = PurePosixPath(posix_str)
+        return Path(*posix_path.parts) if posix_path.parts else Path(".")
+
     def _resolve_safe_path(self, file_path: str | Path) -> Path:
         """Resolve path safely against project_root, strictly enforcing sandbox boundaries."""
-        raw_path = Path(file_path)
-        if raw_path.is_absolute():
+        raw_path = self._normalize_transaction_path(file_path)
+        if raw_path.is_absolute() or bool(raw_path.anchor):
             resolved = raw_path.resolve()
         else:
             resolved = (self.project_root / raw_path).resolve()
@@ -101,12 +141,18 @@ class TransactionManager:
 
     def _get_backup_file_path(self, tx_backup_dir: Path, rel_path: str) -> Path:
         """Compute and validate a contained backup path within tx_backup_dir."""
-        raw_norm = Path(rel_path.replace("\\", "/"))
-        if raw_norm.is_absolute():
-            _, rel_path = self._canonical_relative_path(raw_norm)
-            raw_norm = Path(rel_path)
+        raw_norm = self._normalize_transaction_path(rel_path)
+        if raw_norm.is_absolute() or bool(raw_norm.anchor):
+            _, canon_rel = self._canonical_relative_path(raw_norm)
+            raw_norm = Path(canon_rel)
 
         resolved_tx_dir = tx_backup_dir.resolve()
+        if raw_norm == Path(".") or not raw_norm.name:
+            raise SecurityTraversalError(
+                path=str(rel_path),
+                base_dir=str(resolved_tx_dir),
+                reason=f"Invalid empty backup path derived from '{rel_path}'.",
+            )
         candidate = (resolved_tx_dir / raw_norm.parent / f"{raw_norm.name}.bak").resolve()
         try:
             candidate.relative_to(resolved_tx_dir)
@@ -148,9 +194,10 @@ class TransactionManager:
         for p in proposals_to_apply:
             if not p.file_path:
                 continue
-            abs_p, norm_file = self._canonical_relative_path(p.file_path)
+            norm_input = self._normalize_transaction_path(p.file_path)
+            abs_p, norm_file = self._canonical_relative_path(norm_input)
             edits_by_file.setdefault(norm_file, []).extend(p.edits)
-            if not Path(p.file_path).is_absolute():
+            if not norm_input.is_absolute() and not norm_input.anchor:
                 record_keys[norm_file] = norm_file
             elif norm_file not in record_keys:
                 record_keys[norm_file] = abs_p.as_posix()
