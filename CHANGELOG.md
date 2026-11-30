@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+
 ### Fixed
 - **Analysis, Cache & Resolver Correctness (`#13`, `#14`, `#15`, `#27`, `#28`)**:
   - Excluded unverified descendants of local packages from `ImportResolver.is_project_module()` (`#13`) and excluded local/stdlib modules from `ScanResult.external_imports` for editable-installed packages (`#15`).
