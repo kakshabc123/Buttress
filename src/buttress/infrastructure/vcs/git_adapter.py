@@ -61,7 +61,7 @@ class GitAdapter:
         base_ref: str = "HEAD~1",
         head_ref: str = "HEAD",
     ) -> list[Path]:
-        """Return list of modified, added, or deleted file paths between two revisions."""
+        """Return changed paths; raise VcsError for invalid refs or failed comparisons."""
         safe_base = _validate_git_ref(base_ref)
         safe_head = _validate_git_ref(head_ref)
         resolved_root = repo_dir.resolve()
@@ -69,14 +69,14 @@ class GitAdapter:
             out = self._run_git(resolved_root, ["diff", "--name-only", f"{safe_base}...{safe_head}"])
             lines = [line.strip() for line in out.splitlines() if line.strip()]
             return [(resolved_root / line).resolve() for line in lines]
-        except VcsError:
+        except VcsError as merge_base_error:
             # Fallback to direct two-dot diff
             try:
                 out = self._run_git(resolved_root, ["diff", "--name-only", safe_base, safe_head])
                 lines = [line.strip() for line in out.splitlines() if line.strip()]
                 return [(resolved_root / line).resolve() for line in lines]
-            except VcsError:
-                return []
+            except VcsError as direct_diff_error:
+                raise direct_diff_error from merge_base_error
 
     def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:
         """Return list of modified files in working directory or index."""
