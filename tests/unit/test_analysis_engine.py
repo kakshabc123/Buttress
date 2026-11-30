@@ -451,3 +451,59 @@ import trailing_unconditional
         star_cfg.write_text('packages = ["spkg"]\nstrict = true\n', encoding="utf-8")
         assert check_project(root=star_proj, config=star_cfg).passed is True
 
+    def test_nonexistent_submodule_and_shared_namespace_external_not_local(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Issue #13: unverified descendants of local packages must not be classified as local."""
+        from buttress.api.contracts import check_project
+        from buttress.domain.exceptions import UnresolvedModuleError
+
+        # 1. Nonexistent internal submodule (e.g. import pkg.nonexistent) -> unresolved, strict=True fails
+        proj = tmp_path / "nonexistent_submod_proj"
+        pkg = proj / "src" / "pkg"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "a.py").write_text("import pkg.nonexistent\nfrom .nonexistent_rel import x\n", encoding="utf-8")
+
+        scanner = ProjectScanner()
+        scan_res = scanner.scan(proj, ButtressConfig(source_roots=["src"]))
+        unresolved_targets = {stmt.target_module for stmt in scan_res.unresolved_imports}
+        assert "pkg.nonexistent" in unresolved_targets
+        assert "pkg.nonexistent_rel" in unresolved_targets
+        assert "pkg.nonexistent" not in scan_res.graph.nodes
+        assert "pkg.nonexistent_rel" not in scan_res.graph.nodes
+
+        resolver = ImportResolver(scan_res.project)
+        assert resolver.is_project_module("pkg") is True
+        assert resolver.is_project_module("pkg.a") is True
+        assert resolver.is_project_module("pkg.nonexistent") is False
+
+        cfg_file = proj / "buttress.toml"
+        cfg_file.write_text('source_roots = ["src"]\npackages = ["pkg"]\nstrict = true\n', encoding="utf-8")
+        with pytest.raises(UnresolvedModuleError):
+            check_project(root=proj, config=cfg_file)
+
+        # 2. Shared namespace prefix with installed third-party distribution (e.g. google.protobuf)
+        ns_proj = tmp_path / "shared_ns_proj"
+        google_dir = ns_proj / "src" / "google"
+        google_dir.mkdir(parents=True)
+        (google_dir / "my_app.py").write_text("import google.protobuf\nimport google.protobuf.message\n", encoding="utf-8")
+
+        ext_resolver = ExternalDependencyResolver()
+        monkeypatch.setattr(ext_resolver, "_dist_map", {"google": ["protobuf"]})
+        ns_scanner = ProjectScanner(external_resolver=ext_resolver)
+        ns_scan = ns_scanner.scan(ns_proj, ButtressConfig(source_roots=["src"], include_external=False))
+
+        ns_resolver = ImportResolver(ns_scan.project, external_resolver=ext_resolver)
+        assert ns_resolver.is_project_module("google") is True
+        assert ns_resolver.is_project_module("google.my_app") is True
+        assert ns_resolver.is_project_module("google.protobuf") is False
+        assert ns_resolver.is_project_module("google.protobuf.message") is False
+
+        assert ns_scan.unresolved_imports == []
+        assert {s.target_module for s in ns_scan.external_imports} == {"google.protobuf", "google.protobuf.message"}
+        assert "google.protobuf" not in ns_scan.graph.nodes
+        assert "google.protobuf.message" not in ns_scan.graph.nodes
+

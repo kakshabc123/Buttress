@@ -26,6 +26,11 @@ class ImportResolver:
         self.project = project
         self.external_resolver = external_resolver or ExternalDependencyResolver()
         self._project_module_names: set[str] = set(project.modules.keys())
+        self._project_ancestors: set[str] = set()
+        for mod_name in self._project_module_names:
+            parts = mod_name.split(".")
+            for i in range(1, len(parts)):
+                self._project_ancestors.add(".".join(parts[:i]))
 
     def resolve(self, statement: ImportStatement) -> ImportStatement:
         """Resolve raw ImportStatement into a normalized, fully qualified ImportStatement."""
@@ -123,15 +128,10 @@ class ImportResolver:
         )
 
     def is_project_module(self, module_name: str) -> bool:
-        """Return True if module_name belongs to the current project."""
+        """Return True if module_name is a discovered project module or an ancestor namespace."""
         if not module_name:
             return False
-        if module_name in self._project_module_names:
-            return True
-        for m in self._project_module_names:
-            if m.startswith(module_name + ".") or module_name.startswith(m + "."):
-                return True
-        return False
+        return module_name in self._project_module_names or module_name in self._project_ancestors
 
     def is_stdlib(self, module_name: str) -> bool:
         """Return True if module belongs to Python standard library."""
