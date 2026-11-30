@@ -810,3 +810,141 @@ def test_rollback_raises_and_reverts_when_history_update_fails(
     assert persisted.rolled_back is False
 
 
+def test_rollback_reports_partial_compensating_recovery_failure_and_preserves_backup(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When rollback write fails and compensating recovery also fails, surface both and keep backups."""
+    file_a = temp_project / "app.py"
+    file_b = temp_project / "b.py"
+    file_b.write_text("import other_bad\n\ndef helper():\n    return 1\n", encoding="utf-8")
+    orig_a = file_a.read_text(encoding="utf-8")
+    orig_b = file_b.read_text(encoding="utf-8")
+
+    plan = RemediationPlan(
+        plan_id="plan_rb_comp_fail",
+        created_at=1.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_ra",
+                finding_id="f_ra",
+                rule_id="r",
+                rule_name="Edit a",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Edit a",
+                file_path="app.py",
+                source_hash_before=TransactionManager.compute_file_hash(orig_a),
+                edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, ""),),
+            ),
+            RemediationProposal(
+                proposal_id="p_rb",
+                finding_id="f_rb",
+                rule_id="r",
+                rule_name="Edit b",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Edit b",
+                file_path="b.py",
+                source_hash_before=TransactionManager.compute_file_hash(orig_b),
+                edits=(FileEdit(Path("b.py"), 1, 0, 2, 0, ""),),
+            ),
+        ),
+    )
+
+    mgr = TransactionManager(project_root=temp_project)
+    record = mgr.apply_plan(plan)
+
+    import buttress.remediation.transaction as tx_mod
+
+    orig_write_bytes = tx_mod.atomic_write_bytes
+    calls_to_a = 0
+
+    def fail_b_then_fail_compensating_a(path: Path, data: bytes) -> None:
+        nonlocal calls_to_a
+        if path.name == "b.py":
+            raise OSError("simulated rollback write failure on b.py")
+        if path.name == "app.py":
+            calls_to_a += 1
+            if calls_to_a == 1:
+                orig_write_bytes(path, data)
+                return
+            raise OSError("simulated compensating recovery failure on app.py")
+        orig_write_bytes(path, data)
+
+    monkeypatch.setattr(tx_mod, "atomic_write_bytes", fail_b_then_fail_compensating_a)
+
+    with pytest.raises(RemediationTransactionError) as exc_info:
+        mgr.rollback_transaction(record.tx_id)
+
+    msg = str(exc_info.value)
+    assert "compensating recovery incomplete" in msg
+    assert "Failed to restore: ['app.py']" in msg
+    assert "Reverted: []" in msg
+    assert "backups preserved" in msg
+    assert Path(record.backup_path).is_dir()
+    persisted = mgr.get_transaction(record.tx_id)
+    assert persisted is not None
+    assert persisted.rolled_back is False
+
+
+def test_rollback_history_update_and_compensating_recovery_both_fail(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When history update fails and compensating revert fails, report exact failed files and keep backups."""
+    target = temp_project / "app.py"
+    orig = target.read_text(encoding="utf-8")
+    plan = RemediationPlan(
+        plan_id="plan_hist_comp_fail",
+        created_at=1.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_hcf",
+                finding_id="f_hcf",
+                rule_id="r",
+                rule_name="Remove unused",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove unused",
+                file_path="app.py",
+                source_hash_before=TransactionManager.compute_file_hash(orig),
+                edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, ""),),
+            ),
+        ),
+    )
+
+    mgr = TransactionManager(project_root=temp_project)
+    record = mgr.apply_plan(plan)
+
+    import buttress.remediation.transaction as tx_mod
+
+    def fail_history_write(path: Path, content: str, encoding: str = "utf-8") -> None:
+        if path == mgr.history_file:
+            raise OSError("history write denied")
+        raise AssertionError(f"Unexpected atomic_write target: {path}")
+
+    orig_write_bytes = tx_mod.atomic_write_bytes
+    bytes_calls = 0
+
+    def fail_second_bytes_write(path: Path, data: bytes) -> None:
+        nonlocal bytes_calls
+        bytes_calls += 1
+        if bytes_calls == 1:
+            orig_write_bytes(path, data)
+            return
+        raise OSError("compensating revert denied")
+
+    monkeypatch.setattr(tx_mod, "atomic_write", fail_history_write)
+    monkeypatch.setattr(tx_mod, "atomic_write_bytes", fail_second_bytes_write)
+
+    with pytest.raises(RemediationTransactionError) as exc_info:
+        mgr.rollback_transaction(record.tx_id)
+
+    msg = str(exc_info.value)
+    assert "compensating recovery incomplete" in msg
+    assert "Failed to restore: ['app.py']" in msg
+    assert "backups preserved" in msg
+    assert Path(record.backup_path).is_dir()
+    persisted = mgr.get_transaction(record.tx_id)
+    assert persisted is not None
+    assert persisted.rolled_back is False
+
+

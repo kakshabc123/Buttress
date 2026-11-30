@@ -2,7 +2,7 @@
 
 This document provides repository structure, architectural boundaries, coding conventions, verification gates, and operational guidelines for AI coding agents working on **Buttress**.
 
-For high-level architecture and user setup, see [System Architecture](system-architecture.md) and [Contributing Guide](contributing.md).
+For high-level architecture and contributor setup, see [System Architecture](docs/system-architecture.md) and [Contributing Guide](CONTRIBUTING.md).
 
 ---
 
@@ -28,7 +28,7 @@ buttress/
 │   ├── server/                   # Loopback HTTP server, router, security guards, REST handlers, vanilla JS Web UI
 │   └── utils/                    # Atomic file writes, file locking, path containment helpers
 └── tests/
-    ├── unit/                     # 620 unit & integration tests (CI coverage target)
+    ├── unit/                     # Unit & integration tests (CI coverage target)
     ├── e2e/                      # Playwright Chromium browser audit tests
     └── parity/                   # Differential parity suite against real `import-linter` and `tach`
 ```
@@ -45,7 +45,8 @@ Buttress enforces its own modular boundaries (verified by `tests/unit/test_inter
 2. **State & Coordinator:**
    - `Project` (`src/buttress/api/project.py`) is the stateful coordinator shared across the CLI, Python SDK, and HTTP server.
 3. **Security & Sandboxing:**
-   - All file reads, writes, backups, and static-asset deliveries must resolve inside `project_root` or `tx_backup_dir` (`SecurityTraversalError` on escapes).
+   - Project file reads, writes, and remediation backups resolve strictly inside `project_root` or `tx_backup_dir` (`SecurityTraversalError` on escapes).
+   - Web UI static asset deliveries in `ButtressHTTPRequestHandler._serve_static_file()` resolve strictly inside `static_dir` (`src/buttress/server/static/` by default).
    - Server binds strictly to loopback (`127.0.0.1`, `localhost`, `::1`); no external network calls or telemetry exist in runtime code.
 4. **Offline-First & Deterministic:**
    - Analysis, contract evaluation, and remediation must work 100% offline with deterministic output ordering.
@@ -56,7 +57,7 @@ Buttress enforces its own modular boundaries (verified by `tests/unit/test_inter
 
 - **Python Compatibility:** `requires-python = ">=3.10"`. Use `from __future__ import annotations` and Python 3.10-safe stdlib/typing constructs (for example, `tomli` fallback when `tomllib` is unavailable, `Any` typing for `ast.TryStar` introduced in Python 3.11).
 - **Strict Typing:** `mypy src/buttress` runs with `strict = true` (`pyproject.toml`). All functions, methods, and attributes in `src/buttress/` must be fully typed.
-- **Linting & Style:** `ruff check src tests` enforces rules `E`, `F`, `W`, `B`, `I` (`line-length = 120`, ignore `E501`).
+- **Linting & Style:** `ruff check src tests` enforces rules `E`, `F`, `W`, `B`, `I` (`line-length = 100`, ignore `E501`).
 - **No Silent Failures:** Never swallow persistence, manifest parsing, plugin loading, or contract evaluation errors. Raise explicit typed `ButtressError` subclasses (`ConfigurationError`, `RemediationTransactionError`, `PluginLoadError`, `SecurityTraversalError`).
 - **Atomic Disk Writes:** Always use `atomic_write`, `atomic_write_bytes`, and `locked_file_transaction` from `src/buttress/utils/atomic_write.py` for persistent state (`buttress.toml`, `remediation_history.json`, baselines).
 - **Avoid Logic Duplication:** Reuse shared helpers (e.g., `AnalysisService.enforce_strict_analysis()`, `TransactionManager._restore_written_files()`, `SourceCodeTransformer`).
@@ -92,4 +93,4 @@ pytest tests/parity -v
 2. **Preserve Public APIs & Backward Compatibility:** Keep `buttress.api`, CLI subcommands/flags/exit codes (`0`–`5`, `130`), and TOML configuration schemas backward compatible.
 3. **Add Regression Tests:** Every bug fix must include targeted regression tests (including fault-injection tests for error paths) without weakening assertions or lowering quality gates.
 4. **Keep Local Artifacts Out of Git:** Never stage or commit local `demo/`, `audit/`, `dist/`, `build/`, or temporary scratch files. Always stage explicit file paths (`git add <paths>`).
-5. **Documentation Consistency:** Keep `pyproject.toml`, `src/buttress/version.py`, `README.md`, `CHANGELOG.md`, and `docs/*.md` consistent with verified code and test results.
+5. **Documentation Consistency:** Keep `pyproject.toml`, `src/buttress/version.py`, `README.md`, `CHANGELOG.md`, `AGENTS.md`, and `docs/*.md` consistent with verified code and test results.

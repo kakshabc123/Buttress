@@ -61,6 +61,7 @@ flowchart TD
 1. **History & Backup Validation:** Looks up `tx_id` via `get_transaction()`, rejects already-rolled-back transactions, verifies `tx_backup_dir` resolves inside `self.backup_dir`, and verifies every `.bak` file exists and is not a symlink.
 2. **Conflict Detection (`RollbackConflictError`):** Computes SHA-256 hashes of current on-disk files and compares against `record.file_hashes_after`. If a user edited the file after the transaction was applied, rollback aborts before modifying any file.
 3. **Atomic Restoration & Ledger Update:**
-   - Captures `pre_rollback_contents` bytes, writes `.bak` bytes via `atomic_write_bytes()`, and reverts already-restored files if a mid-rollback write fails.
-   - Marks `record.rolled_back = True` and calls `_update_history_record(record)`. If history update fails, reverts restored files back to `pre_rollback_contents` and raises `RemediationTransactionError` so disk state and history remain consistent.
+   - Captures `pre_rollback_contents` bytes and writes `.bak` bytes via `atomic_write_bytes()`.
+   - If a restoration write fails mid-rollback, `_revert_rollback_paths()` reverts already-restored files back to `pre_rollback_contents`, preserves `tx_backup_dir`, keeps `rolled_back = False`, and raises `RemediationTransactionError` listing both reverted and failed files.
+   - Marks `record.rolled_back = True` and calls `_update_history_record(record)`. If history update fails, resets `record.rolled_back = False`, runs `_revert_rollback_paths()`, preserves `tx_backup_dir`, and raises `RemediationTransactionError` reporting any partial recovery failures so disk state and history never silently diverge.
 4. **Service Re-Scan:** When invoked via `RemediationService.rollback()`, Buttress runs `project.scan(force=True)` and `project.check()` to report post-rollback architectural status.

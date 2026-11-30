@@ -12,9 +12,9 @@ Related docs: [Dependency Extraction](DEPENDENCY_EXTRACTION.md), [Contracts Refe
 
 | Type | Key Fields / Properties | Purpose |
 | --- | --- | --- |
-| `ImportSite` | `line`, `col`, `symbol`, `is_type_checking`, `is_lazy`, `is_conditional`, `line_span` | Exact source-code location and context of a single import statement. |
+| `ImportSite` | `location: SourceLocation`, `symbol`, `alias`, `is_type_checking`, `is_lazy`, `is_dynamic`, `is_conditional` | Exact source-code location and context of a single import statement. |
 | `DependencyEdge` | `source`, `target`, `sites: tuple[ImportSite, ...]`, `count`, `is_type_checking_only`, `is_lazy_only` | Aggregated directed dependency from `source` module to `target` module with all import sites. |
-| `DependencyGraph` | `nodes: frozenset[str]`, `edges` (`source -> target -> DependencyEdge`), `module_locations` | Immutable-style queryable graph constructed via `from_import_statements()` or `GrimpAdapter`. |
+| `DependencyGraph` | `nodes: frozenset[str]` (`_nodes`), `_forward`, `_reverse`, `_module_paths: dict[str, Path]` | Immutable-style queryable graph constructed via `from_import_statements()` or `GrimpAdapter`. |
 
 ---
 

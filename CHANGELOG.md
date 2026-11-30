@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Rollback Compensating Recovery (`src/buttress/remediation/transaction.py`)**: Extracted `_revert_rollback_paths()` so compensating recovery failures during `rollback_transaction()` are never silently swallowed, backups remain preserved, and `RemediationTransactionError` reports exact reverted and failed file paths while keeping `rolled_back = False`.
+- **Documentation Accuracy & Root Agent Guide**: Moved `docs/AGENTS.md` to root `AGENTS.md` (with verified `line-length = 100` and `static_dir` asset sandboxing), and corrected `ImportSite` / `DependencyGraph._module_paths` / rollback recovery details in `docs/DEPENDENCY_GRAPH.md` and `docs/TRANSACTION_ROLLBACK.md`.
+
+### Changed
+- **CI & Dynamic Coverage Badge (`.github/workflows/ci.yml`, `README.md`)**: Added Python `3.14` to the Ubuntu/Windows CI test matrix and added a `coverage-badge` job publishing `coverage.json` to the `badges` branch for the dynamic `README.md` coverage badge.
+
 ## [0.2.2] - 2026-11-30
 
 ### Fixed

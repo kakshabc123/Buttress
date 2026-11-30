@@ -13,7 +13,7 @@
   <a href="https://pypi.org/project/buttress/"><img src="https://img.shields.io/pypi/v/buttress?label=pypi&color=18181b&style=flat-square&logo=pypi&logoColor=white" alt="PyPI v0.2.2" /></a>
   <a href="https://pypi.org/project/buttress/"><img src="https://img.shields.io/pypi/pyversions/buttress?style=flat-square&color=18181b&logo=python&logoColor=white" alt="Python 3.10 | 3.11 | 3.12 | 3.13" /></a>
   <a href="https://github.com/v3ravani/buttress/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat-square" alt="License MIT" /></a>
-  <a href="https://github.com/v3ravani/buttress/blob/main/docs/testing.md"><img src="https://img.shields.io/badge/coverage-72%25-18181b?style=flat-square" alt="Coverage 72%" /></a>
+  <a href="https://github.com/v3ravani/buttress/blob/main/docs/testing.md"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/v3ravani/buttress/badges/coverage.json&style=flat-square&color=18181b" alt="Test Coverage" /></a>
   <a href="https://github.com/v3ravani/buttress/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/code%20quality-ruff%20%2B%20mypy%20strict-18181b?style=flat-square" alt="Ruff + mypy strict" /></a>
 </p>
 

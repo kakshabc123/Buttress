@@ -389,13 +389,19 @@ class TransactionManager:
                 atomic_write_bytes(abs_path, backup_file.read_bytes())
                 restored_paths.append(abs_path)
         except Exception as exc:
-            for prev_path in restored_paths:
-                if prev_path in pre_rollback_contents:
-                    try:
-                        atomic_write_bytes(prev_path, pre_rollback_contents[prev_path])
-                    except Exception:
-                        pass
-            raise RemediationTransactionError(f"Rollback interrupted; original files restored: {exc}", tx_id=tx_id) from exc
+            reverted, failed_recovery = self._revert_rollback_paths(restored_paths, pre_rollback_contents)
+            if failed_recovery:
+                raise RemediationTransactionError(
+                    f"Rollback interrupted ({exc}); compensating recovery incomplete. "
+                    f"Reverted: {reverted}; Failed to restore: {failed_recovery}; "
+                    f"backups preserved at '{tx_backup_dir}'.",
+                    tx_id=tx_id,
+                ) from exc
+            raise RemediationTransactionError(
+                f"Rollback interrupted; pre-rollback files restored ({reverted}); "
+                f"backups preserved at '{tx_backup_dir}': {exc}",
+                tx_id=tx_id,
+            ) from exc
 
         # 3. Update History
         record.rolled_back = True
@@ -403,17 +409,43 @@ class TransactionManager:
             self._update_history_record(record)
         except Exception as exc:
             record.rolled_back = False
-            for prev_path in restored_paths:
-                if prev_path in pre_rollback_contents:
-                    try:
-                        atomic_write_bytes(prev_path, pre_rollback_contents[prev_path])
-                    except Exception as rb_exc:
-                        logger.critical("Failed to revert rollback on '%s' after history update error: %s", prev_path, rb_exc)
+            reverted, failed_recovery = self._revert_rollback_paths(restored_paths, pre_rollback_contents)
+            if failed_recovery:
+                raise RemediationTransactionError(
+                    f"Failed to update remediation history for '{tx_id}' ({exc}); "
+                    f"compensating recovery incomplete. Reverted: {reverted}; "
+                    f"Failed to restore: {failed_recovery}; backups preserved at '{tx_backup_dir}'.",
+                    tx_id=tx_id,
+                ) from exc
             raise RemediationTransactionError(
-                f"Failed to update remediation history for '{tx_id}': {exc}",
+                f"Failed to update remediation history for '{tx_id}'; "
+                f"pre-rollback files restored ({reverted}): {exc}",
                 tx_id=tx_id,
             ) from exc
         return record
+
+    def _revert_rollback_paths(
+        self,
+        restored_paths: Sequence[Path],
+        pre_rollback_contents: dict[Path, bytes],
+    ) -> tuple[list[str], list[str]]:
+        """Revert partially restored files back to pre-rollback bytes, returning (reverted, failed)."""
+        reverted: list[str] = []
+        failed: list[str] = []
+        for prev_path in restored_paths:
+            try:
+                label = prev_path.relative_to(self.project_root).as_posix()
+            except ValueError:
+                label = prev_path.as_posix()
+            if prev_path not in pre_rollback_contents:
+                continue
+            try:
+                atomic_write_bytes(prev_path, pre_rollback_contents[prev_path])
+                reverted.append(label)
+            except Exception as rb_exc:
+                logger.critical("Failed compensating recovery on '%s' during rollback abort: %s", label, rb_exc)
+                failed.append(label)
+        return reverted, failed
 
     def _restore_written_files(
         self,
