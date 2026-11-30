@@ -69,4 +69,4 @@ Before opening a pull request against `main`:
 
 - Maintainer: **viraj ravani** (`ravaniviraj@gmail.com`, `https://github.com/v3ravani`)
 - Repository: `https://github.com/v3ravani/buttress`
-- License: **Apache License 2.0**
+- License: **MIT License**

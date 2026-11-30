@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Python architecture governance, dependency graph analysis, and LibCST auto-remediation."
 readme = "README.md"
 requires-python = ">=3.10"
-license = "Apache-2.0"
+license = "MIT"
 license-files = ["LICENSE"]
 authors = [
     {name = "viraj ravani", email = "ravaniviraj@gmail.com"}

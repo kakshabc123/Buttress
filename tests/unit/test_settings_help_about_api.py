@@ -253,6 +253,7 @@ class TestHelpAndAboutMetadataEndpoints:
         assert status == 200
         assert about["product"]["name"] == "Buttress"
         assert about["product"]["version"] == __version__
+        assert about["product"]["license"] == "MIT"
         assert about["product"]["repository_url"] == "https://github.com/v3ravani/buttress"
         assert about["developer"]["name"] == "viraj ravani"
         assert about["developer"]["email"] == "ravaniviraj@gmail.com"

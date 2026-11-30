@@ -301,7 +301,7 @@ def get_about_metadata(project_root: Optional[Path] = None) -> dict[str, Any]:
     author_email: Optional[str] = None
     description = "Python architecture governance, dependency graph analysis, and LibCST auto-remediation."
     requires_python = ">=3.10"
-    license_name = "Apache-2.0"
+    license_name = "MIT"
 
     if pkg_root and (pkg_root / "pyproject.toml").is_file():
         try:

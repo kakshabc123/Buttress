@@ -33,7 +33,7 @@ export async function renderAboutSection(host, { isStale }) {
         <div class="kv-list">
           <div class="kv-row"><span class="kv-key">Version</span><span class="kv-val mono">${escapeHtml(prod.version || "—")}</span></div>
           <div class="kv-row"><span class="kv-key">Python</span><span class="kv-val mono">${escapeHtml(prod.requires_python || "—")}</span></div>
-          <div class="kv-row"><span class="kv-key">License</span><span class="kv-val">${escapeHtml(prod.license || "Apache-2.0")}</span></div>
+          <div class="kv-row"><span class="kv-key">License</span><span class="kv-val">${escapeHtml(prod.license || "MIT")}</span></div>
           ${
             prod.repository_url
               ? `<div class="kv-row"><span class="kv-key">Repository</span><span class="kv-val"><a class="mono" style="display:inline-flex; align-items:center; gap:6px; text-decoration:underline;" href="${escapeHtml(prod.repository_url)}" target="_blank" rel="noopener noreferrer">${ghIcon}<span>${escapeHtml(shortUrl(prod.repository_url))}</span></a></span></div>`

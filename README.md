@@ -12,7 +12,7 @@
   <a href="https://pypi.org/project/buttress/"><img src="https://img.shields.io/pypi/v/buttress?label=pypi&color=18181b&style=flat-square&logo=pypi&logoColor=white" alt="PyPI v0.2.0" /></a>
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-18181b?style=flat-square&logo=python&logoColor=white" alt="Python >=3.10" />
   <img src="https://img.shields.io/badge/version-0.2.0-18181b?style=flat-square" alt="Version 0.2.0" />
-  <img src="https://img.shields.io/badge/license-Apache--2.0-18181b?style=flat-square" alt="License Apache-2.0" />
+  <img src="https://img.shields.io/badge/license-MIT-18181b?style=flat-square" alt="License MIT" />
   <img src="https://img.shields.io/badge/typing-mypy%20strict-18181b?style=flat-square" alt="mypy strict" />
   <img src="https://img.shields.io/badge/linter-ruff-18181b?style=flat-square" alt="ruff" />
   <img src="https://img.shields.io/badge/telemetry-offline%20only-18181b?style=flat-square" alt="Offline Only" />
@@ -214,6 +214,6 @@ In GitHub Actions, run `buttress check` and export SARIF via `buttress check -f 
 ---
 
 <p align="center">
-  Licensed under the <strong>Apache License 2.0</strong><br />
+  Licensed under the <strong>MIT License</strong><br />
   Built by <a href="https://www.virajravani.in">Viraj Ravani</a>
 </p>
