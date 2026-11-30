@@ -72,6 +72,12 @@ err_console = Console(stderr=True)
     help="Output report format (terminal, text, json, sarif, github).",
 )
 @click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    help="Output report as JSON (shorthand for -f json).",
+)
+@click.option(
     "-o",
     "--output",
     "output_file",
@@ -90,9 +96,12 @@ def check_cmd(
     no_baseline: bool,
     strict_analysis: Optional[bool],
     output_format: str,
+    as_json: bool,
     output_file: Optional[Path],
 ) -> None:
     """Validate project source code against architectural contracts and policies."""
+    if as_json:
+        output_format = "json"
     config, _ = resolve_project_configuration(ctx)
 
     analysis_service = AnalysisService()

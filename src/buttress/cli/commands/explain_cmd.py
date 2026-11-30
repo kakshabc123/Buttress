@@ -43,6 +43,12 @@ err_console = Console(stderr=True)
     default="terminal",
     help="Output format.",
 )
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    help="Output explanation as structured JSON.",
+)
 @click.pass_obj
 def explain_cmd(
     ctx: ApplicationContext,
@@ -52,8 +58,10 @@ def explain_cmd(
     dependents: bool,
     direct_only: bool,
     output_format: str,
+    as_json: bool,
 ) -> None:
     """Explain import relationships and shortest dependency paths between modules."""
+    use_json = as_json or output_format.lower() == "json"
     config, _ = resolve_project_configuration(ctx)
     analysis_service = AnalysisService()
     report_service = ReportService(console=console)
@@ -63,7 +71,7 @@ def explain_cmd(
 
     if dependencies:
         deps = sorted(graph.direct_dependencies(source_module))
-        if output_format == "json":
+        if use_json:
             click.echo(json.dumps({"module": source_module, "dependencies": deps}, indent=2))
         else:
             console.print(f"\n[bold cyan]Direct dependencies of '{source_module}':[/bold cyan]")
@@ -74,7 +82,7 @@ def explain_cmd(
 
     if dependents:
         deps = sorted(graph.direct_dependents(source_module))
-        if output_format == "json":
+        if use_json:
             click.echo(json.dumps({"module": source_module, "dependents": deps}, indent=2))
         else:
             console.print(f"\n[bold cyan]Modules depending on '{source_module}':[/bold cyan]")
@@ -100,9 +108,9 @@ def explain_cmd(
             explanation = f"No direct import from '{source_module}' to '{target_module}'."
     else:
         explanation = report_service.explain_relationship(graph, source_module, target_module)
-        chain = graph.find_shortest_chain(source_module, target_module) if output_format == "json" else None
+        chain = graph.find_shortest_chain(source_module, target_module) if use_json else None
 
-    if output_format == "json":
+    if use_json:
         click.echo(json.dumps({
             "source": source_module,
             "target": target_module,

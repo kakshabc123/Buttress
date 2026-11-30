@@ -104,6 +104,16 @@ class TestCliCommands:
         assert result.exit_code == 0
         assert "Dependency Chain from 'pkg.app' to 'pkg.utils'" in result.output
 
+        res_json = cli_runner.invoke(cli, ["-r", str(project_with_config), "explain", "pkg.app", "pkg.utils", "--json"])
+        assert res_json.exit_code == 0
+        payload = json.loads(res_json.output)
+        assert payload["connected"] is True
+        assert payload["chain"] == ["pkg.app", "pkg.utils"]
+
+        res_chk_json = cli_runner.invoke(cli, ["-r", str(project_with_config), "check", "--json"])
+        assert res_chk_json.exit_code == 0
+        assert json.loads(res_chk_json.output)["passed"] is True
+
     def test_cli_explain_dependencies(self, cli_runner: CliRunner, project_with_config: Path) -> None:
         result = cli_runner.invoke(cli, ["-r", str(project_with_config), "explain", "pkg.app", "--dependencies"])
         assert result.exit_code == 0

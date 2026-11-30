@@ -108,7 +108,7 @@ class PublicInterfaceContract(BaseContract):
                                 message=f"Exclusive interface breach: '{importer}' directly imports internal submodule '{target_node}' instead of package root '{self.module_path}'.",
                                 location=site.location,
                                 import_chain=(importer, target_node),
-                                guidance=self.guidance or f"Import public interface symbols directly from '{self.module_path}'.",
+                                guidance=self.guidance or f"Import from '{self.module_path}' instead of internal submodule '{target_node}'.",
                                 rationale=self.rationale,
                                 team_owner=self.team_owner,
                                 fingerprint=fp,

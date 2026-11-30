@@ -274,6 +274,50 @@ class TestPublicInterfaceContract:
         assert len(res.findings) == 1
         assert "internal_secret_func" in res.findings[0].message
 
+    def test_exclusive_public_interface_rejects_direct_submodule_imports(self) -> None:
+        """exclusive=True rejects symbol-less import pkg.internal while allowing listed public symbols."""
+        loc = SourceLocation(Path("src/caller.py"), 5, 0)
+        stmts = [
+            # Allowed: public symbol imported from submodule or package facade
+            ImportStatement(
+                source_module="myapp.caller",
+                target_module="myapp.api.internal",
+                imported_symbol="PublicService",
+                location=loc,
+                kind=ImportKind.FROM,
+            ),
+            # Disallowed under exclusive=True: symbol-less direct submodule import
+            ImportStatement(
+                source_module="myapp.caller",
+                target_module="myapp.api.helpers",
+                location=SourceLocation(Path("src/caller.py"), 7, 0),
+                kind=ImportKind.DIRECT,
+            ),
+        ]
+        graph = DependencyGraph.from_import_statements(stmts)
+
+        excl_contract = PublicInterfaceContract(
+            name="ApiExclusiveInterface",
+            module_path="myapp.api",
+            public_interface=["PublicService"],
+            exclusive=True,
+        )
+        res_excl = excl_contract.evaluate(graph)
+        assert not res_excl.passed
+        assert len(res_excl.findings) == 1
+        assert res_excl.findings[0].id == "exclusive_interface_breach_myapp.caller_myapp.api.helpers"
+        assert "Import from 'myapp.api'" in (res_excl.findings[0].guidance or "")
+
+        non_excl_contract = PublicInterfaceContract(
+            name="ApiNonExclusiveInterface",
+            module_path="myapp.api",
+            public_interface=["PublicService"],
+            exclusive=False,
+        )
+        res_non_excl = non_excl_contract.evaluate(graph)
+        assert res_non_excl.passed
+        assert len(res_non_excl.findings) == 0
+
 
 class TestContractRegistry:
     def test_registry_factory(self) -> None:
