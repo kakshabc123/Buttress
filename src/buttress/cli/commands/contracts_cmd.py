@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.table import Table
 
 from buttress.application.context import ApplicationContext
+from buttress.cli.errors import get_output_console
 from buttress.configuration.discovery import find_config_file
 from buttress.configuration.loader import load_config
 from buttress.contracts.registry import ContractRegistry
@@ -195,14 +196,15 @@ def contracts_audit(
         return
 
     total = audit_res.get("total_contracts", 0)
+    info_con = get_output_console(app_ctx, console)
 
-    console.print()
-    console.print(f"[bold cyan]Auditing {total} architectural contract(s)...[/bold cyan]")
-    console.print()
+    info_con.print()
+    info_con.print(f"[bold cyan]Auditing {total} architectural contract(s)...[/bold cyan]")
+    info_con.print()
 
     if not conflicts and not ineffective and not stale_suppressions and not evaluation_errors:
-        console.print("[bold green]✓ All contracts are healthy and consistent. No conflicts, ineffectiveness, or stale suppressions detected.[/bold green]")
-        console.print()
+        info_con.print("[bold green]✓ All contracts are healthy and consistent. No conflicts, ineffectiveness, or stale suppressions detected.[/bold green]")
+        info_con.print()
         return
 
     if evaluation_errors:

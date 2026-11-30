@@ -69,11 +69,26 @@ def _handle_unexpected_error(exc: Exception, verbose: bool = False) -> None:
     raise click.exceptions.Exit(5)
 
 
-def _reorder_global_args(args: Optional[Sequence[str]]) -> Optional[list[str]]:
+def _option_nargs(cmd: click.Command) -> dict[str, int]:
+    """Build a mapping from Click option switches on cmd to how many value tokens each consumes."""
+    nargs_map: dict[str, int] = {}
+    for param in cmd.params:
+        if isinstance(param, click.Option):
+            consumed = 0 if param.is_flag else max(1, int(param.nargs or 1))
+            for opt in (*param.opts, *param.secondary_opts):
+                nargs_map[opt] = consumed
+    return nargs_map
+
+
+def _reorder_global_args(
+    args: Optional[Sequence[str]],
+    root_group: Optional[click.Group] = None,
+) -> Optional[list[str]]:
     """Reorder global root arguments that appear after subcommands to the front.
 
-    Allows standard CLI invocations such as `buttress check --root ./path`
-    as well as `buttress --root ./path check`.
+    Respects POSIX '--', Click subcommand option names (so e.g. 'check -c' stays
+    scoped to 'check --contract'), and argument values consumed by subcommand options
+    (so e.g. 'test --pytest-args -v' does not hoist '-v' to root '--verbose').
     """
     if args is None:
         args = sys.argv[1:]
@@ -82,32 +97,64 @@ def _reorder_global_args(args: Optional[Sequence[str]]) -> Optional[list[str]]:
 
     global_options_with_value = {"--root", "-r", "--config", "-c", "--cache-dir", "--profile"}
     global_flags = {"--verbose", "-v", "--quiet", "-q", "--no-cache"}
+    group_ref = root_group if root_group is not None else globals().get("cli")
 
     extracted: list[str] = []
     remaining: list[str] = []
+    current_cmd: Optional[click.Command] = group_ref if isinstance(group_ref, click.Group) else None
     i = 0
-    # Keep leading options that are already before the first non-option subcommand
+
+    # 1. Keep leading root options (and their values) before the first subcommand
     while i < len(args) and args[i].startswith("-"):
         arg = args[i]
+        if arg == "--":
+            remaining.extend(args[i:])
+            return extracted + remaining
         remaining.append(arg)
-        if arg in global_options_with_value and i + 1 < len(args):
+        opt_name = arg.split("=", 1)[0] if "=" in arg else arg
+        if "=" not in arg and opt_name in global_options_with_value and i + 1 < len(args):
             i += 1
             remaining.append(args[i])
         i += 1
 
-    # We reached the first subcommand or end of args
+    # Advance into first subcommand if present
+    if i < len(args):
+        first_tok = args[i]
+        remaining.append(first_tok)
+        if isinstance(current_cmd, click.Group):
+            current_cmd = current_cmd.commands.get(first_tok)
+        i += 1
+
+    # 2. Scan remaining tokens within the active subcommand context
     while i < len(args):
         arg = args[i]
-        if arg in global_options_with_value and i + 1 < len(args):
+        if arg == "--":
+            remaining.extend(args[i:])
+            break
+
+        sub_nargs = _option_nargs(current_cmd) if current_cmd is not None else {}
+        opt_name = arg.split("=", 1)[0] if arg.startswith("-") and "=" in arg else arg
+
+        if arg.startswith("-") and opt_name in sub_nargs:
+            remaining.append(arg)
+            if "=" not in arg:
+                consume_count = min(sub_nargs[opt_name], len(args) - i - 1)
+                for _ in range(consume_count):
+                    i += 1
+                    remaining.append(args[i])
+            i += 1
+        elif arg in global_options_with_value and i + 1 < len(args):
             extracted.extend([arg, args[i + 1]])
             i += 2
-        elif any(arg.startswith(opt + "=") for opt in global_options_with_value):
+        elif "=" in arg and opt_name in global_options_with_value:
             extracted.append(arg)
             i += 1
         elif arg in global_flags:
             extracted.append(arg)
             i += 1
         else:
+            if not arg.startswith("-") and isinstance(current_cmd, click.Group) and arg in current_cmd.commands:
+                current_cmd = current_cmd.commands[arg]
             remaining.append(arg)
             i += 1
 
@@ -148,7 +195,7 @@ class ButtressCLI(click.Group):
         standalone_mode: bool = True,
         **extra: Any,
     ) -> Any:
-        reordered_args = _reorder_global_args(args)
+        reordered_args = _reorder_global_args(args, root_group=self)
         try:
             return super().main(
                 args=reordered_args,

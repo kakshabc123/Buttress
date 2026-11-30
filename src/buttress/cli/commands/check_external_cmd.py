@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from rich.table import Table
 from buttress.analysis.manifest_parser import DeclaredDependencies, ManifestParser
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
+from buttress.cli.errors import get_output_console
 from buttress.configuration.precedence import resolve_project_configuration
 
 console = Console()
@@ -124,18 +126,20 @@ def check_external_cmd(
 
     failed = bool(check_result.undeclared_modules or (strict and check_result.uninstalled_modules))
 
+    info_con = get_output_console(ctx, console)
+
     if output_format == "json":
         json_str = json.dumps(data, indent=2)
         if output_file:
             output_file.parent.mkdir(parents=True, exist_ok=True)
             output_file.write_text(json_str, encoding="utf-8")
-            console.print(f"Report saved to [green]{output_file}[/green]")
+            info_con.print(f"Report saved to [green]{output_file}[/green]")
         else:
             click.echo(json_str)
         sys.exit(1 if failed else 0)
     else:
-        record_console = Console(record=True, color_system=None, width=100) if output_file else None
-        out_con = record_console or console
+        record_console = Console(record=True, color_system=None, width=100, file=io.StringIO()) if output_file else None
+        out_con = record_console or (console if failed else info_con)
         out_con.print("\n[bold cyan]Third-Party External Dependency Check[/bold cyan]\n")
         if check_result.manifest_sources:
             manifest_list = ", ".join(check_result.manifest_sources)
@@ -185,7 +189,7 @@ def check_external_cmd(
             )
             output_file.write_text(rendered, encoding="utf-8")
             if output_file.suffix.lower() != ".json":
-                console.print(rendered)
-            console.print(f"Report saved to [green]{output_file}[/green]")
+                (console if failed else info_con).print(rendered)
+            info_con.print(f"Report saved to [green]{output_file}[/green]")
 
         sys.exit(1 if failed else 0)

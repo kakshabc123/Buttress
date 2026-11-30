@@ -14,6 +14,7 @@ from buttress.application.baseline_service import BaselineService
 from buttress.application.context import ApplicationContext
 from buttress.application.contract_service import ContractService
 from buttress.application.report_service import ReportService
+from buttress.cli.errors import get_output_console
 from buttress.configuration.precedence import resolve_project_configuration
 from buttress.domain.contract import EvaluationSummary
 from buttress.domain.finding import Severity
@@ -109,6 +110,7 @@ def check_cmd(
     if config.plugins:
         contract_service.load_plugins(config.plugins, project_root=ctx.project_root)
     baseline_service = BaselineService()
+    info_con = get_output_console(ctx, console)
     report_service = ReportService(console=console)
 
     # 1. Scan project
@@ -141,7 +143,7 @@ def check_cmd(
 
     if not contracts:
         if output_format == "terminal" and not output_file:
-            console.print("[yellow]No architectural contracts or module policies configured to evaluate.[/yellow]")
+            info_con.print("[yellow]No architectural contracts or module policies configured to evaluate.[/yellow]")
             sys.exit(0)
         empty_summary = EvaluationSummary()
         rendered_empty = ""
@@ -163,7 +165,7 @@ def check_cmd(
         if output_file and rendered_empty:
             output_file.parent.mkdir(parents=True, exist_ok=True)
             output_file.write_text(rendered_empty, encoding="utf-8")
-            console.print(f"Report exported to [green]{output_file}[/green]")
+            info_con.print(f"Report exported to [green]{output_file}[/green]")
         elif rendered_empty:
             click.echo(rendered_empty)
         sys.exit(0)
@@ -207,6 +209,7 @@ def check_cmd(
             display_findings,
             summary,
             verbose=ctx.verbose,
+            quiet=ctx.quiet,
         )
 
     if output_file and not rendered_output:
@@ -220,7 +223,7 @@ def check_cmd(
     if output_file and rendered_output:
         output_file.parent.mkdir(parents=True, exist_ok=True)
         output_file.write_text(rendered_output, encoding="utf-8")
-        console.print(f"Report exported to [green]{output_file}[/green]")
+        info_con.print(f"Report exported to [green]{output_file}[/green]")
     elif rendered_output and output_format != "terminal":
         click.echo(rendered_output)
 

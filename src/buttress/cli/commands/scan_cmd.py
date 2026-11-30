@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import time
 from pathlib import Path
@@ -13,6 +14,7 @@ from rich.table import Table
 
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
+from buttress.cli.errors import get_output_console
 from buttress.configuration.precedence import resolve_project_configuration
 
 console = Console()
@@ -160,18 +162,23 @@ def scan_cmd(
         "execution_time_seconds": round(duration, 3),
     }
 
+    info_con = get_output_console(ctx, console)
+
     if output_format == "json":
         json_output = json.dumps(summary_data, indent=2)
         if output_file:
             output_file.parent.mkdir(parents=True, exist_ok=True)
             output_file.write_text(json_output, encoding="utf-8")
-            console.print(f"Scan metrics written to [green]{output_file}[/green]")
+            info_con.print(f"Scan metrics written to [green]{output_file}[/green]")
         else:
             click.echo(json_output)
         return
 
-    # Terminal format
-    console.print(f"\n[bold cyan]Buttress Source Scan: {ctx.project_root.name}[/bold cyan]\n")
+    # Terminal format (record into off-screen StringIO if writing -o/--output, print to terminal unless --quiet)
+    record_console = Console(record=True, color_system=None, width=100, file=io.StringIO()) if output_file else None
+    out_con = record_console or info_con
+
+    out_con.print(f"\n[bold cyan]Buttress Source Scan: {ctx.project_root.name}[/bold cyan]\n")
     table = Table(show_header=False, box=None)
     table.add_row("Files scanned:", f"[green]{total_files}[/green]")
     table.add_row("Import statements found:", f"[green]{total_imports}[/green]")
@@ -179,5 +186,17 @@ def scan_cmd(
     table.add_row("Dependency graph edges:", f"[yellow]{edges_count}[/yellow]")
     table.add_row("Unresolved imports:", f"[red]{unresolved_count}[/red]" if unresolved_count else "[green]0[/green]")
     table.add_row("Execution time:", f"{duration:.2f}s")
-    console.print(table)
-    console.print("\n[bold green]✓ Scan completed successfully.[/bold green]\n")
+    out_con.print(table)
+    out_con.print("\n[bold green]✓ Scan completed successfully.[/bold green]\n")
+
+    if output_file and record_console is not None:
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        rendered_text = record_console.export_text()
+        file_payload = (
+            json.dumps(summary_data, indent=2)
+            if output_file.suffix.lower() == ".json"
+            else rendered_text
+        )
+        output_file.write_text(file_payload, encoding="utf-8")
+        info_con.print(rendered_text)
+        info_con.print(f"Scan metrics written to [green]{output_file}[/green]")

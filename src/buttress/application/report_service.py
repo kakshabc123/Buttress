@@ -36,9 +36,12 @@ class ReportService:
         summary: EvaluationSummary,
         *,
         verbose: bool = False,
+        quiet: bool = False,
     ) -> None:
         """Render rich colored terminal report of contract evaluation results."""
         if not findings:
+            if quiet:
+                return
             self.console.print("\n[bold green]✓ All architectural contracts passed successfully![/bold green]")
             self.console.print(
                 f"[dim]Evaluated {summary.total_contracts} contract(s) in {summary.total_execution_time_seconds:.2f}s.[/dim]\n"

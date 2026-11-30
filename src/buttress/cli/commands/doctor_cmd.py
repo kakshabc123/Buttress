@@ -10,6 +10,7 @@ from rich.console import Console
 from rich.table import Table
 
 from buttress.application.context import ApplicationContext
+from buttress.cli.errors import get_output_console
 from buttress.configuration.discovery import discover_source_roots, find_config_file
 from buttress.configuration.loader import load_config
 from buttress.version import __version__
@@ -21,7 +22,8 @@ console = Console()
 @click.pass_obj
 def doctor_cmd(ctx: ApplicationContext) -> None:
     """Diagnose installation, configuration, python environment, and integration health."""
-    console.print("\n[bold cyan]Buttress Environment Diagnostics[/bold cyan]\n")
+    info_con = get_output_console(ctx, console)
+    info_con.print("\n[bold cyan]Buttress Environment Diagnostics[/bold cyan]\n")
 
     table = Table(header_style="bold cyan")
     table.add_column("Component", style="yellow")
@@ -109,9 +111,10 @@ def doctor_cmd(ctx: ApplicationContext) -> None:
     except ImportError:
         table.add_row("Pytest Integration", "[yellow]NOT INSTALLED[/yellow]", "pytest not installed in environment")
 
-    console.print(table)
     if has_failure:
+        console.print(table)
         console.print("\n[bold red]✗ Diagnostic checks detected one or more failures.[/bold red]\n")
         sys.exit(1)
-    console.print("\n[bold green]✓ Diagnostic checks completed.[/bold green]\n")
+    info_con.print(table)
+    info_con.print("\n[bold green]✓ Diagnostic checks completed.[/bold green]\n")
 
