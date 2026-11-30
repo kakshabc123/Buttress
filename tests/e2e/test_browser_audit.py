@@ -527,8 +527,10 @@ class TestBrowserAuditAndInteractionMatrix:
         page.wait_for_selector(".about-brand-header", state="visible")
         assert page.locator(".about-logo-img").count() == 1
         about_text = page.locator("#settings-panel-host").inner_text()
+        from buttress.version import __version__
+
         assert "git commit" not in about_text.lower()
-        assert "0.2.0" in about_text
+        assert __version__ in about_text
         assert "viraj ravani" in about_text
         assert "ravaniviraj@gmail.com" in about_text
         assert page.locator("a[href='mailto:ravaniviraj@gmail.com'] svg").count() == 1
