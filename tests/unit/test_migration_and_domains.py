@@ -170,6 +170,14 @@ def test_visual_layer_tree_builder() -> None:
     assert "(base layer: cannot import higher layers)" in text
 
 
+def test_visual_layer_tree_builder_escapes_sibling_groups() -> None:
+    layers: list[str | list[str]] = ["api", ["auth", "billing"], "shared"]
+    text = render_layer_tree_text(layers, containers=["acme"], rule_name="CoreLayers")
+    assert "[Layer 1] api (can import: [auth, billing], shared)" in text
+    assert "[Layer 2] [auth, billing] (can import: shared)" in text
+    assert "[Layer 3] shared (base layer: cannot import higher layers)" in text
+
+
 def test_path_utils_normalizer() -> None:
     # to_posix_path
     assert to_posix_path("src\\app\\main.py") == "src/app/main.py"
