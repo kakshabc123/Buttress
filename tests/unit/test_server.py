@@ -181,6 +181,8 @@ class TestServerEndpoints:
         payload = json.dumps({
             "name": "TestDynamicContract",
             "type": "forbidden",
+            "source_modules": ["app.web"],
+            "forbidden_modules": ["app.db"],
             "description": "Dynamic testing contract",
             "severity": "warning",
         }).encode("utf-8")
@@ -294,6 +296,8 @@ class TestServerEndpoints:
         payload = json.dumps({
             "name": "PutContractTest",
             "type": "forbidden",
+            "source_modules": ["app.web"],
+            "forbidden_modules": ["app.db"],
             "description": "Updated via PUT",
             "severity": "info",
         }).encode("utf-8")
@@ -450,6 +454,142 @@ class TestServerEndpoints:
             assert "declared_dependencies" in data
             assert "used_external_modules" in data
             assert "status" in data
+
+    def test_api_rejects_invalid_contract_and_remediation_apply_inputs(self, tmp_path: Path) -> None:
+        from buttress.api.project import Project
+        from buttress.server.api.handlers import register_api_routes
+        from buttress.server.router import Request, Router
+
+        src = tmp_path / "pkg"
+        src.mkdir()
+        (src / "__init__.py").write_text("", encoding="utf-8")
+        (src / "a.py").write_text("import pkg.b\n", encoding="utf-8")
+        (src / "b.py").write_text("", encoding="utf-8")
+        (tmp_path / "buttress.toml").write_text(
+            'source_roots = ["."]\nproject_packages = ["pkg"]\ntreat_warnings_as_errors = true\n\n'
+            '[[contracts]]\nname = "WarnRule"\ntype = "forbidden"\n'
+            'source_modules = ["pkg.a"]\nforbidden_modules = ["pkg.b"]\nseverity = "warning"\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        router = Router()
+        register_api_routes(router, proj)
+
+        # 1. Invalid contract type / missing required fields must return 400 (never 201)
+        for bad_contract in (
+            {"name": "BadType", "type": "nonexistent_contract_type", "severity": "error"},
+            {"name": "MissingForbiddenFields", "type": "forbidden", "severity": "error"},
+            {"name": "TooFewLayers", "type": "layers", "layers": ["only_one"]},
+        ):
+            r = router.dispatch(
+                Request(
+                    method="POST",
+                    path="/api/v1/contracts",
+                    query_params={},
+                    headers={"Content-Type": "application/json"},
+                    body_bytes=json.dumps(bad_contract).encode("utf-8"),
+                )
+            )
+            assert r is not None
+            assert r.status_code == 400
+
+        # 2. POST /api/v1/check must honor treat_warnings_as_errors = true
+        r_check = router.dispatch(
+            Request(method="POST", path="/api/v1/check", query_params={}, headers={}, body_bytes=b"")
+        )
+        assert r_check is not None
+        assert r_check.status_code == 200
+        check_data = json.loads(r_check.body.decode("utf-8"))
+        assert check_data["passed"] is False
+
+        # 3. POST /api/v1/remediations/apply rejects invalid scope and non-list selected_proposal_ids with 400
+        for bad_apply in (
+            {"scope": "bogus_scope"},
+            {"scope": 123},
+            {"selected_proposal_ids": "not_a_list"},
+            {"selected_proposal_ids": [123]},
+        ):
+            r_apply = router.dispatch(
+                Request(
+                    method="POST",
+                    path="/api/v1/remediations/apply",
+                    query_params={},
+                    headers={"Content-Type": "application/json"},
+                    body_bytes=json.dumps(bad_apply).encode("utf-8"),
+                )
+            )
+            assert r_apply is not None
+            assert r_apply.status_code == 400
+
+    def test_api_maps_unresolved_module_to_422_and_traversal_to_403(self, tmp_path: Path) -> None:
+        from buttress.api.project import Project
+        from buttress.server.api.handlers import register_api_routes
+        from buttress.server.router import Request, Router
+
+        src = tmp_path / "pkg"
+        src.mkdir()
+        (src / "__init__.py").write_text("", encoding="utf-8")
+        (src / "a.py").write_text("import completely_non_existent_module_xyz\n", encoding="utf-8")
+        (tmp_path / "buttress.toml").write_text(
+            'source_roots = ["."]\nproject_packages = ["pkg"]\nstrict = true\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        router = Router()
+        register_api_routes(router, proj)
+
+        for method, path in (
+            ("GET", "/api/v1/violations/f1"),
+            ("POST", "/api/v1/baseline"),
+            ("GET", "/api/v1/baseline/diff"),
+        ):
+            r = router.dispatch(
+                Request(method=method, path=path, query_params={}, headers={}, body_bytes=b"")
+            )
+            assert r is not None
+            assert r.status_code == 422
+
+        # SecurityTraversalError during apply/undo maps to 403
+        proj_clean_dir = tmp_path / "clean"
+        proj_clean_dir.mkdir()
+        (proj_clean_dir / "buttress.toml").write_text('source_roots = ["."]\n', encoding="utf-8")
+        proj2 = Project.open(proj_clean_dir)
+
+        from buttress.domain.exceptions import SecurityTraversalError
+
+        def raise_traversal(*args, **kwargs):
+            raise SecurityTraversalError(path="../evil", base_dir=str(proj_clean_dir), reason="Escapes root")
+
+        proj2.apply_remediations = raise_traversal  # type: ignore[method-assign]
+        proj2.rollback_remediation = raise_traversal  # type: ignore[method-assign]
+        router2 = Router()
+        register_api_routes(router2, proj2)
+
+        r_apply_403 = router2.dispatch(
+            Request(
+                method="POST",
+                path="/api/v1/remediations/apply",
+                query_params={},
+                headers={"Content-Type": "application/json"},
+                body_bytes=json.dumps({"finding_id": "f1"}).encode("utf-8"),
+            )
+        )
+        assert r_apply_403 is not None
+        assert r_apply_403.status_code == 403
+
+        r_undo_403 = router2.dispatch(
+            Request(
+                method="POST",
+                path="/api/v1/remediations/undo",
+                query_params={},
+                headers={"Content-Type": "application/json"},
+                body_bytes=json.dumps({"tx_id": "tx1"}).encode("utf-8"),
+            )
+        )
+        assert r_undo_403 is not None
+        assert r_undo_403.status_code == 403
 
 
 

@@ -41,9 +41,24 @@ def test_api_get_contract_types_direct(tmp_path: Path) -> None:
 
 
 def test_api_contracts_crud_with_custom_contract(tmp_path: Path) -> None:
-    """Test creating, reading, and deleting a custom contract via REST API."""
+    """Test creating, reading, and deleting a custom plugin contract via REST API."""
+    plugin_file = tmp_path / "custom_naming_plugin.py"
+    plugin_file.write_text(
+        """from buttress.contracts.base import ContractBase
+
+class CustomNamingContract(ContractBase):
+    contract_type = "custom_naming"
+    required_fields = ("prefix",)
+    def __init__(self, name: str, prefix: str = "", **kwargs):
+        super().__init__(name, **kwargs)
+        self.prefix = prefix
+    def evaluate(self, graph, context=None):
+        return self.create_result(passed=True)
+""",
+        encoding="utf-8",
+    )
     cfg_file = tmp_path / "buttress.toml"
-    cfg_file.write_text('packages = ["app"]\ncontracts = []\n', encoding="utf-8")
+    cfg_file.write_text('packages = ["app"]\nplugins = ["custom_naming_plugin.py"]\ncontracts = []\n', encoding="utf-8")
 
     proj = Project.open(tmp_path)
     router = Router()

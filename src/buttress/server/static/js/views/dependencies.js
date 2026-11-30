@@ -96,6 +96,9 @@ export async function renderDependencies(container, { isStale }) {
   let selectedModId = store.get().selectedModule || (nodes[0]?.id || null);
   let activeDirection = "outgoing";
   let currentModuleDetail = null;
+  let modSeq = 0;
+  let pathSeq = 0;
+  let extSeq = 0;
 
   function renderModuleList() {
     const q = searchEl.value.trim().toLowerCase();
@@ -172,6 +175,7 @@ export async function renderDependencies(container, { isStale }) {
 
   async function loadModuleRelations(modId) {
     if (!modId) return;
+    const seq = ++modSeq;
     selectedModId = modId;
     store.set({ selectedModule: modId });
     renderModuleList();
@@ -179,7 +183,7 @@ export async function renderDependencies(container, { isStale }) {
 
     try {
       const mod = await API.getModule(modId);
-      if (isStale()) return;
+      if (isStale() || seq !== modSeq) return;
       currentModuleDetail = mod;
       renderDirectionTable();
 
@@ -200,7 +204,9 @@ export async function renderDependencies(container, { isStale }) {
         store.navigate("inspector", { moduleId: mod.module_id });
       });
     } catch (err) {
-      detailsEl.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      if (!isStale() && seq === modSeq) {
+        detailsEl.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      }
     }
   }
 
@@ -235,10 +241,12 @@ export async function renderDependencies(container, { isStale }) {
   if (nodes.length > 1) tgtSelect.value = nodes[nodes.length - 1].id;
 
   document.getElementById("btn-trace-path").addEventListener("click", async () => {
+    const seq = ++pathSeq;
     const out = document.getElementById("path-result-body");
     out.innerHTML = `<div class="text-muted">Computing shortest chain…</div>`;
     try {
       const res = await API.getDependencyPath(srcSelect.value, tgtSelect.value);
+      if (isStale() || seq !== pathSeq) return;
       if (!res.connected) {
         out.innerHTML = emptyStateHtml("No Path Found", `No directed import path exists from ${res.source} to ${res.target}.`);
         return;
@@ -268,12 +276,15 @@ export async function renderDependencies(container, { isStale }) {
         </div>
       `;
     } catch (err) {
-      out.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      if (!isStale() && seq === pathSeq) {
+        out.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      }
     }
   });
 
   // External packages loader
   async function loadExternal() {
+    const seq = ++extSeq;
     const out = document.getElementById("ext-deps-body");
     out.innerHTML = `<div class="text-muted">Auditing manifests and imports…</div>`;
     try {
@@ -282,6 +293,7 @@ export async function renderDependencies(container, { isStale }) {
         include_dev: document.getElementById("ext-dev").checked,
         strict_conditional: document.getElementById("ext-cond").checked,
       });
+      if (isStale() || seq !== extSeq) return;
       const manifests = res.manifest_sources || [];
       const undeclared = res.undeclared_modules || [];
       const uninstalled = res.uninstalled_modules || [];
@@ -295,14 +307,15 @@ export async function renderDependencies(container, { isStale }) {
           <div class="kpi-card"><span class="kpi-label">Undeclared Third-Party</span><span class="kpi-value ${undeclared.length ? "text-err" : "text-pass"}">${undeclared.length}</span></div>
           <div class="kpi-card"><span class="kpi-label">Uninstalled Modules</span><span class="kpi-value ${uninstalled.length ? "text-warn" : ""}">${uninstalled.length}</span></div>
         </div>
-        ${
-          issues.length === 0
-            ? emptyStateHtml("External Dependencies Aligned", "Declared package manifests match third-party static imports.")
-            : `<div class="mono text-secondary" style="font-size:12px;">${issues.map((item) => escapeHtml(`${item.kind}: ${item.module}`)).join("<br>")}</div>`
+        ${issues.length === 0
+          ? emptyStateHtml("External Dependencies Aligned", "Declared package manifests match third-party static imports.")
+          : `<div class="mono text-secondary" style="font-size:12px;">${issues.map((item) => escapeHtml(`${item.kind}: ${item.module}`)).join("<br>")}</div>`
         }
       `;
     } catch (err) {
-      out.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      if (!isStale() && seq === extSeq) {
+        out.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      }
     }
   }
   document.getElementById("btn-refresh-ext").addEventListener("click", loadExternal);

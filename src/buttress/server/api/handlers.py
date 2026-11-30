@@ -29,6 +29,22 @@ from buttress.server.router import (
 )
 
 
+def _parse_remediation_scope(raw_scope: Any) -> str:
+    """Validate and normalize remediation scope strings."""
+    if raw_scope is None:
+        return "project"
+    if not isinstance(raw_scope, str):
+        raise ValueError(
+            f"Invalid remediation scope type '{type(raw_scope).__name__}'. Expected one of: project, file, contract, violation."
+        )
+    scope = raw_scope.strip().lower()
+    if scope not in ("project", "file", "contract", "violation"):
+        raise ValueError(
+            f"Invalid remediation scope '{scope}'. Expected one of: project, file, contract, violation."
+        )
+    return scope
+
+
 def register_api_routes(router: Router, project: Project) -> None:
     """Register all API v1 endpoints onto router using provided Project context."""
 
@@ -403,6 +419,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "remediation_hint": getattr(matched, "guidance", getattr(matched, "remediation_hint", "")),
                 "is_suppressed": matched in suppressed_violations,
             })
+        except UnresolvedModuleError as exc:
+            return error_response(f"Analysis incomplete: {exc}", status_code=422, code="ANALYSIS_INCOMPLETE")
         except Exception as exc:
             return error_response(f"Failed to fetch violation details: {exc}", status_code=500)
 
@@ -447,12 +465,15 @@ def register_api_routes(router: Router, project: Project) -> None:
                     "remediation_hint": getattr(f, "guidance", getattr(f, "remediation_hint", "")),
                 }
 
-            active_errors = [
+            failing_severities = (
+                {"error", "warning"} if project.config.treat_warnings_as_errors else {"error"}
+            )
+            active_failing = [
                 f for f in active_violations
-                if (f.severity.value if hasattr(f.severity, "value") else str(f.severity)) == "error"
+                if (f.severity.value if hasattr(f.severity, "value") else str(f.severity)) in failing_severities
             ]
             return json_response({
-                "passed": len(active_errors) == 0,
+                "passed": len(active_failing) == 0,
                 "active_violations": [serialize_finding(f) for f in active_violations],
                 "suppressed_violations": [serialize_finding(f) for f in suppressed_violations],
                 "active_count": len(active_violations),
@@ -478,6 +499,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "created_at": baseline.generated_at,
                 "entries": [e.to_dict() for e in baseline.entries.values()],
             })
+        except ConfigurationError as exc:
+            return error_response(exc.message, status_code=400, code=exc.error_code)
         except Exception as exc:
             return error_response(f"Failed to fetch baseline: {exc}", status_code=500)
 
@@ -491,6 +514,10 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "count": len(baseline.entries),
                 "entries": [e.to_dict() for e in baseline.entries.values()],
             })
+        except UnresolvedModuleError as exc:
+            return error_response(f"Analysis incomplete: {exc}", status_code=422, code="ANALYSIS_INCOMPLETE")
+        except ConfigurationError as exc:
+            return error_response(exc.message, status_code=400, code=exc.error_code)
         except Exception as exc:
             return error_response(f"Failed to create baseline: {exc}", status_code=500)
 
@@ -518,6 +545,10 @@ def register_api_routes(router: Router, project: Project) -> None:
                 ],
                 "resolved_entries": [e.to_dict() for e in diff.resolved_entries],
             })
+        except UnresolvedModuleError as exc:
+            return error_response(f"Analysis incomplete: {exc}", status_code=422, code="ANALYSIS_INCOMPLETE")
+        except ConfigurationError as exc:
+            return error_response(exc.message, status_code=400, code=exc.error_code)
         except Exception as exc:
             return error_response(f"Failed to compute baseline diff: {exc}", status_code=500)
 
@@ -710,13 +741,10 @@ def register_api_routes(router: Router, project: Project) -> None:
     def get_remediation_plan(req: Request) -> Response:
         """Evaluate architectural findings and compute remediation proposals and conflict matrix."""
         try:
-            scope = (req.query_param("scope", "project") or "project").strip().lower()
-            if scope not in ("project", "file", "contract", "violation"):
-                return error_response(
-                    f"Invalid remediation scope '{scope}'. Expected one of: project, file, contract, violation.",
-                    status_code=400,
-                    code="BAD_REQUEST",
-                )
+            try:
+                scope = _parse_remediation_scope(req.query_param("scope", "project"))
+            except ValueError as exc:
+                return error_response(str(exc), status_code=400, code="BAD_REQUEST")
             file_filter = req.query_param("file")
             contract_filter = req.query_param("contract")
             rule_filter = req.query_param("rule")
@@ -749,14 +777,31 @@ def register_api_routes(router: Router, project: Project) -> None:
     def post_remediation_apply(req: Request) -> Response:
         """Apply approved remediation proposal(s) under atomic transaction with post-fix verification."""
         try:
-            body = req.json()
+            try:
+                body = req.json()
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                return error_response(f"Invalid JSON request body: {exc}", status_code=400, code="BAD_REQUEST")
             if body is None:
                 body = {}
             if not isinstance(body, dict):
-                return error_response("Request body must be a JSON object", status_code=400)
+                return error_response("Request body must be a JSON object", status_code=400, code="BAD_REQUEST")
             finding_id = body.get("finding_id")
+            if finding_id is not None and (not isinstance(finding_id, str) or not finding_id.strip()):
+                return error_response("'finding_id' must be a non-empty string.", status_code=400, code="BAD_REQUEST")
             selected_ids = body.get("selected_proposal_ids")
-            scope = body.get("scope", "project")
+            if selected_ids is not None:
+                if not isinstance(selected_ids, list) or any(
+                    not isinstance(pid, str) or not pid.strip() for pid in selected_ids
+                ):
+                    return error_response(
+                        "'selected_proposal_ids' must be a list of non-empty strings.",
+                        status_code=400,
+                        code="BAD_REQUEST",
+                    )
+            try:
+                scope = _parse_remediation_scope(body.get("scope", "project"))
+            except ValueError as exc:
+                return error_response(str(exc), status_code=400, code="BAD_REQUEST")
             include_stale = bool(body.get("include_stale", False))
             safe_only = bool(body.get("safe_only", False))
 
@@ -775,6 +820,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "transaction": record.to_dict(),
                 "verification": verification.to_dict(),
             })
+        except SecurityTraversalError as exc:
+            return error_response(exc.message, status_code=403, code=exc.error_code)
         except StaleFileError as exc:
             return error_response(f"Remediation aborted: {exc}", status_code=409, code="STALE_FILE_CONFLICT")
         except RemediationTransactionError as exc:
@@ -798,14 +845,17 @@ def register_api_routes(router: Router, project: Project) -> None:
     def post_remediation_undo(req: Request) -> Response:
         """Safely rollback an applied remediation transaction by ID."""
         try:
-            body = req.json()
+            try:
+                body = req.json()
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                return error_response(f"Invalid JSON request body: {exc}", status_code=400, code="BAD_REQUEST")
             if body is None:
                 body = {}
             if not isinstance(body, dict):
-                return error_response("Request body must be a JSON object", status_code=400)
+                return error_response("Request body must be a JSON object", status_code=400, code="BAD_REQUEST")
             tx_id = body.get("tx_id")
-            if not tx_id:
-                return error_response("Missing 'tx_id' parameter in request body", status_code=400)
+            if not isinstance(tx_id, str) or not tx_id.strip():
+                return error_response("Missing or invalid 'tx_id' parameter in request body", status_code=400, code="BAD_REQUEST")
 
             record, verification = project.rollback_remediation(tx_id)
             return json_response({
@@ -813,6 +863,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "transaction": record.to_dict(),
                 "verification": verification.to_dict(),
             })
+        except SecurityTraversalError as exc:
+            return error_response(exc.message, status_code=403, code=exc.error_code)
         except RollbackConflictError as exc:
             return error_response(f"Rollback aborted: {exc}", status_code=409, code="ROLLBACK_CONFLICT")
         except RemediationTransactionError as exc:

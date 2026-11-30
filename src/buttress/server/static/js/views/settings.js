@@ -235,6 +235,13 @@ export async function renderSettings(container, { isStale }) {
       return;
     }
 
+    if (!savedPayload || !draftValues) {
+      host.innerHTML = errorMsg
+        ? `<div class="panel-surface panel-body text-err">${escapeHtml(errorMsg)}</div>`
+        : `<div class="text-muted">Loading workspace configuration…</div>`;
+      return;
+    }
+
     const ro = savedPayload.readonly || {};
     const envs = savedPayload.env_overrides || {};
 
@@ -500,11 +507,24 @@ export async function renderSettings(container, { isStale }) {
       activeTab = btn.getAttribute("data-set-tab");
       errorMsg = "";
       container.querySelectorAll("[data-set-tab]").forEach((b) => b.classList.toggle("active", b === btn));
-      renderTab();
+      renderTab().catch((err) => {
+        if (!isStale()) {
+          host.innerHTML = `<div class="panel-surface panel-body text-err">${escapeHtml(err.message)}</div>`;
+        }
+      });
     });
   });
 
-  await refreshAllData();
+  try {
+    await refreshAllData();
+  } catch (err) {
+    if (isStale()) return;
+    errorMsg = err?.message || "Failed to load workspace settings.";
+    if (CONFIG_TABS.has(activeTab) || activeTab === "remediation") {
+      host.innerHTML = `<div class="panel-surface panel-body text-err">${escapeHtml(errorMsg)}</div>`;
+    }
+    return;
+  }
   if (!isStale()) {
     await renderTab();
   }

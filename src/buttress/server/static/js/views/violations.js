@@ -66,6 +66,8 @@ export async function renderViolations(container, { isStale }) {
   let checkData = null;
   let currentPage = 1;
   let selectedId = store.get().selectedFindingId;
+  let inspectSeq = 0;
+  let loadSeq = 0;
 
   const sevEl = document.getElementById("vio-sev-filter");
   const statusEl = document.getElementById("vio-status-filter");
@@ -77,6 +79,7 @@ export async function renderViolations(container, { isStale }) {
 
   async function inspectViolation(findingId) {
     if (!findingId) return;
+    const seq = ++inspectSeq;
     selectedId = findingId;
     store.set({ selectedFindingId: findingId });
     renderTable();
@@ -84,7 +87,7 @@ export async function renderViolations(container, { isStale }) {
 
     try {
       const detail = await API.getViolation(findingId);
-      if (isStale()) return;
+      if (isStale() || seq !== inspectSeq) return;
       const chain = detail.dependency_chain || [];
       detailEl.innerHTML = `
         <div style="display:flex; flex-direction:column; gap:12px;">
@@ -139,7 +142,9 @@ export async function renderViolations(container, { isStale }) {
         store.navigate("inspector", { moduleId: detail.importer });
       });
     } catch (err) {
-      detailEl.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      if (!isStale() && seq === inspectSeq) {
+        detailEl.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      }
     }
   }
 
@@ -226,8 +231,10 @@ export async function renderViolations(container, { isStale }) {
   }
 
   async function loadData(force = false) {
-    checkData = await store.ensureCheck(force);
-    if (isStale()) return;
+    const seq = ++loadSeq;
+    const res = await store.ensureCheck(force);
+    if (isStale() || seq !== loadSeq) return;
+    checkData = res;
 
     const all = [...(checkData.active_violations || []), ...(checkData.suppressed_violations || [])];
     const rules = Array.from(new Set(all.map((v) => v.rule_name))).sort();

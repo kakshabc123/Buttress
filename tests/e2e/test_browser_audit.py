@@ -405,7 +405,9 @@ class TestBrowserAuditAndInteractionMatrix:
         page.click("#btn-fit-view")
         node = page.locator("#main-graph-svg .node-group").first
         node.click()
-        page.wait_for_timeout(300)
+        page.wait_for_function(
+            "() => (document.querySelector('#arch-node-details')?.innerText || '').toUpperCase().includes('INSTABILITY')"
+        )
         assert "INSTABILITY" in page.locator("#arch-node-details").inner_text().upper()
 
         # 5. Remediation AST Diff Workbench & Sync Tab
@@ -594,13 +596,46 @@ class TestBrowserAuditAndInteractionMatrix:
         page.fill("#contract-name", "E2EModulePolicyRule")
         page.fill("#contract-desc", "Enforce strict domain imports")
         page.wait_for_selector("#rule-custom-json", state="visible")
-        page.fill("#rule-custom-json", '{"allowed_paths": ["ecommerce.domain"]}')
+        page.fill("#rule-custom-json", '{"policies": [{"path": "ecommerce.domain", "depends_on": ["ecommerce.models"]}]}')
         page.click("#create-contract-form button[type='submit']")
 
         page.wait_for_timeout(400)
         assert "E2EModulePolicyRule" in page.locator("#contracts-list").inner_text()
         toml_text = (root / "buttress.toml").read_text(encoding="utf-8")
         assert "E2EModulePolicyRule" in toml_text
-        assert "allowed_paths" in toml_text
+        assert "policies" in toml_text
+
+        # Create and edit a declarative contract with info severity via UI (must preserve type & severity)
+        page.click("#btn-toggle-new-contract")
+        page.wait_for_selector("#new-contract-panel", state="visible")
+        page.select_option("#contract-type", "declarative")
+        page.select_option("#contract-severity", "info")
+        page.fill("#contract-name", "E2EDeclarativeInfo")
+        page.fill("#contract-desc", "Declarative boundary rule")
+        page.wait_for_selector("#custom-sources", state="visible")
+        page.fill("#custom-sources", "ecommerce.models")
+        page.fill("#custom-forbidden", "ecommerce.web")
+        page.click("#create-contract-form button[type='submit']")
+        page.wait_for_timeout(400)
+        assert "E2EDeclarativeInfo" in page.locator("#contracts-list").inner_text()
+
+        # Click Edit on E2EDeclarativeInfo and re-save without changing type/severity
+        page.locator(".btn-edit-c[data-name='E2EDeclarativeInfo']").click()
+        page.wait_for_selector("#new-contract-panel", state="visible")
+        assert page.locator("#contract-type").input_value() == "declarative"
+        assert page.locator("#contract-severity").input_value() == "info"
+        page.fill("#contract-desc", "Updated declarative rule")
+        page.click("#create-contract-form button[type='submit']")
+        page.wait_for_timeout(400)
+        assert "Updated declarative rule" in (root / "buttress.toml").read_text(encoding="utf-8")
+
+        # Clicking Settings Help/About tabs immediately after navigation must produce zero pageerrors
+        page_errors = []
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.goto(f"{url}#settings", wait_until="domcontentloaded")
+        page.locator("[data-set-tab='project']").click()
+        page.locator("[data-set-tab='help']").click()
+        page.wait_for_timeout(400)
+        assert page_errors == []
 
         context.close()

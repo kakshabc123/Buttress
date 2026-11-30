@@ -89,21 +89,26 @@ export async function renderOverview(container, { isStale, onCleanup }) {
 
   const loaderHost = document.getElementById("ov-loading-strip");
   const loader = mountProgressLoader(loaderHost, "Aggregating architecture & verification metrics…");
+  onCleanup?.(() => loader.stop());
 
-  const [project, graph, health, checkRes, contractsRes, auditRes, diffRes, impactRes, historyRes] =
-    await Promise.all([
-      store.ensureProject(),
-      store.ensureGraph(),
-      store.ensureHealth(),
-      store.ensureCheck(),
-      store.ensureContracts().catch(() => ({ contracts: [] })),
-      API.auditContracts().catch(() => null),
-      API.getBaselineDiff().catch(() => null),
-      API.getTestImpact().catch(() => null),
-      API.getRemediationHistory().catch(() => ({ transactions: [] })),
-    ]);
-
-  loader.done();
+  let project, graph, health, checkRes, contractsRes, auditRes, diffRes, impactRes, historyRes;
+  try {
+    [project, graph, health, checkRes, contractsRes, auditRes, diffRes, impactRes, historyRes] =
+      await Promise.all([
+        store.ensureProject(),
+        store.ensureGraph(),
+        store.ensureHealth(),
+        store.ensureCheck(),
+        store.ensureContracts().catch(() => ({ contracts: [] })),
+        API.auditContracts().catch(() => null),
+        API.getBaselineDiff().catch(() => null),
+        API.getTestImpact().catch(() => null),
+        API.getRemediationHistory().catch(() => ({ transactions: [] })),
+      ]);
+    loader.done();
+  } finally {
+    loader.stop();
+  }
   if (isStale()) return;
   if (loaderHost) loaderHost.innerHTML = "";
 

@@ -101,6 +101,10 @@ export async function renderRemediation(container, { isStale }) {
   let currentPlan = null;
   let activeProposal = null;
   let selectedFindingId = store.get().selectedFindingId;
+  let proposalSeq = 0;
+  let planSeq = 0;
+  let syncSeq = 0;
+  let historySeq = 0;
 
   const scopeSelect = document.getElementById("sel-rem-scope");
   const includeStaleCheck = document.getElementById("chk-rem-include-stale");
@@ -111,6 +115,7 @@ export async function renderRemediation(container, { isStale }) {
   const btnFixAll = document.getElementById("btn-fix-all");
 
   async function selectProposal(findingId) {
+    const seq = ++proposalSeq;
     selectedFindingId = findingId;
     store.set({ selectedFindingId: findingId });
 
@@ -125,7 +130,7 @@ export async function renderRemediation(container, { isStale }) {
     } catch (_err) {
       // Use plan proposal if preview unavailable
     }
-    if (isStale()) return;
+    if (isStale() || seq !== proposalSeq) return;
 
     activeProposal = proposal;
     diffContainer.innerHTML = renderDiffViewerHtml(proposal);
@@ -159,13 +164,15 @@ export async function renderRemediation(container, { isStale }) {
   }
 
   async function loadPlan() {
+    const seq = ++planSeq;
     suggestionsList.innerHTML = `<div class="panel-body text-muted">Evaluating proposals…</div>`;
     try {
-      currentPlan = await API.getRemediationPlan({
+      const nextPlan = await API.getRemediationPlan({
         scope: scopeSelect.value,
         include_stale: Boolean(includeStaleCheck?.checked),
       });
-      if (isStale()) return;
+      if (isStale() || seq !== planSeq) return;
+      currentPlan = nextPlan;
 
       const rawProposals = currentPlan.proposals || [];
       const order = { automatic: 0, requires_input: 1, blocked: 2, manual: 3 };
@@ -210,15 +217,18 @@ export async function renderRemediation(container, { isStale }) {
         proposals[0].finding_id;
       await selectProposal(initialId);
     } catch (err) {
-      suggestionsList.innerHTML = `<div class="panel-body text-err">${escapeHtml(err.message)}</div>`;
+      if (!isStale() && seq === planSeq) {
+        suggestionsList.innerHTML = `<div class="panel-body text-err">${escapeHtml(err.message)}</div>`;
+      }
     }
   }
 
   async function loadSyncProposals() {
+    const seq = ++syncSeq;
     const panel = document.getElementById("sync-proposals-panel");
     try {
       const res = await API.getSyncPreview();
-      if (isStale()) return;
+      if (isStale() || seq !== syncSeq) return;
       const entries = Object.entries(res.proposals || {});
       if (entries.length === 0 || res.changed === false) {
         panel.innerHTML = emptyStateHtml("Boundaries Synchronized", "Declared module dependencies in buttress.toml match actual static imports.");
@@ -245,15 +255,18 @@ export async function renderRemediation(container, { isStale }) {
         </div>
       `;
     } catch (err) {
-      panel.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      if (!isStale() && seq === syncSeq) {
+        panel.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      }
     }
   }
 
   async function loadHistory() {
+    const seq = ++historySeq;
     const host = document.getElementById("remediation-history-container");
     try {
       const res = await API.getRemediationHistory();
-      if (isStale()) return;
+      if (isStale() || seq !== historySeq) return;
       const txs = res.transactions || [];
       if (txs.length === 0) {
         host.innerHTML = `<div class="panel-body">${emptyStateHtml("No Transactions Recorded", "Applied auto-remediation patches are logged here for safe one-click rollback.")}</div>`;

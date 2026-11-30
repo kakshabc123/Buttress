@@ -111,11 +111,13 @@ export async function renderArchitecture(container, { isStale, onCleanup }) {
   let tableMode = false;
   let controller = null;
   let selectedId = store.get().selectedModule;
+  let nodeSeq = 0;
 
   edgeFocusBtn.setAttribute("aria-pressed", String(focusEdgesOnly));
   edgeFocusBtn.className = focusEdgesOnly ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
 
   async function selectNode(modId) {
+    const seq = ++nodeSeq;
     selectedId = modId;
     store.set({ selectedModule: modId });
     if (controller) controller.highlightNeighborhood(modId, true);
@@ -123,7 +125,7 @@ export async function renderArchitecture(container, { isStale, onCleanup }) {
 
     try {
       const mod = await API.getModule(modId);
-      if (isStale()) return;
+      if (isStale() || seq !== nodeSeq) return;
       detailsBody.innerHTML = `
         <div style="display:flex; flex-direction:column; gap:12px;">
           <div>
@@ -169,7 +171,9 @@ export async function renderArchitecture(container, { isStale, onCleanup }) {
         store.navigate("dependencies", { moduleId: mod.module_id });
       });
     } catch (err) {
-      detailsBody.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      if (!isStale() && seq === nodeSeq) {
+        detailsBody.innerHTML = `<div class="text-err">${escapeHtml(err.message)}</div>`;
+      }
     }
   }
 

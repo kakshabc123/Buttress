@@ -5,7 +5,7 @@ import { API } from "../core/api.js";
 import { store } from "../core/state.js";
 import { copyToClipboard, emptyStateHtml, escapeHtml, mountProgressLoader } from "../core/dom.js";
 
-export async function renderTestImpact(container, { isStale }) {
+export async function renderTestImpact(container, { isStale, onCleanup }) {
   container.innerHTML = `
     <div class="page-header-bar">
       <div>
@@ -24,16 +24,19 @@ export async function renderTestImpact(container, { isStale }) {
   `;
 
   let lastTests = [];
+  let impactSeq = 0;
 
   async function loadImpact() {
+    const seq = ++impactSeq;
     const body = document.getElementById("impact-body");
     const copyBtn = document.getElementById("btn-copy-pytest");
     const loader = mountProgressLoader(body, "Computing transitive blast radius…");
+    onCleanup?.(() => loader.stop());
 
     try {
       const [impact, project] = await Promise.all([API.getTestImpact(), store.ensureProject()]);
       loader.done();
-      if (isStale()) return;
+      if (isStale() || seq !== impactSeq) return;
 
       lastTests = impact.impacted_tests || [];
       copyBtn.disabled = lastTests.length === 0 && !impact.all_tests_triggered;
@@ -135,7 +138,11 @@ export async function renderTestImpact(container, { isStale }) {
         btn.addEventListener("click", () => store.navigate("inspector", { moduleId: btn.getAttribute("data-mod") }));
       });
     } catch (err) {
-      body.innerHTML = `<div class="panel panel-body text-err">${escapeHtml(err.message)}</div>`;
+      if (!isStale() && seq === impactSeq && body) {
+        body.innerHTML = `<div class="panel panel-body text-err">${escapeHtml(err.message)}</div>`;
+      }
+    } finally {
+      loader.stop();
     }
   }
 

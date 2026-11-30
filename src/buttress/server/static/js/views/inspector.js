@@ -35,6 +35,7 @@ export async function renderInspector(container, { isStale }) {
   const violations = checkRes?.active_violations || [];
   let selectedId = store.get().selectedModule || (nodes[0]?.id || null);
   let currentTab = "overview";
+  let selectSeq = 0;
 
   const listEl = document.getElementById("insp-module-list");
   const searchEl = document.getElementById("insp-module-search");
@@ -67,6 +68,7 @@ export async function renderInspector(container, { isStale }) {
       detailPanel.innerHTML = emptyStateHtml("No Modules Found", "Scan your workspace to inspect Python modules.");
       return;
     }
+    const seq = ++selectSeq;
     selectedId = modId;
     store.set({ selectedModule: modId });
     renderList();
@@ -74,7 +76,7 @@ export async function renderInspector(container, { isStale }) {
     detailPanel.innerHTML = `<div class="panel-body text-muted">Loading module details…</div>`;
     try {
       const mod = await API.getModule(modId);
-      if (isStale()) return;
+      if (isStale() || seq !== selectSeq) return;
 
       const modViolations = violations.filter(
         (v) =>

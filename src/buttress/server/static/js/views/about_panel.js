@@ -7,7 +7,14 @@ import { escapeHtml } from "../core/dom.js";
 export async function renderAboutSection(host, { isStale }) {
   host.innerHTML = `<div class="text-muted">Loading product metadata…</div>`;
 
-  const data = await API.getAbout();
+  let data;
+  try {
+    data = await API.getAbout();
+  } catch (err) {
+    if (isStale()) return;
+    host.innerHTML = `<div class="panel-surface panel-body text-err">Failed to load product metadata: ${escapeHtml(err?.message || "Unknown error")}</div>`;
+    return;
+  }
   if (isStale()) return;
 
   const prod = data.product || {};

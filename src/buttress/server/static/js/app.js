@@ -140,8 +140,10 @@ function bindGlobalSearch() {
   const input = document.getElementById("global-search-input");
   const dropdown = document.getElementById("global-search-results");
   if (!input || !dropdown) return;
+  let searchSeq = 0;
 
   async function runSearch() {
+    const seq = ++searchSeq;
     const q = input.value.trim().toLowerCase();
     if (!q) {
       dropdown.hidden = true;
@@ -155,6 +157,7 @@ function bindGlobalSearch() {
         store.ensureContracts(),
         store.ensureCheck(),
       ]);
+      if (seq !== searchSeq || input.value.trim().toLowerCase() !== q) return;
 
       const modules = (graph?.nodes || []).filter((n) => n.id.toLowerCase().includes(q)).slice(0, 6);
       const contracts = (contractsRes?.contracts || []).filter((c) => (c.name || "").toLowerCase().includes(q)).slice(0, 4);

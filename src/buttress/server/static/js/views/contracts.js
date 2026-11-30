@@ -89,6 +89,7 @@ export async function renderContracts(container, { isStale, onCleanup }) {
               <option value="acyclic_siblings">acyclic_siblings</option>
               <option value="public_interface">public_interface</option>
               <option value="custom" selected>custom (Declarative)</option>
+              <option value="declarative">declarative (Declarative)</option>
             </select>
           </div>
           <div>
@@ -96,6 +97,8 @@ export async function renderContracts(container, { isStale, onCleanup }) {
             <select id="contract-severity" class="select" style="width:100%;">
               <option value="error">Error</option>
               <option value="warning">Warning</option>
+              <option value="info">Info</option>
+              <option value="hint">Hint</option>
             </select>
           </div>
         </div>
@@ -167,7 +170,7 @@ export async function renderContracts(container, { isStale, onCleanup }) {
       builtins.forEach((t) => {
         html += `<option value="${escapeHtml(t.contract_type)}">${escapeHtml(t.contract_type)} — ${escapeHtml(t.description || t.class_name)}</option>`;
       });
-      html += `</optgroup><optgroup label="Custom Rule Builder"><option value="custom" selected>custom — Declarative Rule Builder</option></optgroup>`;
+      html += `</optgroup><optgroup label="Custom Rule Builder"><option value="custom" selected>custom — Declarative Rule Builder</option><option value="declarative">declarative — Declarative Rule Builder</option></optgroup>`;
       if (plugins.length > 0) {
         html += `<optgroup label="Custom Plugins">`;
         plugins.forEach((t) => {
@@ -594,7 +597,17 @@ export async function renderContracts(container, { isStale, onCleanup }) {
         nameInput.value = c.name;
         nameInput.disabled = true;
         typeSelect.value = c.type;
-        document.getElementById("contract-severity").value = c.severity || "error";
+        if (typeSelect.value !== c.type && c.type) {
+          const extraOpt = document.createElement("option");
+          extraOpt.value = c.type;
+          extraOpt.textContent = c.type;
+          typeSelect.appendChild(extraOpt);
+          typeSelect.value = c.type;
+        }
+        const sevSel = document.getElementById("contract-severity");
+        const normSev = String(c.severity || "error").toLowerCase();
+        sevSel.value = normSev;
+        if (!sevSel.value) sevSel.value = "error";
         document.getElementById("contract-desc").value = c.description || "";
         renderDynamicFields(c.type, c);
         openPanel();

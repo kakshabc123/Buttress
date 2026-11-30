@@ -268,6 +268,25 @@ class Project:
         if severity not in ("error", "warning", "info", "hint"):
             raise ConfigurationError(f"Invalid contract severity '{severity}'.")
 
+        from buttress.configuration.validator import validate_configuration_semantics
+
+        candidate_contract = dict(contract)
+        candidate_cfg = ButtressConfig(
+            contracts=[candidate_contract],
+            plugins=list(self.config.plugins),
+        )
+        validate_configuration_semantics(
+            candidate_cfg,
+            config_path=cfg_file if cfg_file.is_file() else None,
+            registry=self._contract_service.registry,
+        )
+        try:
+            self._contract_service.registry.create_contract(candidate_contract)
+        except ConfigurationError:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise ConfigurationError(f"Invalid contract configuration '{contract_name}': {exc}") from exc
+
         if not cfg_file.is_file():
             cfg_file.parent.mkdir(parents=True, exist_ok=True)
             cfg_file.write_text("", encoding="utf-8")

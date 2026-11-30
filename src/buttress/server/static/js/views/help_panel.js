@@ -80,10 +80,21 @@ export async function renderHelpSection(host, { isStale }) {
     </div>
   `;
 
-  const [cliData, aboutData] = await Promise.all([
-    API.getHelpCli(),
-    API.getAbout().catch(() => ({ docs: [] })),
-  ]);
+  let cliData;
+  let aboutData;
+  try {
+    [cliData, aboutData] = await Promise.all([
+      API.getHelpCli(),
+      API.getAbout().catch(() => ({ docs: [] })),
+    ]);
+  } catch (err) {
+    if (isStale()) return;
+    const bodyEl = document.getElementById("help-tab-body");
+    if (bodyEl) {
+      bodyEl.innerHTML = `<div class="panel-surface panel-body text-err">Failed to load CLI reference: ${escapeHtml(err?.message || "Unknown error")}</div>`;
+    }
+    return;
+  }
   if (isStale()) return;
 
   let activeHelpTab = "cli";
