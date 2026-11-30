@@ -68,7 +68,7 @@ Every generated `RemediationProposal` (`src/buttress/remediation/models.py`) car
 3. **Mirrored Backups:** Original source files are saved to `.buttress/backups/<tx_id>/<relative_path>.bak` mirroring directory hierarchy so identical filenames in different packages (`a/views.py` and `b/views.py`) never overwrite one another.
 4. **Atomic Writes:** Transformed file contents are written to temporary files and swapped into place using `atomic_write`.
 5. **Post-Fix Verification (`PostFixVerifier`):** Re-parses modified files and re-evaluates contracts immediately, reporting `target_violations_resolved`, `target_violations_remaining`, and any unintended `new_violations`.
-6. **File-Locked History Ledger:** Appends `TransactionRecord` atomically under `locked_file_transaction` into `.buttress/remediation_history.json`.
+6. **File-Locked History Ledger & Fail-Safe Recovery:** Appends `TransactionRecord` atomically under `locked_file_transaction` into `.buttress/remediation_history.json`. Unreadable or corrupt history raises `RemediationTransactionError` without overwriting prior records; failed history persistence rolls back modified source files; and failed write recovery preserves `.buttress/backups/<tx_id>/` intact.
 
 ## 5. CLI & Web UI Workflows
 

@@ -14,6 +14,7 @@ from buttress.remediation.models import (
     RemediationScope,
 )
 from buttress.remediation.transaction import (
+    RemediationTransactionError,
     RollbackConflictError,
     StaleFileError,
     TransactionManager,
@@ -603,4 +604,209 @@ def test_cross_platform_path_normalization_and_foreign_drive_rejection(
     assert (Path(record.backup_path) / "src" / "pkg" / "mod.py.bak").is_file()
     mgr.rollback_transaction(record.tx_id)
     assert target.read_text(encoding="utf-8") == orig
+
+
+def test_apply_plan_rolls_back_source_files_when_history_persist_fails(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bug 1: source files must be rolled back if _append_history() fails after writing."""
+    target = temp_project / "app.py"
+    orig = target.read_text(encoding="utf-8")
+    plan = RemediationPlan(
+        plan_id="plan_hist_fail",
+        created_at=1.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_hf",
+                finding_id="f_hf",
+                rule_id="remove_unused_forbidden_import",
+                rule_name="Remove unused",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove unused",
+                file_path="app.py",
+                source_hash_before=TransactionManager.compute_file_hash(orig),
+                edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, ""),),
+            ),
+        ),
+    )
+
+    mgr = TransactionManager(project_root=temp_project)
+
+    def fail_append(_record: object) -> None:
+        raise OSError("disk full while writing history")
+
+    monkeypatch.setattr(mgr, "_append_history", fail_append)
+
+    with pytest.raises(RemediationTransactionError, match="rolled back"):
+        mgr.apply_plan(plan)
+
+    assert target.read_text(encoding="utf-8") == orig
+    assert list(mgr.backup_dir.glob("tx_*")) == []
+
+
+def test_apply_plan_preserves_backup_when_write_and_recovery_both_fail(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bug 2: backup directory must NOT be deleted when write recovery fails."""
+    file_a = temp_project / "app.py"
+    file_b = temp_project / "b.py"
+    file_b.write_text("import other_bad\n\ndef helper():\n    return 1\n", encoding="utf-8")
+    orig_a = file_a.read_text(encoding="utf-8")
+    orig_b = file_b.read_text(encoding="utf-8")
+
+    plan = RemediationPlan(
+        plan_id="plan_rb_fail",
+        created_at=1.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_a",
+                finding_id="f_a",
+                rule_id="r",
+                rule_name="Edit a",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Edit a",
+                file_path="app.py",
+                source_hash_before=TransactionManager.compute_file_hash(orig_a),
+                edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, ""),),
+            ),
+            RemediationProposal(
+                proposal_id="p_b",
+                finding_id="f_b",
+                rule_id="r",
+                rule_name="Edit b",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Edit b",
+                file_path="b.py",
+                source_hash_before=TransactionManager.compute_file_hash(orig_b),
+                edits=(FileEdit(Path("b.py"), 1, 0, 2, 0, ""),),
+            ),
+        ),
+    )
+
+    import buttress.remediation.transaction as tx_mod
+
+    orig_atomic_write = tx_mod.atomic_write
+
+    def fail_on_second_write(path: Path, content: str, encoding: str = "utf-8") -> None:
+        if path.name == "b.py":
+            raise OSError("simulated write failure on b.py")
+        orig_atomic_write(path, content, encoding=encoding)
+
+    def fail_recovery_bytes(_path: Path, _data: bytes) -> None:
+        raise OSError("simulated recovery failure")
+
+    monkeypatch.setattr(tx_mod, "atomic_write", fail_on_second_write)
+    monkeypatch.setattr(tx_mod, "atomic_write_bytes", fail_recovery_bytes)
+
+    mgr = TransactionManager(project_root=temp_project)
+    with pytest.raises(RemediationTransactionError, match="backup preserved"):
+        mgr.apply_plan(plan)
+
+    tx_dirs = list(mgr.backup_dir.glob("tx_*"))
+    assert len(tx_dirs) == 1
+    assert (tx_dirs[0] / "app.py.bak").is_file()
+    assert (tx_dirs[0] / "b.py.bak").is_file()
+
+
+def test_list_history_raises_on_unreadable_or_corrupt_history(temp_project: Path) -> None:
+    """Bug 3: list_history() must raise RemediationTransactionError instead of returning []."""
+    mgr = TransactionManager(project_root=temp_project)
+    assert mgr.list_history() == []
+
+    mgr.history_file.parent.mkdir(parents=True, exist_ok=True)
+    mgr.history_file.write_text("{corrupt json", encoding="utf-8")
+    with pytest.raises(RemediationTransactionError, match="Failed to read remediation history"):
+        mgr.list_history()
+
+    mgr.history_file.write_text('{"transactions": "not-a-list"}', encoding="utf-8")
+    with pytest.raises(RemediationTransactionError, match="'transactions' must be a list"):
+        mgr.list_history()
+
+
+def test_append_history_preserves_corrupt_history_and_rolls_back(temp_project: Path) -> None:
+    """Bug 4: _append_history() must not overwrite corrupt existing history."""
+    target = temp_project / "app.py"
+    orig = target.read_text(encoding="utf-8")
+
+    mgr = TransactionManager(project_root=temp_project)
+    mgr.history_file.parent.mkdir(parents=True, exist_ok=True)
+    corrupt_payload = '{"version": 1, "transactions": [CORRUPT'
+    mgr.history_file.write_text(corrupt_payload, encoding="utf-8")
+
+    plan = RemediationPlan(
+        plan_id="plan_corrupt_hist",
+        created_at=1.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_ch",
+                finding_id="f_ch",
+                rule_id="r",
+                rule_name="Remove unused",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove unused",
+                file_path="app.py",
+                source_hash_before=TransactionManager.compute_file_hash(orig),
+                edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, ""),),
+            ),
+        ),
+    )
+
+    with pytest.raises(RemediationTransactionError, match="rolled back"):
+        mgr.apply_plan(plan)
+
+    assert mgr.history_file.read_text(encoding="utf-8") == corrupt_payload
+    assert target.read_text(encoding="utf-8") == orig
+
+
+def test_rollback_raises_and_reverts_when_history_update_fails(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bug 5: _update_history_record() failure must surface and keep state consistent."""
+    target = temp_project / "app.py"
+    orig = target.read_text(encoding="utf-8")
+    plan = RemediationPlan(
+        plan_id="plan_upd_fail",
+        created_at=1.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_uf",
+                finding_id="f_uf",
+                rule_id="r",
+                rule_name="Remove unused",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove unused",
+                file_path="app.py",
+                source_hash_before=TransactionManager.compute_file_hash(orig),
+                edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, ""),),
+            ),
+        ),
+    )
+
+    mgr = TransactionManager(project_root=temp_project)
+    record = mgr.apply_plan(plan)
+    modified = target.read_text(encoding="utf-8")
+    assert modified != orig
+
+    import buttress.remediation.transaction as tx_mod
+
+    def fail_history_write(path: Path, content: str, encoding: str = "utf-8") -> None:
+        if path == mgr.history_file:
+            raise OSError("history write denied")
+        raise AssertionError(f"Unexpected atomic_write target: {path}")
+
+    monkeypatch.setattr(tx_mod, "atomic_write", fail_history_write)
+
+    with pytest.raises(RemediationTransactionError, match="Failed to update remediation history"):
+        mgr.rollback_transaction(record.tx_id)
+
+    # Restored file was reverted to pre-rollback state and history still shows rolled_back=False
+    assert target.read_text(encoding="utf-8") == modified
+    persisted = mgr.get_transaction(record.tx_id)
+    assert persisted is not None
+    assert persisted.rolled_back is False
+
 

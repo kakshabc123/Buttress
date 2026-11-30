@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/buttress/"><img src="https://img.shields.io/pypi/v/buttress?label=pypi&color=18181b&style=flat-square&logo=pypi&logoColor=white" alt="PyPI v0.2.1" /></a>
+  <a href="https://pypi.org/project/buttress/"><img src="https://img.shields.io/pypi/v/buttress?label=pypi&color=18181b&style=flat-square&logo=pypi&logoColor=white" alt="PyPI v0.2.2" /></a>
   <img src="https://img.shields.io/badge/python-%3E%3D3.10-18181b?style=flat-square&logo=python&logoColor=white" alt="Python >=3.10" />
-  <img src="https://img.shields.io/badge/version-0.2.1-18181b?style=flat-square" alt="Version 0.2.1" />
+  <img src="https://img.shields.io/badge/version-0.2.2-18181b?style=flat-square" alt="Version 0.2.2" />
   <img src="https://img.shields.io/badge/license-MIT-18181b?style=flat-square" alt="License MIT" />
   <img src="https://img.shields.io/badge/typing-mypy%20strict-18181b?style=flat-square" alt="mypy strict" />
   <img src="https://img.shields.io/badge/linter-ruff-18181b?style=flat-square" alt="ruff" />

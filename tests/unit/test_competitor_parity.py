@@ -176,8 +176,21 @@ class TestTachParity:
         assert any("Visibility violation" in f.message for f in res.findings)
 
     def test_utility_module_exemption(self) -> None:
-        policy = ModulePolicy(path="app.utils", is_utility=True)
-        assert policy.is_utility
+        stmts = [
+            _make_stmt("app.service", "app.utils.helpers"),
+            _make_stmt("app.utils.helpers", "app.secret"),
+        ]
+        graph = DependencyGraph.from_import_statements(stmts)
+
+        service_policy = ModulePolicy(path="app.service", depends_on=())
+        utils_policy = ModulePolicy(path="app.utils", depends_on=(), is_utility=True)
+        contract = ModulePolicyContract(policies=[service_policy, utils_policy])
+        res = contract.evaluate(graph)
+
+        assert not res.passed
+        assert len(res.findings) == 1
+        assert res.findings[0].source_module == "app.utils.helpers"
+        assert res.findings[0].target_module == "app.secret"
 
     def test_unchecked_module_exemption(self) -> None:
         stmts = [

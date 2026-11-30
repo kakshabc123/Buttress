@@ -36,9 +36,11 @@ pytest tests/unit -q
 | `tests/unit/test_server.py` | Complete HTTP endpoint contract testing (`/api/v1/*`), traversal guards, oversized payloads (`413`), contract CRUD, baselines, sync, and test impact APIs. |
 | `tests/unit/test_settings_help_about_api.py` | Comment-preserving TOML patching (`buttress.toml` & `[tool.buttress]`), environment override blocking, validation error isolation, 1:1 Click CLI introspection parity, and verified product/developer metadata. |
 | `tests/unit/test_contracts.py` & domain tests | Evaluators for `forbidden`, `protected`, `layers`, `independence`, `acyclic_siblings`, `module_policy`, `public_interface`, and `DeclarativeContract`. |
-| `tests/unit/test_remediation_*.py` | LibCST AST transforms, all 6 built-in rules, conflict detection, SHA-256 stale file checks, atomic multi-file backup snapshots, post-fix verification, and rollback conflict rejection. |
+| `tests/unit/test_remediation_*.py` | LibCST AST transforms, all 6 built-in rules, conflict detection, SHA-256 stale file checks, atomic multi-file backup snapshots, post-fix verification, transaction fault-injection recovery, and rollback conflict rejection. |
+| `tests/unit/test_backward_compatibility_and_critical_paths.py` | Public Python API (`Project`, `scan_project`, `check_project`) across `buttress.toml` and `pyproject.toml`, corrupt SQLite cache recovery, and REST API corrupt history surfacing (`500`). |
 | `tests/unit/test_cli_commands.py` & `test_cli_exit_codes.py` | Click CLI command execution and exact mapping to exit codes `0`, `1`, `2`, `3`, `4`, `5`, and `130`. |
 | `tests/unit/test_large_repo_benchmark.py` | Scale benchmarks simulating 1,000+ modules and 3,000+ edges to verify graph traversal latency and recursion safety. |
+| `tests/parity/test_competitor_differential.py` | Differential parity suite executing real `lint-imports` (`import-linter`) and `tach` (`tach check`) side-by-side against `buttress check` on shared fixture projects, verifying parity and intentional semantic differences (`# tach-ignore` vs `# buttress: ignore`, Tach config-time vs Buttress graph-time `visibility`). |
 | `tests/e2e/test_browser_audit.py` | Headless Chromium Playwright verification across all 11 Web UI views, zero console/HTTP errors, 7 responsive desktop/tablet/mobile viewports, monochrome visual rules, zero-badge checks, graph clustering, contract CRUD, live settings editing, Help GitHub docs links, About metadata, and full Remediation preview/apply/history/undo. |
 
 ## 3. Running Live Browser E2E Tests
@@ -65,4 +67,4 @@ uv run pytest tests/unit --cov=buttress --cov-report=term-missing
 
 ## 5. Continuous Integration Gates
 
-`.github/workflows/ci.yml` executes automated checks on pushes and pull requests (`pytest`, `mypy --strict src/buttress`). Always ensure `ruff check src tests`, `mypy src/buttress`, `pytest tests/unit`, and `pytest tests/e2e/test_browser_audit.py` pass before tagging or merging release branches.
+`.github/workflows/ci.yml` executes automated checks on pushes and pull requests (`ruff check src tests`, `mypy src/buttress`, `pytest tests/unit --cov=buttress --cov-fail-under=68`, and `pytest tests/e2e/test_browser_audit.py`). Run `pytest tests/parity -v` when `import-linter` and `tach` (or `uvx`) are available to execute live differential parity checks.

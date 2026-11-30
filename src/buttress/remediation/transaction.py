@@ -10,7 +10,7 @@ import shutil
 import time
 import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from buttress.domain.exceptions import ButtressError, SecurityTraversalError
 from buttress.remediation.models import (
@@ -210,6 +210,7 @@ class TransactionManager:
         tx_backup_dir.mkdir(parents=True, exist_ok=True)
 
         original_contents: dict[str, str] = {}
+        original_bytes: dict[str, bytes] = {}
         original_hashes: dict[str, str] = {}
         modified_contents: dict[str, str] = {}
         new_hashes: dict[str, str] = {}
@@ -234,6 +235,7 @@ class TransactionManager:
                         raise StaleFileError(rel_path, exp, current_hash)
 
                 original_contents[rel_path] = current_content
+                original_bytes[rel_path] = raw_bytes
                 original_hashes[rel_path] = current_hash
 
                 # Save backup snapshot with mirrored path to prevent collisions (preserve exact bytes/line endings)
@@ -270,21 +272,18 @@ class TransactionManager:
                 written_files.append(rel_path)
         except Exception as exc:
             logger.error("Error during atomic write phase: %s. Rolling back written files.", exc)
-            # Rollback already written files from backup with per-file resilience
-            for rel_path in written_files:
-                abs_path = self._resolve_safe_path(rel_path)
-                try:
-                    orig_text = original_contents[rel_path]
-                    restore_text = (
-                        orig_text.replace("\r\n", "\n").replace("\n", "\r\n")
-                        if crlf_flags.get(rel_path)
-                        else orig_text
-                    )
-                    atomic_write(abs_path, restore_text, encoding="utf-8")
-                except Exception as rb_exc:
-                    logger.critical("Failed to rollback file '%s' during transaction abort: %s", rel_path, rb_exc)
-            shutil.rmtree(tx_backup_dir, ignore_errors=True)
-            raise RemediationTransactionError(f"Write operation failed; transaction rolled back: {exc}", tx_id=tx_id) from exc
+            failed_rollbacks = self._restore_written_files(written_files, original_bytes)
+            if not failed_rollbacks:
+                shutil.rmtree(tx_backup_dir, ignore_errors=True)
+                raise RemediationTransactionError(
+                    f"Write operation failed; transaction rolled back: {exc}",
+                    tx_id=tx_id,
+                ) from exc
+            raise RemediationTransactionError(
+                f"Write operation failed ({exc}); rollback failed for {failed_rollbacks}; "
+                f"backup preserved at '{tx_backup_dir}'.",
+                tx_id=tx_id,
+            ) from exc
 
         # 3. Create and Persist Transaction Record
         record_files = [record_keys[norm] for norm in edits_by_file]
@@ -300,7 +299,22 @@ class TransactionManager:
             rolled_back=False,
         )
 
-        self._append_history(record)
+        try:
+            self._append_history(record)
+        except Exception as exc:
+            logger.error("Failed to persist transaction history for %s: %s. Rolling back written files.", tx_id, exc)
+            failed_rollbacks = self._restore_written_files(written_files, original_bytes)
+            if not failed_rollbacks:
+                shutil.rmtree(tx_backup_dir, ignore_errors=True)
+                raise RemediationTransactionError(
+                    f"Failed to persist transaction history; source changes rolled back: {exc}",
+                    tx_id=tx_id,
+                ) from exc
+            raise RemediationTransactionError(
+                f"Failed to persist transaction history ({exc}); rollback failed for {failed_rollbacks}; "
+                f"backup preserved at '{tx_backup_dir}'.",
+                tx_id=tx_id,
+            ) from exc
         return record
 
     def rollback_transaction(self, tx_id: str) -> TransactionRecord:
@@ -385,21 +399,77 @@ class TransactionManager:
 
         # 3. Update History
         record.rolled_back = True
-        self._update_history_record(record)
+        try:
+            self._update_history_record(record)
+        except Exception as exc:
+            record.rolled_back = False
+            for prev_path in restored_paths:
+                if prev_path in pre_rollback_contents:
+                    try:
+                        atomic_write_bytes(prev_path, pre_rollback_contents[prev_path])
+                    except Exception as rb_exc:
+                        logger.critical("Failed to revert rollback on '%s' after history update error: %s", prev_path, rb_exc)
+            raise RemediationTransactionError(
+                f"Failed to update remediation history for '{tx_id}': {exc}",
+                tx_id=tx_id,
+            ) from exc
         return record
+
+    def _restore_written_files(
+        self,
+        written_files: Sequence[str],
+        original_bytes: dict[str, bytes],
+    ) -> list[str]:
+        """Restore already-written files to original bytes and return any paths that failed to restore."""
+        failed: list[str] = []
+        for rel_path in written_files:
+            try:
+                abs_path = self._resolve_safe_path(rel_path)
+                atomic_write_bytes(abs_path, original_bytes[rel_path])
+            except Exception as rb_exc:
+                logger.critical("Failed to rollback file '%s' during transaction abort: %s", rel_path, rb_exc)
+                failed.append(rel_path)
+        return failed
+
+    def _read_history_records_raw(self) -> list[dict[str, Any]]:
+        """Read and validate transaction dictionaries from history_file without silencing errors."""
+        try:
+            data = json.loads(self.history_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise RemediationTransactionError(
+                f"Failed to read remediation history from '{self.history_file}': {exc}"
+            ) from exc
+
+        if not isinstance(data, dict):
+            raise RemediationTransactionError(
+                f"Invalid remediation history format in '{self.history_file}': expected JSON object."
+            )
+        txs = data.get("transactions")
+        if not isinstance(txs, list):
+            raise RemediationTransactionError(
+                f"Invalid remediation history format in '{self.history_file}': 'transactions' must be a list."
+            )
+        for idx, entry in enumerate(txs):
+            if not isinstance(entry, dict):
+                raise RemediationTransactionError(
+                    f"Invalid transaction entry at index {idx} in '{self.history_file}'."
+                )
+            try:
+                TransactionRecord.from_dict(entry)
+            except Exception as exc:
+                raise RemediationTransactionError(
+                    f"Corrupt transaction entry at index {idx} in '{self.history_file}': {exc}"
+                ) from exc
+        return list(txs)
 
     def list_history(self) -> list[TransactionRecord]:
         """Return all transaction records ordered newest first."""
         if not self.history_file.is_file():
             return []
-        try:
-            data = json.loads(self.history_file.read_text(encoding="utf-8"))
-            records = [TransactionRecord.from_dict(d) for d in data.get("transactions", [])]
-            records.sort(key=lambda r: r.timestamp, reverse=True)
-            return records
-        except Exception as exc:
-            logger.warning("Failed to read remediation history from %s: %s", self.history_file, exc)
-            return []
+        raw_records = self._read_history_records_raw()
+        records = [TransactionRecord.from_dict(d) for d in raw_records]
+        records.sort(key=lambda r: r.timestamp, reverse=True)
+        return records
 
     def get_transaction(self, tx_id: str) -> Optional[TransactionRecord]:
         """Fetch a specific transaction record by ID."""
@@ -411,32 +481,47 @@ class TransactionManager:
     def _append_history(self, record: TransactionRecord) -> None:
         """Persist a new transaction record to disk atomically."""
         self.history_file.parent.mkdir(parents=True, exist_ok=True)
-        with locked_file_transaction(self.history_file):
-            transactions = []
-            if self.history_file.is_file():
-                try:
-                    data = json.loads(self.history_file.read_text(encoding="utf-8"))
-                    transactions = data.get("transactions", [])
-                except Exception:
-                    transactions = []
-
-            transactions.append(record.to_dict())
-            payload = json.dumps({"version": 1, "transactions": transactions}, indent=2)
-            atomic_write(self.history_file, payload, encoding="utf-8")
+        try:
+            with locked_file_transaction(self.history_file):
+                transactions = self._read_history_records_raw() if self.history_file.is_file() else []
+                transactions.append(record.to_dict())
+                payload = json.dumps({"version": 1, "transactions": transactions}, indent=2)
+                atomic_write(self.history_file, payload, encoding="utf-8")
+        except RemediationTransactionError:
+            raise
+        except Exception as exc:
+            raise RemediationTransactionError(
+                f"Failed to append remediation history for '{record.tx_id}': {exc}",
+                tx_id=record.tx_id,
+            ) from exc
 
     def _update_history_record(self, updated: TransactionRecord) -> None:
         """Update an existing transaction record in the persistent history file."""
         if not self.history_file.is_file():
-            return
+            raise RemediationTransactionError(
+                f"Remediation history file '{self.history_file}' does not exist.",
+                tx_id=updated.tx_id,
+            )
         try:
             with locked_file_transaction(self.history_file):
-                data = json.loads(self.history_file.read_text(encoding="utf-8"))
-                txs = data.get("transactions", [])
+                txs = self._read_history_records_raw()
+                found = False
                 for i, d in enumerate(txs):
                     if d.get("tx_id") == updated.tx_id:
                         txs[i] = updated.to_dict()
+                        found = True
                         break
+                if not found:
+                    raise RemediationTransactionError(
+                        f"Transaction '{updated.tx_id}' not found in history '{self.history_file}'.",
+                        tx_id=updated.tx_id,
+                    )
                 payload = json.dumps({"version": 1, "transactions": txs}, indent=2)
                 atomic_write(self.history_file, payload, encoding="utf-8")
+        except RemediationTransactionError:
+            raise
         except Exception as exc:
-            logger.error("Failed to update remediation history: %s", exc)
+            raise RemediationTransactionError(
+                f"Failed to update remediation history for '{updated.tx_id}': {exc}",
+                tx_id=updated.tx_id,
+            ) from exc

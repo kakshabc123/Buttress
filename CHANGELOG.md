@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-30
+
+### Fixed
+- **Remediation Transaction Atomicity & History Integrity (`src/buttress/remediation/transaction.py`)**:
+  - Rolled back modified source files cleanly whenever `_append_history()` fails in `apply_plan()`, preventing unrecorded source mutations.
+  - Preserved `.buttress/backups/<tx_id>/` intact whenever write recovery fails instead of deleting recoverable `.bak` snapshots.
+  - Raised explicit `RemediationTransactionError` in `list_history()` / `_read_history_records_raw()` when `remediation_history.json` is unreadable or corrupt instead of returning `[]`.
+  - Prevented `_append_history()` from overwriting corrupt existing history with an empty list.
+  - Propagated `_update_history_record()` persistence failures in `rollback_transaction()` (and reverted restored files on failure) instead of logging and returning success.
+
+### Added
+- **Real Competitor Differential Parity Suite (`#10`)**: Added `tests/parity/test_competitor_differential.py` executing real `lint-imports` (`import-linter`) and `tach` (`tach check`) against shared fixture projects, upgraded `test_utility_module_exemption` in `tests/unit/test_competitor_parity.py` to evaluate graph behavior, and documented intentional semantic differences in `docs/testing.md`.
+- **Backward Compatibility & Critical-Path Regression Tests**: Added `tests/unit/test_backward_compatibility_and_critical_paths.py` and 5 fault-injection tests in `tests/unit/test_remediation_transaction_safety.py`.
+
+### Changed
+- **Documentation Consistency Audit**: Aligned `pyproject.toml`, `src/buttress/version.py`, `README.md`, `CHANGELOG.md`, `docs/requirements.md`, `docs/testing.md`, and `docs/remediation.md` with `0.2.2` and verified codebase behavior.
+
 ## [0.2.1] - 2026-11-30
 
 ### Fixed
