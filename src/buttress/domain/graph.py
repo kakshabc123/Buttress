@@ -221,41 +221,148 @@ class DependencyGraph:
             return 0.0
         return round(ce / total, 3)
 
+    def _compute_reachable_sccs(
+        self,
+        start: str,
+        *,
+        include_type_checking: bool,
+    ) -> list[list[str]]:
+        """Run iterative Tarjan SCC from `start`, returning SCCs in bottom-up (sink-first) order."""
+        index = 0
+        indices: dict[str, int] = {start: 0}
+        lowlinks: dict[str, int] = {start: 0}
+        index = 1
+        stack: list[str] = [start]
+        on_stack: set[str] = {start}
+        sccs: list[list[str]] = []
+
+        call_stack: list[tuple[str, Any]] = [
+            (start, iter(sorted(self.direct_dependencies(start, include_type_checking=include_type_checking))))
+        ]
+
+        while call_stack:
+            node, neighbors = call_stack[-1]
+            try:
+                neighbor = next(neighbors)
+                if neighbor not in self._nodes or neighbor == node:
+                    continue
+                if neighbor not in indices:
+                    indices[neighbor] = lowlinks[neighbor] = index
+                    index += 1
+                    stack.append(neighbor)
+                    on_stack.add(neighbor)
+                    call_stack.append((
+                        neighbor,
+                        iter(sorted(self.direct_dependencies(neighbor, include_type_checking=include_type_checking))),
+                    ))
+                elif neighbor in on_stack:
+                    lowlinks[node] = min(lowlinks[node], indices[neighbor])
+            except StopIteration:
+                call_stack.pop()
+                if lowlinks[node] == indices[node]:
+                    scc: list[str] = []
+                    while True:
+                        w = stack.pop()
+                        on_stack.remove(w)
+                        scc.append(w)
+                        if w == node:
+                            break
+                    sccs.append(scc)
+                if call_stack:
+                    parent, _ = call_stack[-1]
+                    lowlinks[parent] = min(lowlinks[parent], lowlinks[node])
+
+        return sccs
+
+    def _compute_scc_node_depths(
+        self,
+        scc: list[str],
+        depths: dict[str, int],
+        *,
+        include_type_checking: bool,
+    ) -> None:
+        """Compute deterministic longest simple-path depths for nodes in a non-trivial SCC."""
+        scc_set = set(scc)
+        sorted_scc = sorted(scc)
+        exit_base: dict[str, int] = {}
+        internal_adj: dict[str, list[str]] = {}
+
+        for u in sorted_scc:
+            best_exit = 0
+            in_nbrs: list[str] = []
+            for v in sorted(self.direct_dependencies(u, include_type_checking=include_type_checking)):
+                if v not in self._nodes or v == u:
+                    continue
+                if v in scc_set:
+                    in_nbrs.append(v)
+                elif v in depths:
+                    best_exit = max(best_exit, 1 + depths[v])
+            exit_base[u] = best_exit
+            internal_adj[u] = in_nbrs
+
+        if len(sorted_scc) <= 8:
+            # Exact iterative longest simple-path search inside small SCCs
+            for start in sorted_scc:
+                best = exit_base[start]
+                visited: set[str] = {start}
+                dfs_stack: list[tuple[str, int]] = [(start, 0)]
+                while dfs_stack:
+                    curr, idx = dfs_stack[-1]
+                    nbrs = internal_adj[curr]
+                    if idx < len(nbrs):
+                        dfs_stack[-1] = (curr, idx + 1)
+                        nxt = nbrs[idx]
+                        if nxt not in visited:
+                            visited.add(nxt)
+                            path_len = len(visited) - 1
+                            best = max(best, path_len + exit_base[nxt])
+                            dfs_stack.append((nxt, 0))
+                    else:
+                        dfs_stack.pop()
+                        visited.discard(curr)
+                depths[start] = best
+            return
+
+        # Deterministic polynomial fallback for large SCCs (> 8 nodes):
+        # Compute shortest (simple) intra-SCC hop distances from every node via BFS
+        for start in sorted_scc:
+            dist: dict[str, int] = {start: 0}
+            queue: deque[str] = deque([start])
+            best = max(1 if internal_adj[start] else 0, exit_base[start])
+            while queue:
+                curr = queue.popleft()
+                curr_d = dist[curr]
+                best = max(best, curr_d + exit_base[curr])
+                for nxt in internal_adj[curr]:
+                    if nxt not in dist:
+                        dist[nxt] = curr_d + 1
+                        queue.append(nxt)
+            depths[start] = best
+
     def dependency_depth(self, module: str, *, include_type_checking: bool = True) -> int:
         """Calculate the maximum length of directed dependency paths originating from module (iterative)."""
         if module not in self._nodes:
             return 0
 
-        memo: dict[str, int] = {}
-        stack: list[tuple[str, Any]] = [
-            (module, iter(self.direct_dependencies(module, include_type_checking=include_type_checking)))
-        ]
-        on_path: set[str] = {module}
+        sccs = self._compute_reachable_sccs(module, include_type_checking=include_type_checking)
+        depths: dict[str, int] = {}
 
-        while stack:
-            curr, neighbors = stack[-1]
-            try:
-                neighbor = next(neighbors)
-                if neighbor not in self._nodes or neighbor == curr:
-                    continue
-                if neighbor in on_path:
-                    continue
-                if neighbor not in memo:
-                    on_path.add(neighbor)
-                    stack.append((
-                        neighbor,
-                        iter(self.direct_dependencies(neighbor, include_type_checking=include_type_checking))
-                    ))
-            except StopIteration:
-                stack.pop()
-                on_path.discard(curr)
+        for scc in sccs:
+            if len(scc) == 1:
+                u = scc[0]
                 max_d = 0
-                for nbr in self.direct_dependencies(curr, include_type_checking=include_type_checking):
-                    if nbr in self._nodes and nbr != curr and nbr in memo:
-                        max_d = max(max_d, 1 + memo[nbr])
-                memo[curr] = max_d
+                for nbr in sorted(self.direct_dependencies(u, include_type_checking=include_type_checking)):
+                    if nbr in self._nodes and nbr != u and nbr in depths:
+                        max_d = max(max_d, 1 + depths[nbr])
+                depths[u] = max_d
+            else:
+                self._compute_scc_node_depths(
+                    scc,
+                    depths,
+                    include_type_checking=include_type_checking,
+                )
 
-        return memo.get(module, 0)
+        return depths.get(module, 0)
 
     def topological_sort(self, *, include_type_checking: bool = True) -> list[str]:
         """Compute a topological ordering of nodes (u appears before v if u imports v).

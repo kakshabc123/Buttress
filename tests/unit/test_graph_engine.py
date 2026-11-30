@@ -122,3 +122,59 @@ class TestDependencyGraph:
         assert data["edge_count"] == 3
         assert len(data["edges"]) == 3
 
+    def test_dependency_depth_deterministic_on_cyclic_graphs(self) -> None:
+        import os
+        import subprocess
+        import sys
+
+        loc = SourceLocation(Path("a.py"), 1, 0)
+        edges_a = [("X", "A"), ("X", "B"), ("A", "B"), ("B", "A"), ("A", "Z"), ("Z", "W")]
+        edges_b = [("X", "B"), ("X", "A"), ("B", "A"), ("A", "B"), ("Z", "W"), ("A", "Z")]
+
+        for edges in (edges_a, edges_b):
+            graph = DependencyGraph.from_import_statements(
+                [ImportStatement(u, v, loc, ImportKind.DIRECT) for u, v in edges]
+            )
+            assert graph.dependency_depth("W") == 0
+            assert graph.dependency_depth("Z") == 1
+            assert graph.dependency_depth("A") == 2
+            assert graph.dependency_depth("B") == 3
+            assert graph.dependency_depth("X") == 4
+
+        # Pure 3-cycle and self-loop with tail
+        pure_cycle = DependencyGraph.from_import_statements(
+            [ImportStatement(u, v, loc, ImportKind.DIRECT) for u, v in [("c1", "c2"), ("c2", "c3"), ("c3", "c1")]]
+        )
+        assert pure_cycle.dependency_depth("c1") == 2
+        assert pure_cycle.dependency_depth("c2") == 2
+
+        # Large SCC (> 8 nodes) must also remain deterministic across edge orders
+        ring = [(f"n{i}", f"n{(i + 1) % 10}") for i in range(10)] + [("entry", "n0"), ("n5", "leaf")]
+        large_cycle_a = DependencyGraph.from_import_statements(
+            [ImportStatement(u, v, loc, ImportKind.DIRECT) for u, v in ring]
+        )
+        large_cycle_b = DependencyGraph.from_import_statements(
+            [ImportStatement(u, v, loc, ImportKind.DIRECT) for u, v in reversed(ring)]
+        )
+        assert large_cycle_a.dependency_depth("entry") == 10  # entry -> n0 -> ... -> n9
+        assert large_cycle_b.dependency_depth("entry") == 10
+
+        # Invariance across PYTHONHASHSEED
+        snippet = (
+            "from pathlib import Path; "
+            "from buttress.domain.graph import DependencyGraph; "
+            "from buttress.domain.import_statement import ImportKind, ImportStatement; "
+            "from buttress.domain.module import SourceLocation; "
+            "loc = SourceLocation(Path('a.py'), 1, 0); "
+            "edges = [('X','A'),('X','B'),('A','B'),('B','A'),('A','Z'),('Z','W')]; "
+            "g = DependencyGraph.from_import_statements([ImportStatement(u,v,loc,ImportKind.DIRECT) for u,v in edges]); "
+            "print(g.dependency_depth('X'), g.dependency_depth('B'), g.dependency_depth('A'))"
+        )
+        outputs = set()
+        for seed in (1, 7, 13, 42, 99):
+            env = os.environ.copy()
+            env["PYTHONHASHSEED"] = str(seed)
+            out = subprocess.check_output([sys.executable, "-c", snippet], env=env, text=True).strip()
+            outputs.add(out)
+        assert outputs == {"4 3 2"}
+
