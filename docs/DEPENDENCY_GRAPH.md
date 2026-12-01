@@ -49,8 +49,8 @@ Key algorithmic guarantees in `DependencyGraph`:
   Uses Breadth-First Search (BFS) from `source` to `target` (or a set of targets) with deterministic sorted neighbor iteration, returning the shortest module chain `["a", "b", "c"]`.
 - **Cycle Detection (`find_cycles`, `cycles`):**
   Uses Tarjan's Strongly Connected Components (SCC) algorithm to identify all non-trivial cyclic components (and self-loops) in $O(V + E)$ time, plus `_find_cycle_path()` to extract representative cycle paths.
-- **Deterministic Cyclic Dependency Depth (`dependency_depth`):**
-  Computes longest-path depth using `_compute_reachable_sccs()` and `_compute_scc_node_depths()` (Tarjan SCC condensation DAG + bottom-up DP). Every node within the same SCC receives identical depth, eliminating insertion-order non-determinism on cyclic graphs.
+- **Deterministic Dependency Depth (`dependency_depth`):**
+  Computes the maximum length of a simple dependency path from the requested module, processing reachable SCCs bottom-up. Depths are per-module; nodes in the same SCC can have different values. Larger SCCs use an exact bounded search because longest simple path is computationally intractable in the general case. If the search budget is exhausted, `GraphDepthCalculationError` is raised instead of returning an approximation.
 - **Coupling & Instability:**
   - $C_a$ (`afferent_coupling`): incoming dependent count.
   - $C_e$ (`efferent_coupling`): outgoing dependency count.
@@ -78,4 +78,5 @@ Every contract evaluator in `src/buttress/contracts/` implements `evaluate(graph
 ## 5. Known Limitations
 
 - `find_all_chains()` enforces a `max_depth` bound to prevent exponential path explosion on dense cyclic graphs.
+- Exact longest-simple-path calculation can require exponential search for some SCCs. The bounded search reports `GraphDepthCalculationError` if it cannot finish, and never substitutes shortest-path distances or another approximation.
 - `topological_sort()` raises a cycle error when cyclic dependencies exist; callers needing cycle-tolerant ordering use SCC-based `dependency_depth()` instead.
