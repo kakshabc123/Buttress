@@ -463,7 +463,7 @@ class TransactionManager:
                     raise SecurityTraversalError(
                         path=component,
                         base_dir=str(tx_backup_dir),
-                        reason=f"Refusing reparse-point backup entry '{component}'.",
+                        reason=f"Refusing symlink or reparse-point backup entry '{component}'.",
                     )
                 if is_directory:
                     if not attributes & file_attribute_directory:
