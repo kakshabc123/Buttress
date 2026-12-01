@@ -216,12 +216,9 @@ class GitAdapter:
     def get_uncommitted_file_changes(self, repo_dir: Path) -> list[GitFileChange]:
         """Return working-tree changes with rename and deletion metadata preserved."""
         resolved_root = repo_dir.resolve()
-        try:
-            out = self._run_git(
-                resolved_root, ["status", "--porcelain", "-z"], strip_output=False
-            )
-        except VcsError:
-            return []
+        out = self._run_git(
+            resolved_root, ["status", "--porcelain", "-z"], strip_output=False
+        )
         return self._parse_uncommitted_changes(out, resolved_root)
 
     def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:

@@ -186,8 +186,16 @@ class TestImpactService:
             )
         changed_files = list(dict.fromkeys(path for change in changes for path in change.paths))
         if include_uncommitted:
+            try:
+                uncommitted_changes = self.git.get_uncommitted_file_changes(root)
+            except VcsError as exc:
+                return _full_run_result(
+                    all_test_files,
+                    f"Git status failed ({exc.message}); running all tests conservatively.",
+                    changed_files,
+                )
             changed_path_set = set(changed_files)
-            for change in self.git.get_uncommitted_file_changes(root):
+            for change in uncommitted_changes:
                 if change not in changes:
                     changes.append(change)
                     for path in change.paths:

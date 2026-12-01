@@ -1,5 +1,6 @@
 """Unit tests for Git VCS adapter and Test Impact Analysis (Milestone 11)."""
 
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -65,6 +66,25 @@ class TestGitAdapter:
         assert adapter.get_changed_files(tmp_path, "HEAD", "HEAD") == []
         run_git.assert_called_once()
 
+    def test_get_uncommitted_file_changes_propagates_status_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        adapter = GitAdapter()
+        error = VcsError("git status --porcelain -z", "permission denied")
+        monkeypatch.setattr(adapter, "_run_git", MagicMock(side_effect=error))
+
+        with pytest.raises(
+            VcsError, match="git status --porcelain -z.*permission denied"
+        ):
+            adapter.get_uncommitted_file_changes(tmp_path)
+
+    def test_get_uncommitted_file_changes_returns_empty_for_clean_repository(
+        self, tmp_path: Path
+    ) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+
+        assert GitAdapter().get_uncommitted_file_changes(tmp_path) == []
+
     def test_map_files_to_modules(self, tmp_path: Path) -> None:
         adapter = GitAdapter()
         file_path = tmp_path / "src" / "myapp" / "core.py"
@@ -127,6 +147,30 @@ class TestTestImpactService:
         assert "Git comparison failed" in result.reason
         assert "running all tests conservatively" in result.reason
         mock_git.get_uncommitted_file_changes.assert_not_called()
+
+    def test_failed_git_status_falls_back_to_all_tests(self, tmp_path: Path) -> None:
+        mock_git = MagicMock()
+        mock_git.is_git_repository.return_value = True
+        mock_git.get_changed_file_changes.return_value = []
+        mock_git.get_uncommitted_file_changes.side_effect = VcsError(
+            "git status --porcelain -z", "permission denied"
+        )
+
+        tests_dir = tmp_path / "tests"
+        tests_dir.mkdir()
+        test_files = [tests_dir / "test_a.py", tests_dir / "test_b.py"]
+        for test_file in test_files:
+            test_file.write_text("def test_ok(): pass\n", encoding="utf-8")
+
+        result = TestImpactService(git_adapter=mock_git).compute_affected_tests(
+            repo_dir=tmp_path,
+        )
+
+        assert result.is_full_run_required is True
+        assert result.affected_test_files == test_files
+        assert result.changed_files == []
+        assert "Git status failed" in result.reason
+        assert "permission denied" in result.reason
 
     def test_successful_empty_diff_keeps_no_tests_selected(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
