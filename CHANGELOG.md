@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Malformed Dependency Requirements (#54)**: Reject invalid PEP 508 entries instead of extracting a valid-looking distribution-name prefix, report the manifest and offending entry, and fail closed to bare names and extras when `packaging` is unavailable.
 - **Non-Strict External Dependency Output (#49)**: Replace the misleading full-success message when uninstalled imports are found in non-strict mode, while preserving JSON `passed` semantics and existing exit codes.
 - **Configured Baseline Path Containment (#51)**: Resolve configured baseline paths against the canonical project root and reject external destinations, including symlink escapes, while preserving valid in-project paths and explicit CLI `--output` behavior.
 - **PEP 735 Dependency-Group Name Validation (#44)**: Validate declared dependency-group names and include-group targets against PEP 735 naming requirements before normalization, rejecting invalid names with clear configuration errors while preserving valid normalized-name matching.
