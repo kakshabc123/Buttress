@@ -12,8 +12,26 @@ from buttress.analysis.scanner import ProjectScanner
 from buttress.analysis.stdlib import is_stdlib_module
 from buttress.configuration.models import ButtressConfig
 from buttress.domain.exceptions import InvalidRelativeImportError, PythonSyntaxAnalysisError
+from buttress.domain.finding import Finding, Severity
 from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import Module, ModuleId, Project, SourceLocation
+from buttress.domain.suppression import SuppressionManager
+
+
+def _suppression_test_finding(
+    finding_id: str,
+    file_path: Path,
+    line: int,
+    rule_name: str = "NoForbidden",
+) -> Finding:
+    return Finding(
+        id=finding_id,
+        rule_name=rule_name,
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message=f"finding {finding_id}",
+        location=SourceLocation(file_path, line, 0),
+    )
 
 
 class TestStdlibAndExternalClassifiers:
@@ -126,6 +144,234 @@ from myapp.api import routes  # buttress: ignore[LayersContract]
         assert supps[0].rule_name is None
         assert supps[1].location.line == 3
         assert supps[1].rule_name == "LayersContract"
+
+    @pytest.mark.parametrize("use_libcst", [False, True])
+    def test_intermediate_multiline_suppression_is_limited_to_enclosing_import(
+        self, tmp_path: Path, use_libcst: bool
+    ) -> None:
+        code = (
+            "from pkg.first import (\n"
+            "    # buttress: ignore\n"
+            "    first,\n"
+            "    second,\n"
+            ")\n"
+            "from pkg.second import (\n"
+            "    neighbor,\n"
+            ")\n"
+        )
+        file_path = tmp_path / "intermediate.py"
+        imports, suppressions = extract_source_imports(
+            code, file_path, "pkg.intermediate", use_libcst=use_libcst
+        )
+
+        assert len(suppressions) == 1
+        assert suppressions[0].line_span == (1, 5)
+        findings = [
+            _suppression_test_finding(
+                stmt.imported_symbol or stmt.target_module,
+                file_path,
+                stmt.location.line,
+            )
+            for stmt in imports
+        ]
+        active, suppressed = SuppressionManager(suppressions).filter_findings(findings)
+
+        assert {finding.id for finding in suppressed} == {"first", "second"}
+        assert [finding.id for finding in active] == ["neighbor"]
+
+    @pytest.mark.parametrize("use_libcst", [False, True])
+    def test_opening_closing_and_alias_line_suppression_matching_is_preserved(
+        self, tmp_path: Path, use_libcst: bool
+    ) -> None:
+        code = (
+            "from pkg.opening import (  # buttress: ignore\n"
+            "    open_one,\n"
+            "    open_two,\n"
+            ")\n"
+            "from pkg.closing import (\n"
+            "    close_one,\n"
+            "    close_two,\n"
+            ")  # buttress: ignore\n"
+            "from pkg.aliases import (\n"
+            "    alias_one,  # buttress: ignore\n"
+            "    alias_two,\n"
+            ")\n"
+        )
+        file_path = tmp_path / "boundaries.py"
+        imports, suppressions = extract_source_imports(
+            code, file_path, "pkg.boundaries", use_libcst=use_libcst
+        )
+
+        assert [suppression.line_span for suppression in suppressions] == [
+            (1, 4),
+            (5, 8),
+            None,
+        ]
+        findings = [
+            _suppression_test_finding(
+                stmt.imported_symbol or stmt.target_module,
+                file_path,
+                stmt.location.line,
+            )
+            for stmt in imports
+        ]
+        active, suppressed = SuppressionManager(suppressions).filter_findings(findings)
+
+        assert {finding.id for finding in suppressed} == {
+            "open_one",
+            "open_two",
+            "close_one",
+            "close_two",
+            "alias_one",
+        }
+        assert [finding.id for finding in active] == ["alias_two"]
+
+    @pytest.mark.parametrize("use_libcst", [False, True])
+    def test_multiline_direct_import_boundary_suppression_matches_imports(
+        self, tmp_path: Path, use_libcst: bool
+    ) -> None:
+        code = "import pkg.first, \\\n    pkg.second  # buttress: ignore\n"
+        file_path = tmp_path / "direct_import.py"
+        imports, suppressions = extract_source_imports(
+            code, file_path, "pkg.direct_import", use_libcst=use_libcst
+        )
+
+        assert len(imports) == 2
+        assert len(suppressions) == 1
+        assert suppressions[0].line_span == (1, 2)
+        findings = [
+            _suppression_test_finding(
+                stmt.target_module,
+                file_path,
+                stmt.location.line,
+            )
+            for stmt in imports
+        ]
+        active, suppressed = SuppressionManager(suppressions).filter_findings(findings)
+
+        assert active == []
+        assert {finding.id for finding in suppressed} == {"pkg.first", "pkg.second"}
+
+    @pytest.mark.parametrize("use_libcst", [False, True])
+    def test_adjacent_imports_sharing_a_line_attach_suppression_to_one_statement(
+        self, tmp_path: Path, use_libcst: bool
+    ) -> None:
+        code = (
+            "from pkg.first import (\n"
+            "    first,\n"
+            "); from pkg.second import (  # buttress: ignore\n"
+            "    second,\n"
+            ")\n"
+        )
+        file_path = tmp_path / "adjacent.py"
+        imports, suppressions = extract_source_imports(
+            code, file_path, "pkg.adjacent", use_libcst=use_libcst
+        )
+
+        assert len(imports) == 2
+        assert len(suppressions) == 1
+        assert suppressions[0].line_span == (3, 5)
+        findings = [
+            _suppression_test_finding(
+                stmt.imported_symbol or stmt.target_module,
+                file_path,
+                stmt.location.line,
+            )
+            for stmt in imports
+        ]
+        active, suppressed = SuppressionManager(suppressions).filter_findings(findings)
+
+        assert [finding.id for finding in active] == ["first"]
+        assert [finding.id for finding in suppressed] == ["second"]
+
+    @pytest.mark.parametrize("use_libcst", [False, True])
+    def test_rule_specific_intermediate_suppression_does_not_leak(
+        self, tmp_path: Path, use_libcst: bool
+    ) -> None:
+        code = (
+            "from pkg.rules import (\n"
+            "    # buttress: ignore[LayersContract]\n"
+            "    restricted,\n"
+            "    also_restricted,\n"
+            ")\n"
+            "from pkg.other import (\n"
+            "    visible,\n"
+            ")\n"
+        )
+        file_path = tmp_path / "rule_specific.py"
+        imports, suppressions = extract_source_imports(
+            code, file_path, "pkg.rule_specific", use_libcst=use_libcst
+        )
+        assert len(suppressions) == 1
+        assert suppressions[0].line_span == (1, 5)
+        findings = [
+            _suppression_test_finding(
+                "restricted_layers", file_path, 3, "LayersContract"
+            ),
+            _suppression_test_finding(
+                "restricted_other_rule", file_path, 3, "OtherContract"
+            ),
+            _suppression_test_finding(
+                "second_alias_layers", file_path, 4, "LayersContract"
+            ),
+            _suppression_test_finding(
+                "neighbor_layers",
+                file_path,
+                next(stmt.location.line for stmt in imports if stmt.imported_symbol == "visible"),
+                "LayersContract",
+            ),
+        ]
+        active, suppressed = SuppressionManager(suppressions).filter_findings(findings)
+
+        assert {finding.id for finding in suppressed} == {
+            "restricted_layers",
+            "second_alias_layers",
+        }
+        assert {finding.id for finding in active} == {
+            "restricted_other_rule",
+            "neighbor_layers",
+        }
+
+    @pytest.mark.parametrize("use_libcst", [False, True])
+    def test_suppression_inside_unrelated_statement_is_not_attached_to_imports(
+        self, tmp_path: Path, use_libcst: bool
+    ) -> None:
+        code = (
+            "from pkg.first import (\n"
+            "    first,\n"
+            ")\n"
+            "values = (\n"
+            "    # buttress: ignore\n"
+            "    calculate(),\n"
+            ")\n"
+            "from pkg.second import (\n"
+            "    second,\n"
+            ")\n"
+        )
+        file_path = tmp_path / "unrelated.py"
+        imports, suppressions = extract_source_imports(
+            code, file_path, "pkg.unrelated", use_libcst=use_libcst
+        )
+
+        assert len(suppressions) == 1
+        assert suppressions[0].line_span is None
+        findings = [
+            _suppression_test_finding(
+                stmt.imported_symbol or stmt.target_module,
+                file_path,
+                stmt.location.line,
+            )
+            for stmt in imports
+        ]
+        findings.append(_suppression_test_finding("unrelated", file_path, 6))
+        active, suppressed = SuppressionManager(suppressions).filter_findings(findings)
+
+        assert suppressed == []
+        assert {finding.id for finding in active} == {
+            "first",
+            "second",
+            "unrelated",
+        }
 
 
 class TestPublicInterfaceExtractor:
