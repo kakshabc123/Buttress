@@ -19,6 +19,7 @@ class Request:
     headers: dict[str, str]
     body_bytes: bytes
     path_params: dict[str, str] = field(default_factory=dict)
+    validated_origin: Optional[str] = None
 
     def json(self) -> Any:
         """Parse body as JSON."""
@@ -142,14 +143,13 @@ class Router:
         normalized_path = request.path.rstrip("/") if len(request.path) > 1 else request.path
 
         if request.method == "OPTIONS":
-            req_origin = request.headers.get("Origin") or request.headers.get("origin")
             preflight_headers = {
                 "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": "Content-Type, Authorization, Origin",
                 "Vary": "Origin",
             }
-            if req_origin:
-                preflight_headers["Access-Control-Allow-Origin"] = req_origin
+            if request.validated_origin is not None:
+                preflight_headers["Access-Control-Allow-Origin"] = request.validated_origin
             return Response(
                 status_code=204,
                 content_type="text/plain",
