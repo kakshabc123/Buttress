@@ -215,3 +215,52 @@ class TestSuppression:
         assert supp.is_used
         assert len(mgr.get_unmatched_suppressions()) == 0
 
+    def test_suppression_manager_resets_is_used_across_evaluations(self) -> None:
+        supp = Suppression(
+            kind=SuppressionKind.CONFIG_RULE,
+            source_module="pkg.a",
+            target_module="pkg.b",
+        )
+        mgr = SuppressionManager([supp])
+
+        matching = Finding(
+            id="f1",
+            rule_name="forbidden",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="err",
+            import_chain=("pkg.a", "pkg.b"),
+        )
+        non_matching = Finding(
+            id="f2",
+            rule_name="forbidden",
+            contract_type="forbidden",
+            severity=Severity.ERROR,
+            message="err",
+            import_chain=("pkg.a", "pkg.c"),
+        )
+
+        active1, suppressed1 = mgr.filter_findings([matching])
+        assert active1 == []
+        assert [f.id for f in suppressed1] == ["f1"]
+        assert supp.is_used is True
+        assert mgr.get_unmatched_suppressions() == []
+        assert mgr.audit_summary() == {
+            "total_suppressions": 1,
+            "used_suppressions": 1,
+            "unmatched_suppressions": 0,
+            "expired_suppressions": 0,
+        }
+
+        active2, suppressed2 = mgr.filter_findings([non_matching])
+        assert [f.id for f in active2] == ["f2"]
+        assert suppressed2 == []
+        assert supp.is_used is False
+        assert mgr.get_unmatched_suppressions() == [supp]
+        assert mgr.audit_summary() == {
+            "total_suppressions": 1,
+            "used_suppressions": 0,
+            "unmatched_suppressions": 1,
+            "expired_suppressions": 0,
+        }
+

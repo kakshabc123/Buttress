@@ -103,6 +103,9 @@ class SuppressionManager:
 
         Marks matching suppressions as is_used=True.
         """
+        for supp in self.suppressions:
+            supp.is_used = False
+
         active: list[Finding] = []
         suppressed: list[Finding] = []
 
