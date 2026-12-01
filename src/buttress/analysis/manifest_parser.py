@@ -279,13 +279,21 @@ class ManifestParser:
                                     deps.development.add(normalize_distribution_name(pkg_name))
 
             # Flit [tool.flit.metadata.requires]
-            flit_reqs = tool_sec.get("flit", {}).get("metadata", {}).get("requires", [])
-            if isinstance(flit_reqs, list):
-                for req_str in flit_reqs:
-                    if isinstance(req_str, str):
-                        name = self._extract_req_name(req_str, path)
-                        if name:
-                            deps.production.add(name)
+            flit_sec = tool_sec.get("flit")
+            if flit_sec is not None:
+                if not isinstance(flit_sec, dict):
+                    raise ManifestParseError(str(path), "Expected [tool.flit] to be a table.")
+                flit_meta = flit_sec.get("metadata")
+                if flit_meta is not None:
+                    if not isinstance(flit_meta, dict):
+                        raise ManifestParseError(str(path), "Expected [tool.flit.metadata] to be a table.")
+                    flit_reqs = flit_meta.get("requires", [])
+                    if isinstance(flit_reqs, list):
+                        for req_str in flit_reqs:
+                            if isinstance(req_str, str):
+                                name = self._extract_req_name(req_str, path)
+                                if name:
+                                    deps.production.add(name)
 
         deps.manifest_sources.append(path)
         return deps

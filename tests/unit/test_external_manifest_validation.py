@@ -1092,3 +1092,40 @@ class TestManifestParserErrorHandling:
         assert resp is not None
         assert resp.status_code == 400
         assert b"CFG_MANIFEST_INVALID" in resp.body
+
+    def test_malformed_tool_flit_non_table_raises_manifest_parse_error(self, tmp_path: Path) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text('[project]\nname = "sample"\n[tool]\nflit = "not-a-table"\n', encoding="utf-8")
+
+        parser = ManifestParser(tmp_path)
+        with pytest.raises(ManifestParseError, match=r"\[tool\.flit\]"):
+            parser.parse_pyproject(pyproject)
+
+    def test_malformed_tool_flit_metadata_non_table_raises_manifest_parse_error(self, tmp_path: Path) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text('[project]\nname = "sample"\n[tool.flit]\nmetadata = "not-a-table"\n', encoding="utf-8")
+
+        parser = ManifestParser(tmp_path)
+        with pytest.raises(ManifestParseError, match=r"\[tool\.flit\.metadata\]"):
+            parser.parse_pyproject(pyproject)
+
+    def test_valid_flit_metadata_and_missing_flit_section(self, tmp_path: Path) -> None:
+        parser = ManifestParser(tmp_path)
+
+        valid_flit = tmp_path / "pyproject.toml"
+        valid_flit.write_text(
+            '[project]\nname = "sample"\n[tool.flit.metadata]\nrequires = ["requests>=2.28"]\n',
+            encoding="utf-8",
+        )
+        deps_valid = parser.parse_pyproject(valid_flit)
+        assert "requests" in deps_valid.production
+
+        missing_meta = tmp_path / "pyproject_no_meta.toml"
+        missing_meta.write_text('[project]\nname = "sample"\n[tool.flit]\nmodule = "sample"\n', encoding="utf-8")
+        deps_no_meta = parser.parse_pyproject(missing_meta)
+        assert deps_no_meta.production == set()
+
+        missing_flit = tmp_path / "pyproject_no_flit.toml"
+        missing_flit.write_text('[project]\nname = "sample"\ndependencies = ["click>=8.0"]\n', encoding="utf-8")
+        deps_no_flit = parser.parse_pyproject(missing_flit)
+        assert deps_no_flit.production == {"click"}
