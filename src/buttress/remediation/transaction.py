@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
+import ntpath
 import os
 import shutil
+import stat
 import time
 import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -139,7 +142,13 @@ class TransactionManager:
         """Calculate deterministic SHA-256 hash for file content."""
         return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
-    def _get_backup_file_path(self, tx_backup_dir: Path, rel_path: str) -> Path:
+    def _get_backup_file_path(
+        self,
+        tx_backup_dir: Path,
+        rel_path: str,
+        *,
+        resolve_candidate: bool = True,
+    ) -> Path:
         """Compute and validate a contained backup path within tx_backup_dir."""
         raw_norm = self._normalize_transaction_path(rel_path)
         if raw_norm.is_absolute() or bool(raw_norm.anchor):
@@ -153,7 +162,12 @@ class TransactionManager:
                 base_dir=str(resolved_tx_dir),
                 reason=f"Invalid empty backup path derived from '{rel_path}'.",
             )
-        candidate = (resolved_tx_dir / raw_norm.parent / f"{raw_norm.name}.bak").resolve()
+        raw_candidate = resolved_tx_dir / raw_norm.parent / f"{raw_norm.name}.bak"
+        candidate = (
+            raw_candidate.resolve()
+            if resolve_candidate
+            else Path(os.path.abspath(raw_candidate))
+        )
         try:
             candidate.relative_to(resolved_tx_dir)
         except ValueError as exc:
@@ -169,6 +183,376 @@ class TransactionManager:
                 reason=f"Invalid empty backup path derived from '{rel_path}'.",
             )
         return candidate
+
+    def _read_backup_file(self, tx_backup_dir: Path, backup_file: Path) -> bytes:
+        """Read a regular backup file without following symlinks or escaping its transaction directory."""
+        try:
+            relative_path = backup_file.relative_to(tx_backup_dir)
+        except ValueError as exc:
+            raise SecurityTraversalError(
+                path=str(backup_file),
+                base_dir=str(tx_backup_dir),
+                reason="Backup file is outside its transaction directory.",
+            ) from exc
+
+        if os.name == "nt":
+            return self._read_backup_file_windows(tx_backup_dir, backup_file)
+
+        required_flags = ("O_NOFOLLOW", "O_DIRECTORY")
+        if not all(hasattr(os, flag) for flag in required_flags) or os.open not in os.supports_dir_fd:
+            raise SecurityTraversalError(
+                path=str(backup_file),
+                base_dir=str(tx_backup_dir),
+                reason="This platform cannot securely open backup files without following symlinks.",
+            )
+
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        backup_root = self.backup_dir.resolve()
+        try:
+            tx_relative_path = tx_backup_dir.relative_to(backup_root)
+        except ValueError as exc:
+            raise SecurityTraversalError(
+                path=str(tx_backup_dir),
+                base_dir=str(backup_root),
+                reason="Transaction backup directory is outside the configured backup root.",
+            ) from exc
+
+        current_fd = -1
+        try:
+            current_fd = os.open(backup_root, directory_flags)
+            for component in (*tx_relative_path.parts, *relative_path.parts[:-1]):
+                next_fd = os.open(component, directory_flags, dir_fd=current_fd)
+                os.close(current_fd)
+                current_fd = next_fd
+
+            file_fd = os.open(
+                relative_path.parts[-1],
+                os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=current_fd,
+            )
+            try:
+                if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+                    raise SecurityTraversalError(
+                        path=str(backup_file),
+                        base_dir=str(tx_backup_dir),
+                        reason=f"Refusing non-regular backup entry '{backup_file}'.",
+                    )
+                with os.fdopen(file_fd, "rb") as backup_stream:
+                    file_fd = -1
+                    return backup_stream.read()
+            finally:
+                if file_fd >= 0:
+                    os.close(file_fd)
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                raise
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise SecurityTraversalError(
+                    path=str(backup_file),
+                    base_dir=str(tx_backup_dir),
+                    reason=f"Refusing symlink or non-directory backup entry '{backup_file}'.",
+                ) from exc
+            raise RemediationTransactionError(
+                f"Unable to securely read backup file '{backup_file}': {exc}"
+            ) from exc
+        finally:
+            if current_fd >= 0:
+                os.close(current_fd)
+
+    @staticmethod
+    def _read_backup_file_windows(tx_backup_dir: Path, backup_file: Path) -> bytes:
+        """Read a Windows backup without traversing reparse-point path components."""
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        relative_path = backup_file.relative_to(tx_backup_dir)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        ntdll = ctypes.WinDLL("ntdll")  # type: ignore[attr-defined]
+        get_last_error = ctypes.get_last_error  # type: ignore[attr-defined]
+        format_error = ctypes.FormatError  # type: ignore[attr-defined]
+
+        class UnicodeString(ctypes.Structure):
+            _fields_ = [
+                ("Length", wintypes.USHORT),
+                ("MaximumLength", wintypes.USHORT),
+                ("Buffer", wintypes.LPWSTR),
+            ]
+
+        class ObjectAttributes(ctypes.Structure):
+            _fields_ = [
+                ("Length", wintypes.ULONG),
+                ("RootDirectory", wintypes.HANDLE),
+                ("ObjectName", ctypes.POINTER(UnicodeString)),
+                ("Attributes", wintypes.ULONG),
+                ("SecurityDescriptor", wintypes.LPVOID),
+                ("SecurityQualityOfService", wintypes.LPVOID),
+            ]
+
+        class IoStatusBlock(ctypes.Structure):
+            _fields_ = [("Status", wintypes.LONG), ("Information", ctypes.c_size_t)]
+
+        class ByHandleFileInformation(ctypes.Structure):
+            _fields_ = [
+                ("FileAttributes", wintypes.DWORD),
+                ("CreationTime", wintypes.FILETIME),
+                ("LastAccessTime", wintypes.FILETIME),
+                ("LastWriteTime", wintypes.FILETIME),
+                ("VolumeSerialNumber", wintypes.DWORD),
+                ("FileSizeHigh", wintypes.DWORD),
+                ("FileSizeLow", wintypes.DWORD),
+                ("NumberOfLinks", wintypes.DWORD),
+                ("FileIndexHigh", wintypes.DWORD),
+                ("FileIndexLow", wintypes.DWORD),
+            ]
+
+        create_file = kernel32.CreateFileW
+        create_file.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        create_file.restype = wintypes.HANDLE
+        get_final_path = kernel32.GetFinalPathNameByHandleW
+        get_final_path.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+        ]
+        get_final_path.restype = wintypes.DWORD
+        close_handle = kernel32.CloseHandle
+        close_handle.argtypes = [wintypes.HANDLE]
+        close_handle.restype = wintypes.BOOL
+        get_file_info = kernel32.GetFileInformationByHandle
+        get_file_info.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(ByHandleFileInformation),
+        ]
+        get_file_info.restype = wintypes.BOOL
+        nt_create_file = ntdll.NtCreateFile
+        nt_create_file.argtypes = [
+            ctypes.POINTER(wintypes.HANDLE),
+            wintypes.DWORD,
+            ctypes.POINTER(ObjectAttributes),
+            ctypes.POINTER(IoStatusBlock),
+            ctypes.c_void_p,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            wintypes.ULONG,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+        ]
+        nt_create_file.restype = wintypes.LONG
+        status_to_error = ntdll.RtlNtStatusToDosError
+        status_to_error.argtypes = [wintypes.LONG]
+        status_to_error.restype = wintypes.ULONG
+
+        invalid_handle = int(ctypes.c_void_p(-1).value or 0)
+        open_existing = 3
+        generic_read = 0x80000000
+        file_list_directory = 0x0001
+        file_read_attributes = 0x0080
+        synchronize = 0x00100000
+        share_read = 0x1
+        share_all = 0x7
+        file_open = 1
+        file_directory_file = 0x1
+        file_non_directory_file = 0x40
+        file_synchronous_io_nonalert = 0x20
+        file_open_reparse_point = 0x00200000
+        backup_semantics = 0x02000000
+        file_attribute_normal = 0x80
+        file_attribute_directory = 0x10
+        file_attribute_device = 0x40
+        file_attribute_reparse_point = 0x400
+        object_case_insensitive = 0x40
+
+        expected_root = ntpath.normcase(ntpath.normpath(str(tx_backup_dir)))
+        root_handle = create_file(
+            str(tx_backup_dir),
+            file_list_directory | file_read_attributes,
+            share_all,
+            None,
+            open_existing,
+            file_open_reparse_point | backup_semantics,
+            None,
+        )
+        if root_handle == invalid_handle:
+            error = get_last_error()
+            if error in (2, 3):
+                raise FileNotFoundError(error, format_error(error), str(tx_backup_dir))
+            raise OSError(error, format_error(error), str(tx_backup_dir))
+
+        current_handle = root_handle
+        handle = invalid_handle
+        try:
+            root_info = ByHandleFileInformation()
+            if not get_file_info(current_handle, ctypes.byref(root_info)):
+                error = get_last_error()
+                raise OSError(error, format_error(error), str(tx_backup_dir))
+            if (
+                not root_info.FileAttributes & file_attribute_directory
+                or root_info.FileAttributes & file_attribute_reparse_point
+            ):
+                raise SecurityTraversalError(
+                    path=str(tx_backup_dir),
+                    base_dir=str(tx_backup_dir),
+                    reason="Transaction backup directory is not a regular directory.",
+                )
+
+            def open_relative_component(component: str, *, is_directory: bool) -> int:
+                name_buffer = ctypes.create_unicode_buffer(component)
+                name = UnicodeString(
+                    len(component) * ctypes.sizeof(ctypes.c_wchar),
+                    (len(component) + 1) * ctypes.sizeof(ctypes.c_wchar),
+                    ctypes.cast(name_buffer, wintypes.LPWSTR),
+                )
+                attributes = ObjectAttributes(
+                    ctypes.sizeof(ObjectAttributes),
+                    current_handle,
+                    ctypes.pointer(name),
+                    object_case_insensitive,
+                    None,
+                    None,
+                )
+                io_status = IoStatusBlock()
+                opened_handle = wintypes.HANDLE()
+                directory_options = file_directory_file if is_directory else file_non_directory_file
+                desired_access = (
+                    file_list_directory | file_read_attributes | synchronize
+                    if is_directory
+                    else generic_read | file_read_attributes | synchronize
+                )
+                status = nt_create_file(
+                    ctypes.byref(opened_handle),
+                    desired_access,
+                    ctypes.byref(attributes),
+                    ctypes.byref(io_status),
+                    None,
+                    file_attribute_normal,
+                    share_all if is_directory else share_read,
+                    file_open,
+                    directory_options | file_open_reparse_point | file_synchronous_io_nonalert,
+                    None,
+                    0,
+                )
+                if status < 0:
+                    error = int(status_to_error(status))
+                    if error in (2, 3):
+                        raise FileNotFoundError(error, format_error(error), component)
+                    raise OSError(error, format_error(error), component)
+                if opened_handle.value is None:
+                    raise OSError(f"Windows returned an invalid handle for '{component}'.")
+                return int(opened_handle.value)
+
+            def check_component(
+                handle_to_check: int, component: str, *, is_directory: bool
+            ) -> None:
+                info = ByHandleFileInformation()
+                if not get_file_info(handle_to_check, ctypes.byref(info)):
+                    error = get_last_error()
+                    raise OSError(error, format_error(error), component)
+                attributes = info.FileAttributes
+                if attributes & file_attribute_reparse_point:
+                    raise SecurityTraversalError(
+                        path=component,
+                        base_dir=str(tx_backup_dir),
+                        reason=f"Refusing symlink or reparse-point backup entry '{component}'.",
+                    )
+                if is_directory:
+                    if not attributes & file_attribute_directory:
+                        raise SecurityTraversalError(
+                            path=component,
+                            base_dir=str(tx_backup_dir),
+                            reason=f"Refusing non-directory backup entry '{component}'.",
+                        )
+                elif attributes & (file_attribute_directory | file_attribute_device):
+                    raise SecurityTraversalError(
+                        path=component,
+                        base_dir=str(tx_backup_dir),
+                        reason=f"Refusing non-regular backup entry '{component}'.",
+                    )
+
+            def final_path(handle_to_check: int) -> str:
+                buffer_size = 512
+                while True:
+                    path_buffer = ctypes.create_unicode_buffer(buffer_size)
+                    length = get_final_path(handle_to_check, path_buffer, buffer_size, 0)
+                    if length == 0:
+                        error = get_last_error()
+                        raise OSError(error, format_error(error), str(backup_file))
+                    if length < buffer_size:
+                        result = path_buffer.value
+                        if result.startswith("\\\\?\\UNC\\"):
+                            return "\\\\" + result[8:]
+                        if result.startswith("\\\\?\\"):
+                            return result[4:]
+                        return result
+                    buffer_size = int(length) + 1
+
+            root_path = ntpath.normcase(ntpath.normpath(final_path(current_handle)))
+            if root_path != expected_root:
+                raise SecurityTraversalError(
+                    path=str(tx_backup_dir),
+                    base_dir=str(tx_backup_dir),
+                    reason="Transaction backup directory resolves through an unexpected path.",
+                )
+
+            for component in relative_path.parts[:-1]:
+                next_handle = open_relative_component(component, is_directory=True)
+                try:
+                    check_component(next_handle, component, is_directory=True)
+                except BaseException:
+                    close_handle(next_handle)
+                    raise
+                close_handle(current_handle)
+                current_handle = next_handle
+
+            file_component = relative_path.parts[-1]
+            handle = open_relative_component(file_component, is_directory=False)
+            check_component(handle, str(backup_file), is_directory=False)
+
+            actual_path = ntpath.normcase(ntpath.normpath(final_path(handle)))
+            try:
+                contained = ntpath.commonpath((expected_root, actual_path)) == expected_root
+            except ValueError:
+                contained = False
+            if not contained:
+                raise SecurityTraversalError(
+                    path=str(backup_file),
+                    base_dir=str(tx_backup_dir),
+                    reason=f"Backup file '{backup_file}' resolves outside its transaction directory.",
+                )
+
+            file_descriptor = msvcrt.open_osfhandle(  # type: ignore[attr-defined]
+                handle,
+                os.O_RDONLY | os.O_BINARY,  # type: ignore[attr-defined]
+            )
+            handle = invalid_handle
+            try:
+                if not stat.S_ISREG(os.fstat(file_descriptor).st_mode):
+                    raise SecurityTraversalError(
+                        path=str(backup_file),
+                        base_dir=str(tx_backup_dir),
+                        reason=f"Refusing non-regular backup entry '{backup_file}'.",
+                    )
+                with os.fdopen(file_descriptor, "rb") as backup_stream:
+                    file_descriptor = -1
+                    return backup_stream.read()
+            finally:
+                if file_descriptor >= 0:
+                    os.close(file_descriptor)
+        finally:
+            if current_handle != invalid_handle:
+                close_handle(current_handle)
+            if handle != invalid_handle:
+                close_handle(handle)
 
     def apply_plan(
         self,
@@ -356,13 +740,19 @@ class TransactionManager:
 
         # 2. Restore Files from Backup Atomically
         # Verify all backup files exist inside tx_backup_dir before restoring any file
-        files_to_restore: list[tuple[Path, Path]] = []
+        files_to_restore: list[tuple[Path, bytes]] = []
         for rel_path in record.modified_files:
             abs_path, canon_rel = self._canonical_relative_path(rel_path)
-            backup_file = self._get_backup_file_path(tx_backup_dir, canon_rel)
-            if not backup_file.is_file():
+            backup_file = self._get_backup_file_path(
+                tx_backup_dir,
+                canon_rel,
+                resolve_candidate=False,
+            )
+            try:
+                backup_contents = self._read_backup_file(tx_backup_dir, backup_file)
+            except FileNotFoundError:
                 safe_flat_name = canon_rel.replace("/", "_").replace("\\", "_") + ".bak"
-                legacy_file = (tx_backup_dir / safe_flat_name).resolve()
+                legacy_file = Path(os.path.abspath(tx_backup_dir / safe_flat_name))
                 try:
                     legacy_file.relative_to(tx_backup_dir)
                 except ValueError as exc:
@@ -371,22 +761,19 @@ class TransactionManager:
                         base_dir=str(tx_backup_dir),
                         reason=f"Legacy backup path for '{rel_path}' resolves outside transaction directory.",
                     ) from exc
-                if legacy_file.is_file():
-                    backup_file = legacy_file
-                else:
-                    raise RemediationTransactionError(f"Missing backup file for '{rel_path}' in {tx_backup_dir}", tx_id=tx_id)
-            if backup_file.is_symlink():
-                raise SecurityTraversalError(
-                    path=str(backup_file),
-                    base_dir=str(tx_backup_dir),
-                    reason=f"Refusing symlink backup file '{backup_file}' during rollback.",
-                )
-            files_to_restore.append((abs_path, backup_file))
+                try:
+                    backup_contents = self._read_backup_file(tx_backup_dir, legacy_file)
+                except FileNotFoundError as exc:
+                    raise RemediationTransactionError(
+                        f"Missing backup file for '{rel_path}' in {tx_backup_dir}",
+                        tx_id=tx_id,
+                    ) from exc
+            files_to_restore.append((abs_path, backup_contents))
 
         restored_paths: list[Path] = []
         try:
-            for abs_path, backup_file in files_to_restore:
-                atomic_write_bytes(abs_path, backup_file.read_bytes())
+            for abs_path, backup_contents in files_to_restore:
+                atomic_write_bytes(abs_path, backup_contents)
                 restored_paths.append(abs_path)
         except Exception as exc:
             reverted, failed_recovery = self._revert_rollback_paths(restored_paths, pre_rollback_contents)

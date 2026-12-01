@@ -1,6 +1,7 @@
 """Unit tests for transaction safety, stale preview rejection, backups, and rollback."""
 
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from buttress.remediation.models import (
     RemediationPlan,
     RemediationProposal,
     RemediationScope,
+    TransactionRecord,
 )
 from buttress.remediation.transaction import (
     RemediationTransactionError,
@@ -28,6 +30,65 @@ def temp_project(tmp_path: Path):
     src_file = proj_dir / "app.py"
     src_file.write_text("import bad_dep\n\ndef main():\n    return 0\n", encoding="utf-8")
     return proj_dir
+
+
+def _apply_test_transaction(
+    project_root: Path, file_paths: tuple[str, ...] = ("app.py",)
+) -> TransactionRecord:
+    proposals = []
+    for index, file_path in enumerate(file_paths):
+        source = project_root / file_path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        original = "import bad_dep\n\nvalue = 1\n"
+        source.write_text(original, encoding="utf-8")
+        proposals.append(
+            RemediationProposal(
+                proposal_id=f"p{index}",
+                finding_id=f"f{index}",
+                rule_id="remove_bad_dep",
+                rule_name="Remove bad dependency",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove bad dependency",
+                file_path=file_path,
+                source_hash_before=TransactionManager.compute_file_hash(original),
+                edits=(
+                    FileEdit(
+                        Path(file_path),
+                        start_line=1,
+                        start_col=0,
+                        end_line=2,
+                        end_col=0,
+                        replacement="",
+                    ),
+                ),
+            )
+        )
+
+    manager = TransactionManager(project_root)
+    return manager.apply_plan(
+        RemediationPlan(
+            plan_id="plan_symlink_test",
+            created_at=1.0,
+            scope=RemediationScope.PROJECT,
+            proposals=tuple(proposals),
+        )
+    )
+
+
+def _create_symlink_or_skip(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"Symlink creation is unavailable on this filesystem: {exc}")
+
+
+def _create_windows_directory_symlink_or_skip(link: Path, target: Path) -> None:
+    if os.name != "nt":
+        pytest.skip("This regression test exercises Windows directory reparse handling.")
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"Windows directory symlink creation is unavailable: {exc}")
 
 
 def test_transaction_atomic_apply_and_backup(temp_project: Path):
@@ -194,6 +255,143 @@ def test_rollback_rejects_subsequent_user_edits(temp_project: Path):
     # Rollback must be rejected to prevent destroying newer user work!
     with pytest.raises(RollbackConflictError, match="modified after this transaction was applied"):
         mgr.rollback_transaction(record.tx_id)
+
+
+def test_rollback_rejects_backup_symlink_to_internal_backup(temp_project: Path) -> None:
+    manager = TransactionManager(temp_project)
+    record = _apply_test_transaction(temp_project, ("app.py", "other.py"))
+    backup_dir = Path(record.backup_path)
+    app_backup = backup_dir / "app.py.bak"
+    other_backup = backup_dir / "other.py.bak"
+    app_backup.unlink()
+    _create_symlink_or_skip(app_backup, other_backup)
+    modified_contents = {
+        name: (temp_project / name).read_bytes() for name in ("app.py", "other.py")
+    }
+
+    with pytest.raises(SecurityTraversalError, match="symlink"):
+        manager.rollback_transaction(record.tx_id)
+
+    assert (temp_project / "app.py").read_bytes() == modified_contents["app.py"]
+    assert (temp_project / "other.py").read_bytes() == modified_contents["other.py"]
+
+
+def test_rollback_rejects_backup_symlink_outside_transaction_directory(
+    temp_project: Path,
+) -> None:
+    manager = TransactionManager(temp_project)
+    record = _apply_test_transaction(temp_project)
+    backup_file = Path(record.backup_path) / "app.py.bak"
+    outside_backup = temp_project.parent / "outside-backup"
+    outside_backup.write_bytes(b"outside transaction backup")
+    backup_file.unlink()
+    _create_symlink_or_skip(backup_file, outside_backup)
+    modified_content = (temp_project / "app.py").read_bytes()
+
+    with pytest.raises(SecurityTraversalError, match="symlink|outside"):
+        manager.rollback_transaction(record.tx_id)
+
+    assert (temp_project / "app.py").read_bytes() == modified_content
+    assert outside_backup.read_bytes() == b"outside transaction backup"
+
+
+def test_windows_rollback_rejects_internal_intermediate_directory_symlink(
+    temp_project: Path,
+) -> None:
+    manager = TransactionManager(temp_project)
+    record = _apply_test_transaction(temp_project, ("nested/app.py",))
+    backup_dir = Path(record.backup_path)
+    original_directory = backup_dir / "nested"
+    internal_target = backup_dir / "internal-target"
+    original_directory.rename(internal_target)
+    _create_windows_directory_symlink_or_skip(original_directory, internal_target)
+    modified_content = (temp_project / "nested" / "app.py").read_bytes()
+    backup_content = (internal_target / "app.py.bak").read_bytes()
+
+    with pytest.raises(SecurityTraversalError, match="reparse-point"):
+        manager.rollback_transaction(record.tx_id)
+
+    assert (temp_project / "nested" / "app.py").read_bytes() == modified_content
+    assert (internal_target / "app.py.bak").read_bytes() == backup_content
+
+
+def test_windows_rollback_rejects_external_intermediate_directory_symlink(
+    temp_project: Path,
+) -> None:
+    manager = TransactionManager(temp_project)
+    record = _apply_test_transaction(temp_project, ("nested/app.py",))
+    backup_dir = Path(record.backup_path)
+    original_directory = backup_dir / "nested"
+    outside_directory = temp_project.parent / "outside-backup-directory"
+    original_directory.rename(outside_directory)
+    _create_windows_directory_symlink_or_skip(original_directory, outside_directory)
+    modified_content = (temp_project / "nested" / "app.py").read_bytes()
+    backup_file = outside_directory / "app.py.bak"
+    backup_content = backup_file.read_bytes()
+
+    with pytest.raises(SecurityTraversalError, match="reparse-point"):
+        manager.rollback_transaction(record.tx_id)
+
+    assert (temp_project / "nested" / "app.py").read_bytes() == modified_content
+    assert backup_file.read_bytes() == backup_content
+
+
+def test_rollback_rejects_missing_backup_without_changing_source(
+    temp_project: Path,
+) -> None:
+    manager = TransactionManager(temp_project)
+    record = _apply_test_transaction(temp_project)
+    backup_file = Path(record.backup_path) / "app.py.bak"
+    backup_file.unlink()
+    modified_content = (temp_project / "app.py").read_bytes()
+
+    with pytest.raises(RemediationTransactionError, match="Missing backup file"):
+        manager.rollback_transaction(record.tx_id)
+
+    assert (temp_project / "app.py").read_bytes() == modified_content
+
+
+def test_rollback_rejects_backup_symlink_swapped_at_open(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if (
+        os.name == "nt"
+        or not hasattr(os, "O_NOFOLLOW")
+        or os.open not in os.supports_dir_fd
+    ):
+        pytest.skip("Deterministic openat symlink-swap test requires POSIX O_NOFOLLOW and dir_fd.")
+
+    manager = TransactionManager(temp_project)
+    record = _apply_test_transaction(temp_project)
+    backup_file = Path(record.backup_path) / "app.py.bak"
+    outside_backup = temp_project.parent / "outside-backup"
+    outside_backup.write_bytes(b"outside transaction backup")
+    modified_content = (temp_project / "app.py").read_bytes()
+    original_open = os.open
+    swapped = False
+
+    def swap_then_open(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        nonlocal swapped
+        if path == backup_file.name and dir_fd is not None and flags & os.O_NOFOLLOW:
+            backup_file.unlink()
+            _create_symlink_or_skip(backup_file, outside_backup)
+            swapped = True
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {swap_then_open})
+    monkeypatch.setattr(os, "open", swap_then_open)
+    with pytest.raises(SecurityTraversalError, match="symlink"):
+        manager.rollback_transaction(record.tx_id)
+
+    assert swapped
+    assert (temp_project / "app.py").read_bytes() == modified_content
+    assert outside_backup.read_bytes() == b"outside transaction backup"
 
 
 def test_transaction_backup_mirrored_paths_no_collision(tmp_path: Path):
