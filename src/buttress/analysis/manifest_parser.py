@@ -57,6 +57,22 @@ def normalize_distribution_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).strip().lower()
 
 
+_DEPENDENCY_GROUP_NAME_PATTERN = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+)
+_DEPENDENCY_GROUP_NAME_REQUIREMENTS = (
+    "names may contain only ASCII letters, digits, '.', '_' or '-', "
+    "and must begin and end with an ASCII letter or digit"
+)
+
+
+def _is_valid_dependency_group_name(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and _DEPENDENCY_GROUP_NAME_PATTERN.fullmatch(name) is not None
+    )
+
+
 def normalize_import_name(name: str) -> str:
     """Normalize import package name."""
     return name.strip().lower().replace("-", "_")
@@ -279,10 +295,11 @@ class ManifestParser:
 
         groups: dict[str, tuple[str, list[object]]] = {}
         for group_name, entries in dependency_groups.items():
-            if not isinstance(group_name, str) or not normalize_distribution_name(group_name):
+            if not _is_valid_dependency_group_name(group_name):
                 raise ManifestParseError(
                     str(path),
-                    f"Invalid dependency-group name: {group_name!r}.",
+                    f"Invalid dependency-group name {group_name!r}: "
+                    f"{_DEPENDENCY_GROUP_NAME_REQUIREMENTS}.",
                 )
             if not isinstance(entries, list):
                 raise ManifestParseError(
@@ -344,11 +361,17 @@ class ManifestParser:
                         )
 
                     included_name = entry["include-group"]
-                    if not isinstance(included_name, str) or not included_name.strip():
+                    if not isinstance(included_name, str) or not included_name:
                         raise ManifestParseError(
                             str(path),
                             f"Invalid include in [dependency-groups.{group_name}]: "
                             "'include-group' must be a non-empty string.",
+                        )
+                    if not _is_valid_dependency_group_name(included_name):
+                        raise ManifestParseError(
+                            str(path),
+                            f"Invalid include-group target name {included_name!r}: "
+                            f"{_DEPENDENCY_GROUP_NAME_REQUIREMENTS}.",
                         )
                     normalized_included_name = normalize_distribution_name(included_name)
                     if normalized_included_name not in groups:

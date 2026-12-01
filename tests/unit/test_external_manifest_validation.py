@@ -185,6 +185,59 @@ test =
 class TestPep735DependencyGroupIncludes:
     """Test PEP 735 group include expansion and validation."""
 
+    @pytest.mark.parametrize(
+        "group_name",
+        [
+            "dev",
+            "Dev",
+            "dev_test",
+            "dev.test",
+            "dev-test",
+            "dev__test",
+            "dev..test",
+            "dev--test",
+        ],
+    )
+    def test_valid_dependency_group_names_are_accepted(
+        self, tmp_path: Path, group_name: str
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            f'[dependency-groups]\n"{group_name}" = ["pytest"]\n',
+            encoding="utf-8",
+        )
+
+        deps = ManifestParser(tmp_path).parse_pyproject(pyproject)
+
+        assert deps.dependency_group_requirements == [(group_name, ["pytest"])]
+
+    @pytest.mark.parametrize(
+        "group_name",
+        [
+            "my group",
+            "dev@tools",
+            "group/name",
+            "-dev",
+            "dev-",
+            "",
+            " ",
+            " dev",
+            "dev ",
+            "café",
+        ],
+    )
+    def test_invalid_dependency_group_names_are_rejected(
+        self, tmp_path: Path, group_name: str
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            f'[dependency-groups]\n"{group_name}" = ["pytest"]\n',
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ManifestParseError, match="Invalid dependency-group name"):
+            ManifestParser(tmp_path).parse_pyproject(pyproject)
+
     def test_includes_expand_in_place_and_preserve_specifiers(self, tmp_path: Path) -> None:
         pyproject = tmp_path / "pyproject.toml"
         pyproject.write_text(
@@ -260,6 +313,23 @@ dev = [{ include-group = "lint_tools" }]
         deps = ManifestParser(tmp_path).parse_pyproject(pyproject)
         assert dict(deps.dependency_group_requirements)["dev"] == ["ruff"]
 
+    def test_repeated_internal_separators_are_valid_and_normalized_for_includes(
+        self, tmp_path: Path
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            """
+[dependency-groups]
+"lint__tools" = ["ruff"]
+dev = [{ include-group = "LINT..--TOOLS" }]
+""",
+            encoding="utf-8",
+        )
+
+        deps = ManifestParser(tmp_path).parse_pyproject(pyproject)
+
+        assert dict(deps.dependency_group_requirements)["dev"] == ["ruff"]
+
     def test_duplicate_group_names_after_normalization_are_rejected(
         self, tmp_path: Path
     ) -> None:
@@ -287,6 +357,34 @@ dev = [{ include-group = "lint_tools" }]
             ManifestParser(tmp_path).parse_pyproject(pyproject)
         assert "Dependency group 'dev'" in str(error.value)
         assert "missing group 'missing'" in str(error.value)
+
+    @pytest.mark.parametrize(
+        "included_name",
+        [
+            "my group",
+            "dev@tools",
+            "group/name",
+            "-dev",
+            "dev-",
+            " ",
+            " dev",
+            "dev ",
+            "café",
+        ],
+    )
+    def test_invalid_include_group_names_are_rejected_before_resolution(
+        self, tmp_path: Path, included_name: str
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            "[dependency-groups]\n"
+            'dev = ["pytest"]\n'
+            f"consumer = [{{ include-group = {json.dumps(included_name)} }}]\n",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ManifestParseError, match="Invalid include-group target name"):
+            ManifestParser(tmp_path).parse_pyproject(pyproject)
 
     @pytest.mark.parametrize(
         ("dependency_groups", "cycle"),
@@ -607,6 +705,30 @@ class TestCliCheckExternal:
             "Remediation: Define the referenced group in the dependency-groups table or "
             "correct the include-group name."
         ) in normalized_output
+
+    def test_check_external_reports_invalid_include_target_as_configuration_error(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.cli.entrypoint import cli
+
+        (tmp_path / "pyproject.toml").write_text(
+            '[dependency-groups]\ndev = ["pytest"]\n'
+            'consumer = [{ include-group = "dev " }]\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "buttress.toml").write_text('packages = ["sample"]\n', encoding="utf-8")
+        src_dir = tmp_path / "sample"
+        src_dir.mkdir()
+        (src_dir / "__init__.py").write_text("", encoding="utf-8")
+
+        result = CliRunner().invoke(
+            cli,
+            ["--root", str(tmp_path), "check-external", "--include-dev"],
+        )
+
+        assert result.exit_code == 3
+        normalized_output = " ".join(result.output.split())
+        assert "Invalid include-group target name 'dev '" in normalized_output
 
 
 class TestManifestParserErrorHandling:
