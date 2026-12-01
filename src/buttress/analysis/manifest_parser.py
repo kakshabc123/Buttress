@@ -70,6 +70,7 @@ class DeclaredDependencies:
     optional: set[str] = field(default_factory=set)
     development: set[str] = field(default_factory=set)
     manifest_sources: list[Path] = field(default_factory=list)
+    dependency_group_requirements: list[tuple[str, list[str]]] = field(default_factory=list)
 
     @property
     def all_declared(self) -> set[str]:
@@ -167,6 +168,7 @@ class ManifestParser:
                 result.optional |= deps.optional
                 result.development |= deps.development
                 result.manifest_sources.extend(deps.manifest_sources)
+                result.dependency_group_requirements.extend(deps.dependency_group_requirements)
             elif manifest.suffix == ".txt":
                 deps = self.parse_requirements_file(manifest)
                 result.production |= deps.production
@@ -225,21 +227,13 @@ class ManifestParser:
                     target_set.add(name)
 
         # PEP 735 [dependency-groups]
-        dep_groups = data.get("dependency-groups", {})
-        if not isinstance(dep_groups, dict):
-            raise ManifestParseError(str(path), "Expected [dependency-groups] to be a table.")
-        for group, req_list in dep_groups.items():
-            if not isinstance(req_list, list):
-                raise ManifestParseError(str(path), f"Expected list in [dependency-groups.{group}].")
+        resolved_groups = self._resolve_dependency_groups(path, data.get("dependency-groups", {}))
+        deps.dependency_group_requirements.extend(resolved_groups)
+        for _group, req_list in resolved_groups:
             for req_item in req_list:
-                if isinstance(req_item, str):
-                    name = self._extract_req_name(req_item)
-                    if name:
-                        deps.development.add(name)
-                elif isinstance(req_item, dict) and "include-group" in req_item:
-                    pass
-                else:
-                    raise ManifestParseError(str(path), f"Invalid entry in [dependency-groups.{group}].")
+                name = self._extract_req_name(req_item)
+                if name:
+                    deps.development.add(name)
 
         # Poetry [tool.poetry.dependencies]
         tool_sec = data.get("tool", {})
@@ -273,6 +267,111 @@ class ManifestParser:
 
         deps.manifest_sources.append(path)
         return deps
+
+    @staticmethod
+    def _resolve_dependency_groups(
+        path: Path,
+        dependency_groups: object,
+    ) -> list[tuple[str, list[str]]]:
+        """Expand PEP 735 includes while retaining each group's original requirements."""
+        if not isinstance(dependency_groups, dict):
+            raise ManifestParseError(str(path), "Expected [dependency-groups] to be a table.")
+
+        groups: dict[str, tuple[str, list[object]]] = {}
+        for group_name, entries in dependency_groups.items():
+            if not isinstance(group_name, str) or not normalize_distribution_name(group_name):
+                raise ManifestParseError(
+                    str(path),
+                    f"Invalid dependency-group name: {group_name!r}.",
+                )
+            if not isinstance(entries, list):
+                raise ManifestParseError(
+                    str(path),
+                    f"Expected list in [dependency-groups.{group_name}].",
+                )
+
+            normalized_name = normalize_distribution_name(group_name)
+            if normalized_name in groups:
+                first_name = groups[normalized_name][0]
+                raise ManifestParseError(
+                    str(path),
+                    f"Dependency-group names '{first_name}' and '{group_name}' "
+                    f"normalize to the same name '{normalized_name}'.",
+                )
+            groups[normalized_name] = (group_name, entries)
+
+        resolved: dict[str, list[str]] = {}
+        active: list[str] = []
+
+        def resolve_group(normalized_name: str) -> list[str]:
+            if normalized_name in active:
+                cycle_start = active.index(normalized_name)
+                cycle = active[cycle_start:] + [normalized_name]
+                cycle_names = " -> ".join(f"'{groups[name][0]}'" for name in cycle)
+                raise ManifestParseError(
+                    str(path),
+                    f"Dependency-group include cycle detected: {cycle_names}.",
+                    remediation="Remove an include-group reference that makes the cycle.",
+                )
+            if normalized_name in resolved:
+                return list(resolved[normalized_name])
+
+            group_name, entries = groups[normalized_name]
+            active.append(normalized_name)
+            try:
+                requirements: list[str] = []
+                for entry in entries:
+                    if isinstance(entry, str):
+                        requirements.append(entry)
+                        continue
+                    if not isinstance(entry, dict):
+                        raise ManifestParseError(
+                            str(path),
+                            f"Invalid entry in [dependency-groups.{group_name}]. "
+                            "Expected a requirement string or include-group table.",
+                        )
+                    if set(entry) != {"include-group"}:
+                        if "include-group" in entry:
+                            raise ManifestParseError(
+                                str(path),
+                                f"Invalid include in [dependency-groups.{group_name}]: "
+                                "the table must contain only 'include-group'.",
+                            )
+                        raise ManifestParseError(
+                            str(path),
+                            f"Invalid entry in [dependency-groups.{group_name}]. "
+                            "Expected a requirement string or include-group table.",
+                        )
+
+                    included_name = entry["include-group"]
+                    if not isinstance(included_name, str) or not included_name.strip():
+                        raise ManifestParseError(
+                            str(path),
+                            f"Invalid include in [dependency-groups.{group_name}]: "
+                            "'include-group' must be a non-empty string.",
+                        )
+                    normalized_included_name = normalize_distribution_name(included_name)
+                    if normalized_included_name not in groups:
+                        raise ManifestParseError(
+                            str(path),
+                            f"Dependency group '{group_name}' includes missing group "
+                            f"'{included_name}'.",
+                            remediation=(
+                                "Define the referenced group in the dependency-groups table or correct "
+                                "the include-group name."
+                            ),
+                        )
+                    requirements.extend(resolve_group(normalized_included_name))
+
+                resolved[normalized_name] = requirements
+                return list(requirements)
+            finally:
+                active.pop()
+
+        return [
+            (group_name, resolve_group(normalized_name))
+            for normalized_name, (group_name, _entries) in groups.items()
+        ]
 
     def parse_requirements_file(
         self,
