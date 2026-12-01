@@ -577,9 +577,21 @@ class TransactionManager:
 
         for p in proposals_to_apply:
             if not p.file_path:
+                if p.edits:
+                    raise RemediationTransactionError(
+                        f"Proposal '{p.proposal_id}' contains file edits but has no target path."
+                    )
                 continue
             norm_input = self._normalize_transaction_path(p.file_path)
             abs_p, norm_file = self._canonical_relative_path(norm_input)
+            for edit in p.edits:
+                _, edit_rel_path = self._canonical_relative_path(edit.file_path)
+                if edit_rel_path != norm_file:
+                    raise RemediationTransactionError(
+                        f"File edit target '{edit.file_path}' resolves to '{edit_rel_path}', "
+                        f"which does not match proposal target '{p.file_path}' resolving to "
+                        f"'{norm_file}'."
+                    )
             edits_by_file.setdefault(norm_file, []).extend(p.edits)
             if not norm_input.is_absolute() and not norm_input.anchor:
                 record_keys[norm_file] = norm_file
