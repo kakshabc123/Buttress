@@ -91,6 +91,40 @@ def _create_windows_directory_symlink_or_skip(link: Path, target: Path) -> None:
         pytest.skip(f"Windows directory symlink creation is unavailable: {exc}")
 
 
+def _make_file_edit_target_proposal(
+    project_root: Path,
+    proposal_path: str | Path | None,
+    edit_path: Path,
+    *,
+    proposal_id: str = "target-check",
+    start_line: int = 1,
+    original_text: str = "a = 1",
+    replacement: str = "a = 2",
+) -> RemediationProposal:
+    source = (project_root / "a.py").read_text(encoding="utf-8")
+    return RemediationProposal(
+        proposal_id=proposal_id,
+        finding_id=f"finding-{proposal_id}",
+        rule_id="custom-rule",
+        rule_name="Custom edit",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Update a source file",
+        file_path=str(proposal_path) if proposal_path is not None else None,
+        source_hash_before=TransactionManager.compute_file_hash(source),
+        edits=(
+            FileEdit(
+                file_path=edit_path,
+                start_line=start_line,
+                start_col=0,
+                end_line=start_line,
+                end_col=5,
+                replacement=replacement,
+                original_text=original_text,
+            ),
+        ),
+    )
+
+
 def test_transaction_atomic_apply_and_backup(temp_project: Path):
     src_file = temp_project / "app.py"
     orig_content = src_file.read_text(encoding="utf-8")
@@ -689,6 +723,219 @@ def test_backup_path_containment_and_canonical_paths(tmp_path: Path):
         )
         with pytest.raises(SecurityTraversalError):
             mgr.apply_plan(RemediationPlan("pl_sym", 4.0, RemediationScope.PROJECT, proposals=(sym_p,)))
+
+
+def test_apply_plan_rejects_mismatched_file_edit_target_before_side_effects(
+    tmp_path: Path,
+) -> None:
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    a_path = project_root / "a.py"
+    b_path = project_root / "b.py"
+    original_a = b"a = 1\n"
+    original_b = b"b = 1\n"
+    a_path.write_bytes(original_a)
+    b_path.write_bytes(original_b)
+    manager = TransactionManager(project_root)
+    proposal = _make_file_edit_target_proposal(
+        project_root,
+        "a.py",
+        Path("b.py"),
+        original_text="b = 1",
+        replacement="b = 2",
+    )
+    plan = RemediationPlan(
+        "plan-mismatched-target",
+        1.0,
+        RemediationScope.PROJECT,
+        proposals=(proposal,),
+    )
+
+    with pytest.raises(
+        RemediationTransactionError,
+        match=r"File edit target 'b\.py'.*does not match proposal target 'a\.py'",
+    ):
+        manager.apply_plan(plan)
+
+    assert a_path.read_bytes() == original_a
+    assert b_path.read_bytes() == original_b
+    assert not manager.backup_dir.exists()
+    assert not manager.history_file.exists()
+
+
+def test_apply_plan_rejects_file_edits_without_proposal_target(
+    tmp_path: Path,
+) -> None:
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    a_path = project_root / "a.py"
+    original = b"a = 1\n"
+    a_path.write_bytes(original)
+    manager = TransactionManager(project_root)
+    proposal = _make_file_edit_target_proposal(
+        project_root,
+        None,
+        Path("a.py"),
+    )
+    plan = RemediationPlan(
+        "plan-missing-target",
+        1.0,
+        RemediationScope.PROJECT,
+        proposals=(proposal,),
+    )
+
+    with pytest.raises(RemediationTransactionError, match="file edits but has no target path"):
+        manager.apply_plan(plan)
+
+    assert a_path.read_bytes() == original
+    assert not manager.backup_dir.exists()
+    assert not manager.history_file.exists()
+
+
+@pytest.mark.parametrize(
+    ("proposal_absolute", "edit_absolute"),
+    [(False, False), (False, True), (True, False), (True, True)],
+    ids=["relative-relative", "relative-absolute", "absolute-relative", "absolute-absolute"],
+)
+def test_apply_plan_accepts_equivalent_file_edit_paths(
+    tmp_path: Path,
+    proposal_absolute: bool,
+    edit_absolute: bool,
+) -> None:
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    a_path = project_root / "a.py"
+    original = b"a = 1\n"
+    a_path.write_bytes(original)
+    proposal_path = a_path.resolve() if proposal_absolute else Path("a.py")
+    edit_path = a_path.resolve() if edit_absolute else Path("a.py")
+    manager = TransactionManager(project_root)
+    proposal = _make_file_edit_target_proposal(project_root, proposal_path, edit_path)
+    plan = RemediationPlan(
+        "plan-equivalent-target",
+        1.0,
+        RemediationScope.PROJECT,
+        proposals=(proposal,),
+    )
+
+    record = manager.apply_plan(plan)
+
+    assert a_path.read_text(encoding="utf-8") == "a = 2\n"
+    expected_record_path = a_path.resolve().as_posix() if proposal_absolute else "a.py"
+    assert record.modified_files == [expected_record_path]
+    assert (Path(record.backup_path) / "a.py.bak").read_bytes() == original
+    manager.rollback_transaction(record.tx_id)
+    assert a_path.read_bytes() == original
+
+
+def test_apply_plan_keeps_multiple_proposals_grouped_by_canonical_target(
+    tmp_path: Path,
+) -> None:
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    a_path = project_root / "a.py"
+    original = b"a = 1\nb = 1\n"
+    a_path.write_bytes(original)
+    manager = TransactionManager(project_root)
+    proposals = (
+        _make_file_edit_target_proposal(
+            project_root,
+            "a.py",
+            Path("a.py"),
+            proposal_id="relative",
+        ),
+        _make_file_edit_target_proposal(
+            project_root,
+            a_path.resolve(),
+            a_path.resolve(),
+            proposal_id="absolute",
+            start_line=2,
+            original_text="b = 1",
+            replacement="b = 2",
+        ),
+    )
+    plan = RemediationPlan(
+        "plan-grouped-target",
+        1.0,
+        RemediationScope.PROJECT,
+        proposals=proposals,
+    )
+
+    record = manager.apply_plan(plan)
+
+    assert a_path.read_text(encoding="utf-8") == "a = 2\nb = 2\n"
+    assert record.modified_files == ["a.py"]
+    assert len(record.applied_proposals) == 2
+    assert (Path(record.backup_path) / "a.py.bak").read_bytes() == original
+    manager.rollback_transaction(record.tx_id)
+    assert a_path.read_bytes() == original
+
+
+@pytest.mark.parametrize("edit_path_kind", ["traversal", "absolute"])
+def test_apply_plan_rejects_external_file_edit_paths(
+    tmp_path: Path,
+    edit_path_kind: str,
+) -> None:
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    a_path = project_root / "a.py"
+    b_path = project_root / "b.py"
+    outside_path = tmp_path / "outside.py"
+    original_a = b"a = 1\n"
+    original_b = b"b = 1\n"
+    original_outside = b"c = 1\n"
+    a_path.write_bytes(original_a)
+    b_path.write_bytes(original_b)
+    outside_path.write_bytes(original_outside)
+    edit_path = Path("../outside.py") if edit_path_kind == "traversal" else outside_path.resolve()
+    manager = TransactionManager(project_root)
+    proposal = _make_file_edit_target_proposal(project_root, "a.py", edit_path)
+    plan = RemediationPlan(
+        f"plan-external-{edit_path_kind}",
+        1.0,
+        RemediationScope.PROJECT,
+        proposals=(proposal,),
+    )
+
+    with pytest.raises(SecurityTraversalError, match="resolves outside project root"):
+        manager.apply_plan(plan)
+
+    assert a_path.read_bytes() == original_a
+    assert b_path.read_bytes() == original_b
+    assert outside_path.read_bytes() == original_outside
+    assert not manager.backup_dir.exists()
+    assert not manager.history_file.exists()
+
+
+def test_apply_plan_rejects_symlinked_external_file_edit_path(
+    tmp_path: Path,
+) -> None:
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    a_path = project_root / "a.py"
+    outside_path = tmp_path / "outside.py"
+    original_a = b"a = 1\n"
+    original_outside = b"c = 1\n"
+    a_path.write_bytes(original_a)
+    outside_path.write_bytes(original_outside)
+    edit_path = project_root / "linked.py"
+    _create_symlink_or_skip(edit_path, outside_path)
+    manager = TransactionManager(project_root)
+    proposal = _make_file_edit_target_proposal(project_root, "a.py", Path("linked.py"))
+    plan = RemediationPlan(
+        "plan-symlinked-edit",
+        1.0,
+        RemediationScope.PROJECT,
+        proposals=(proposal,),
+    )
+
+    with pytest.raises(SecurityTraversalError, match="resolves outside project root"):
+        manager.apply_plan(plan)
+
+    assert a_path.read_bytes() == original_a
+    assert outside_path.read_bytes() == original_outside
+    assert not manager.backup_dir.exists()
+    assert not manager.history_file.exists()
 
 
 def test_cross_platform_path_normalization_and_foreign_drive_rejection(
