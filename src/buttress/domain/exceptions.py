@@ -371,6 +371,27 @@ class GraphNodeNotFoundError(GraphError):
         )
 
 
+class GraphDepthCalculationError(GraphError):
+    """Raised when exact dependency depth exceeds the bounded path-search budget."""
+
+    def __init__(self, module: str, component_size: int, max_search_states: int) -> None:
+        super().__init__(
+            f"Exact dependency depth for '{module}' could not be calculated within the "
+            f"{max_search_states}-state search budget for its {component_size}-node "
+            "strongly connected component.",
+            error_code="GRP_DEPTH_LIMIT",
+            resource=module,
+            details={
+                "module": module,
+                "component_size": component_size,
+                "max_search_states": max_search_states,
+            },
+            remediation=(
+                "Reduce the cyclic dependency component or its alternative paths and retry."
+            ),
+        )
+
+
 class InconsistentGraphStateError(GraphError):
     """Raised when graph invariants are violated."""
 

@@ -7,9 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from buttress.domain.exceptions import CyclicGraphError
+from buttress.domain.exceptions import CyclicGraphError, GraphDepthCalculationError
 from buttress.domain.import_statement import ImportStatement
 from buttress.domain.module import SourceLocation
+
+_MAX_SCC_PATH_STATES = 100_000
 
 
 @dataclass(frozen=True)
@@ -280,6 +282,7 @@ class DependencyGraph:
         depths: dict[str, int],
         *,
         include_type_checking: bool,
+        requested_module: str,
     ) -> None:
         """Compute deterministic longest simple-path depths for nodes in a non-trivial SCC."""
         scc_set = set(scc)
@@ -300,43 +303,83 @@ class DependencyGraph:
             exit_base[u] = best_exit
             internal_adj[u] = in_nbrs
 
+        starts = [requested_module] if requested_module in scc_set else sorted_scc
         if len(sorted_scc) <= 8:
             # Exact iterative longest simple-path search inside small SCCs
-            for start in sorted_scc:
+            for start in starts:
                 best = exit_base[start]
-                visited: set[str] = {start}
-                dfs_stack: list[tuple[str, int]] = [(start, 0)]
-                while dfs_stack:
-                    curr, idx = dfs_stack[-1]
+                small_visited: set[str] = {start}
+                small_dfs_stack: list[tuple[str, int]] = [(start, 0)]
+                while small_dfs_stack:
+                    curr, idx = small_dfs_stack[-1]
                     nbrs = internal_adj[curr]
                     if idx < len(nbrs):
-                        dfs_stack[-1] = (curr, idx + 1)
+                        small_dfs_stack[-1] = (curr, idx + 1)
                         nxt = nbrs[idx]
-                        if nxt not in visited:
-                            visited.add(nxt)
-                            path_len = len(visited) - 1
+                        if nxt not in small_visited:
+                            small_visited.add(nxt)
+                            path_len = len(small_visited) - 1
                             best = max(best, path_len + exit_base[nxt])
-                            dfs_stack.append((nxt, 0))
+                            small_dfs_stack.append((nxt, 0))
                     else:
-                        dfs_stack.pop()
-                        visited.discard(curr)
+                        small_dfs_stack.pop()
+                        small_visited.discard(curr)
                 depths[start] = best
             return
 
-        # Deterministic polynomial fallback for large SCCs (> 8 nodes):
-        # Compute shortest (simple) intra-SCC hop distances from every node via BFS
-        for start in sorted_scc:
-            dist: dict[str, int] = {start: 0}
-            queue: deque[str] = deque([start])
-            best = max(1 if internal_adj[start] else 0, exit_base[start])
-            while queue:
-                curr = queue.popleft()
-                curr_d = dist[curr]
-                best = max(best, curr_d + exit_base[curr])
-                for nxt in internal_adj[curr]:
-                    if nxt not in dist:
-                        dist[nxt] = curr_d + 1
-                        queue.append(nxt)
+        # Longest simple paths are exponential in the general case. Search exactly
+        # with a bounded number of explored paths instead of returning BFS distances.
+        explored_states = 0
+        exit_bases = sorted(exit_base.values(), reverse=True)
+        highest_exit_base = exit_bases[0]
+        highest_exit_count = exit_bases.count(highest_exit_base)
+        second_exit_base = next(
+            (base for base in exit_bases if base < highest_exit_base),
+            0,
+        )
+        for start in starts:
+            best = exit_base[start]
+            max_future_exit_base = (
+                second_exit_base
+                if exit_base[start] == highest_exit_base and highest_exit_count == 1
+                else highest_exit_base
+            )
+            visited: set[str] = {start}
+            dfs_stack: list[tuple[str, int, int, bool]] = [(start, 0, 0, False)]
+            while dfs_stack:
+                curr, idx, path_len, entered = dfs_stack[-1]
+                if not entered:
+                    if explored_states >= _MAX_SCC_PATH_STATES:
+                        raise GraphDepthCalculationError(
+                            requested_module,
+                            len(sorted_scc),
+                            _MAX_SCC_PATH_STATES,
+                        )
+                    explored_states += 1
+                    best = max(best, path_len + exit_base[curr])
+                    max_possible = (
+                        path_len
+                        + len(sorted_scc)
+                        - len(visited)
+                        + max_future_exit_base
+                    )
+                    if max_possible <= best:
+                        dfs_stack.pop()
+                        visited.remove(curr)
+                        continue
+                    dfs_stack[-1] = (curr, idx, path_len, True)
+                    continue
+
+                if idx < len(internal_adj[curr]):
+                    nxt = internal_adj[curr][idx]
+                    dfs_stack[-1] = (curr, idx + 1, path_len, True)
+                    if nxt not in visited:
+                        visited.add(nxt)
+                        dfs_stack.append((nxt, 0, path_len + 1, False))
+                    continue
+
+                dfs_stack.pop()
+                visited.remove(curr)
             depths[start] = best
 
     def dependency_depth(self, module: str, *, include_type_checking: bool = True) -> int:
@@ -360,6 +403,7 @@ class DependencyGraph:
                     scc,
                     depths,
                     include_type_checking=include_type_checking,
+                    requested_module=module,
                 )
 
         return depths.get(module, 0)
