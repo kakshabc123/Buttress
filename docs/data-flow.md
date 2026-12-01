@@ -45,7 +45,7 @@ flowchart LR
 ## 4. Test Impact & Git Differential Pipeline
 
 When `buttress test` or `pytest --buttress-impact` runs:
-1. `GitAdapter` validates refs via `_validate_git_ref` and runs `git diff --name-only` + `git status --porcelain` with `shell=False`.
-2. Modified `.py` paths map to changed `ModuleId` nodes inside `DependencyGraph`.
-3. Reverse graph traversal (`get_transitive_dependents`) collects every downstream module and test file reachable from modified modules.
+1. `GitAdapter` validates refs via `_validate_git_ref` and reports changed paths with rename and deletion status.
+2. Current `.py` paths map to current `ModuleId` nodes; deleted and renamed source paths are also matched against a scan of the previous committed project snapshot.
+3. Reverse graph traversal (`get_transitive_dependents`) selects tests that depend on changed modules in either snapshot. If the previous snapshot cannot be analyzed reliably, all discovered tests are selected.
 4. Changes to non-Python root files (such as `buttress.toml` or `pyproject.toml`) trigger conservative full-run fallback (`is_full_run_required = True`) so indirect dependency edits never skip required tests.

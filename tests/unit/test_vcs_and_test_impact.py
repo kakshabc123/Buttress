@@ -1,5 +1,6 @@
 """Unit tests for Git VCS adapter and Test Impact Analysis (Milestone 11)."""
 
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -16,7 +17,7 @@ from buttress.domain.module import (
     SourceFile,
     SourceLocation,
 )
-from buttress.infrastructure.vcs.git_adapter import GitAdapter
+from buttress.infrastructure.vcs.git_adapter import GitAdapter, GitFileChange
 from buttress.integrations.pytest_plugin import (
     pytest_addoption,
     pytest_collection_modifyitems,
@@ -37,6 +38,20 @@ class TestGitAdapter:
         head = adapter.get_head_commit(Path.cwd())
         assert len(head) == 40
         assert all(c in "0123456789abcdefABCDEF" for c in head)
+
+    def test_run_git_requests_utf8_decoding_for_unicode_output(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        output = "src/demo/café.py\0"
+        run_git = MagicMock(
+            return_value=subprocess.CompletedProcess(
+                args=["git", "status"], returncode=0, stdout=output, stderr=""
+            )
+        )
+        monkeypatch.setattr("buttress.infrastructure.vcs.git_adapter.subprocess.run", run_git)
+
+        assert GitAdapter()._run_git(tmp_path, ["status"], strip_output=False) == output
+        assert run_git.call_args.kwargs["encoding"] == "utf-8"
 
     def test_get_changed_files_raises_when_both_diff_strategies_fail(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -64,6 +79,44 @@ class TestGitAdapter:
 
         assert adapter.get_changed_files(tmp_path, "HEAD", "HEAD") == []
         run_git.assert_called_once()
+
+    def test_get_uncommitted_file_changes_propagates_status_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        adapter = GitAdapter()
+        error = VcsError("git status --porcelain -z", "permission denied")
+        monkeypatch.setattr(adapter, "_run_git", MagicMock(side_effect=error))
+
+        with pytest.raises(
+            VcsError, match="git status --porcelain -z.*permission denied"
+        ):
+            adapter.get_uncommitted_file_changes(tmp_path)
+
+    def test_get_uncommitted_file_changes_returns_empty_for_clean_repository(
+        self, tmp_path: Path
+    ) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+
+        assert GitAdapter().get_uncommitted_file_changes(tmp_path) == []
+
+    def test_parse_uncommitted_rename_preserves_quoted_arrow_and_trailing_space_paths(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def preserve_path(path: Path, strict: bool = False) -> Path:
+            return path
+
+        monkeypatch.setattr(Path, "resolve", preserve_path)
+        repo_root = Path("repository")
+        new_name = 'src/demo/new "quoted" -> module.py '
+        old_name = 'src/demo/old "quoted" -> module.py '
+
+        changes = GitAdapter._parse_uncommitted_changes(
+            f"R  {new_name}\0{old_name}\0", repo_root
+        )
+
+        assert changes == [
+            GitFileChange("R", repo_root / old_name, repo_root / new_name)
+        ]
 
     def test_map_files_to_modules(self, tmp_path: Path) -> None:
         adapter = GitAdapter()
@@ -107,7 +160,7 @@ class TestTestImpactService:
     def test_failed_git_comparison_falls_back_to_all_tests(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.side_effect = VcsError(
+        mock_git.get_changed_file_changes.side_effect = VcsError(
             "git diff", "unknown revision: missing-base"
         )
 
@@ -126,13 +179,37 @@ class TestTestImpactService:
         assert result.affected_test_files == test_files
         assert "Git comparison failed" in result.reason
         assert "running all tests conservatively" in result.reason
-        mock_git.get_uncommitted_changes.assert_not_called()
+        mock_git.get_uncommitted_file_changes.assert_not_called()
+
+    def test_failed_git_status_falls_back_to_all_tests(self, tmp_path: Path) -> None:
+        mock_git = MagicMock()
+        mock_git.is_git_repository.return_value = True
+        mock_git.get_changed_file_changes.return_value = []
+        mock_git.get_uncommitted_file_changes.side_effect = VcsError(
+            "git status --porcelain -z", "permission denied"
+        )
+
+        tests_dir = tmp_path / "tests"
+        tests_dir.mkdir()
+        test_files = [tests_dir / "test_a.py", tests_dir / "test_b.py"]
+        for test_file in test_files:
+            test_file.write_text("def test_ok(): pass\n", encoding="utf-8")
+
+        result = TestImpactService(git_adapter=mock_git).compute_affected_tests(
+            repo_dir=tmp_path,
+        )
+
+        assert result.is_full_run_required is True
+        assert result.affected_test_files == test_files
+        assert result.changed_files == []
+        assert "Git status failed" in result.reason
+        assert "permission denied" in result.reason
 
     def test_successful_empty_diff_keeps_no_tests_selected(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.return_value = []
-        mock_git.get_uncommitted_changes.return_value = []
+        mock_git.get_changed_file_changes.return_value = []
+        mock_git.get_uncommitted_file_changes.return_value = []
 
         tests_dir = tmp_path / "tests"
         tests_dir.mkdir()
@@ -149,8 +226,10 @@ class TestTestImpactService:
     def test_core_config_change_triggers_full_run(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.return_value = [tmp_path / "buttress.toml"]
-        mock_git.get_uncommitted_changes.return_value = []
+        mock_git.get_changed_file_changes.return_value = [
+            GitFileChange("M", None, tmp_path / "buttress.toml")
+        ]
+        mock_git.get_uncommitted_file_changes.return_value = []
 
         tests_dir = tmp_path / "tests"
         tests_dir.mkdir()
@@ -168,9 +247,10 @@ class TestTestImpactService:
         mock_git.is_git_repository.return_value = True
 
         src_service = tmp_path / "src" / "service.py"
-        mock_git.get_changed_files.return_value = [src_service]
-        mock_git.get_uncommitted_changes.return_value = []
-        mock_git.map_files_to_modules.return_value = {"service"}
+        mock_git.get_changed_file_changes.return_value = [
+            GitFileChange("M", None, src_service)
+        ]
+        mock_git.get_uncommitted_file_changes.return_value = []
 
         tests_dir = tmp_path / "tests"
         tests_dir.mkdir()
@@ -226,13 +306,10 @@ class TestTestImpactService:
 
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.return_value = [core_file]
-        mock_git.get_uncommitted_changes.return_value = []
-
-        def fake_map(files, proj):
-            return ["myapp.core"] if any(f == core_file for f in files) else []
-
-        mock_git.map_files_to_modules.side_effect = fake_map
+        mock_git.get_changed_file_changes.return_value = [
+            GitFileChange("M", None, core_file)
+        ]
+        mock_git.get_uncommitted_file_changes.return_value = []
 
         service = TestImpactService(git_adapter=mock_git)
         result = service.compute_affected_tests(repo_dir=tmp_path, config=None)
@@ -272,7 +349,9 @@ class TestTestImpactService:
 
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.side_effect = VcsError("git diff", "unknown revision")
+        mock_git.get_changed_file_changes.side_effect = VcsError(
+            "git diff", "unknown revision"
+        )
         service = TestImpactService(git_adapter=mock_git)
         run_pytest = MagicMock()
         run_pytest.return_value.returncode = 0
@@ -360,7 +439,9 @@ class TestPytestPluginIntegration:
 
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.side_effect = VcsError("git diff", "unknown revision")
+        mock_git.get_changed_file_changes.side_effect = VcsError(
+            "git diff", "unknown revision"
+        )
         service = TestImpactService(git_adapter=mock_git)
         monkeypatch.setattr(
             "buttress.integrations.pytest_plugin.TestImpactService", lambda: service

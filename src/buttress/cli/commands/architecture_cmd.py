@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import io
 import json
-import subprocess
-import tarfile
-import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -14,9 +10,9 @@ import click
 from rich.console import Console
 from rich.table import Table
 
-from buttress.analysis.scanner import ProjectScanner
 from buttress.application.analysis_service import AnalysisService
 from buttress.application.context import ApplicationContext
+from buttress.application.git_revision import scan_git_revision
 from buttress.cli.formatters.console import print_layer_tree
 from buttress.configuration.models import ButtressConfig
 from buttress.configuration.precedence import resolve_project_configuration
@@ -28,46 +24,8 @@ console = Console()
 
 def _scan_git_revision(repo_dir: Path, rev: str, config: ButtressConfig, git: GitAdapter) -> Optional[DependencyGraph]:
     """Scan Python modules at a Git revision without modifying the working tree."""
-    clean_rev = rev.strip()
-    if not clean_rev or clean_rev.startswith("-") or "\x00" in clean_rev:
-        return None
-    try:
-        git._run_git(repo_dir, ["rev-parse", "--verify", f"{clean_rev}^{{commit}}"])
-    except Exception:
-        return None
-
-    try:
-        proc = subprocess.run(
-            [git.git_binary, "archive", "--format=tar", clean_rev],
-            cwd=repo_dir,
-            capture_output=True,
-            check=True,
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
-        return None
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmp_root = Path(tmpdir)
-        with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:*") as tf:
-            for member in tf.getmembers():
-                if not member.isfile():
-                    continue
-                if not (member.name.endswith(".py") or member.name.endswith(".pyi")):
-                    continue
-                if ".." in Path(member.name).parts:
-                    continue
-                dest = (tmp_root / member.name).resolve()
-                try:
-                    dest.relative_to(tmp_root.resolve())
-                except ValueError:
-                    continue
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                extracted = tf.extractfile(member)
-                if extracted is not None:
-                    dest.write_bytes(extracted.read())
-
-        scanner = ProjectScanner()
-        return scanner.scan(tmp_root, config).graph
+    scan_result = scan_git_revision(repo_dir, rev, config, git)
+    return scan_result.graph if scan_result is not None else None
 
 
 @click.group(name="architecture")
