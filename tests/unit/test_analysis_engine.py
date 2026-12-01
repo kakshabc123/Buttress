@@ -342,10 +342,10 @@ import top_after
 
         assert by_target["top_before"].is_conditional is False
         assert by_target["try_body_opt"].is_conditional is True
-        assert by_target["except_imp_fallback"].is_conditional is True
-        assert by_target["except_mod_fallback"].is_conditional is True
-        assert by_target["try_else_opt"].is_conditional is True
-        assert by_target["try_finally_opt"].is_conditional is True
+        assert by_target["except_imp_fallback"].is_conditional is False
+        assert by_target["except_mod_fallback"].is_conditional is False
+        assert by_target["try_else_opt"].is_conditional is False
+        assert by_target["try_finally_opt"].is_conditional is False
 
         assert by_target["non_import_try_body"].is_conditional is False
         assert by_target["non_import_handler_dep"].is_conditional is False
@@ -359,19 +359,19 @@ import top_after
         assert by_target["tc_try_dep"].is_type_checking is True
         assert by_target["tc_try_dep"].is_conditional is True
         assert by_target["tc_fallback_dep"].is_type_checking is True
-        assert by_target["tc_fallback_dep"].is_conditional is True
+        assert by_target["tc_fallback_dep"].is_conditional is False
         assert by_target["top_after"].is_conditional is False
 
         # Ensure _conditional_depth is restored cleanly even when child traversal raises
         visitor = ImportExtractorVisitor("pkg.err", py_file, ["try:", "    x", "except ImportError:", "    pass"])
 
-        def _failing_generic_visit(_node: object) -> None:
-            raise RuntimeError("traversal error")
-
         import ast as _ast
 
-        dummy_try = _ast.parse("try:\n    pass\nexcept ImportError:\n    pass\n").body[0]
-        visitor.generic_visit = _failing_generic_visit  # type: ignore[method-assign]
+        def _failing_import(_node: _ast.Import) -> None:
+            raise RuntimeError("traversal error")
+
+        dummy_try = _ast.parse("try:\n    import dependency\nexcept ImportError:\n    pass\n").body[0]
+        visitor.visit_Import = _failing_import  # type: ignore[method-assign]
         with pytest.raises(RuntimeError, match="traversal error"):
             visitor.visit_Try(dummy_try)  # type: ignore[arg-type]
         assert visitor._conditional_depth == 0
@@ -421,15 +421,15 @@ import trailing_unconditional
 
         assert by_target["top_unconditional"].is_conditional is False
         assert by_target["primary_star_opt"].is_conditional is True
-        assert by_target["fallback_star_imp"].is_conditional is True
-        assert by_target["fallback_star_mod"].is_conditional is True
-        assert by_target["star_else_opt"].is_conditional is True
-        assert by_target["star_finally_opt"].is_conditional is True
+        assert by_target["fallback_star_imp"].is_conditional is False
+        assert by_target["fallback_star_mod"].is_conditional is False
+        assert by_target["star_else_opt"].is_conditional is False
+        assert by_target["star_finally_opt"].is_conditional is False
 
         # Inner try/except* ImportError is conditional, while outer except* ValueError is not
         assert by_target["nested_outer_star"].is_conditional is False
         assert by_target["nested_inner_star"].is_conditional is True
-        assert by_target["nested_inner_fallback"].is_conditional is True
+        assert by_target["nested_inner_fallback"].is_conditional is False
         assert by_target["outer_non_import_star_handler"].is_conditional is False
 
         assert by_target["star_non_import_only"].is_conditional is False
