@@ -8,7 +8,86 @@ from typing import Any, Optional, Union, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from buttress.domain.exceptions import ConfigurationError, SecurityTraversalError
 from buttress.domain.finding import Severity
+from buttress.utils.path_utils import validate_safe_path
+
+
+def resolve_configured_baseline_path(
+    project_root: Path,
+    *,
+    baseline_file: Optional[str] = None,
+    baseline: Optional[dict[str, Any]] = None,
+) -> Path:
+    """Resolve a configured baseline destination strictly inside the project root."""
+    if baseline is not None and not isinstance(baseline, dict):
+        raise ConfigurationError(
+            "Configured [baseline] value must be a table.",
+            resource=str(project_root),
+            details={"setting": "[baseline]", "value": baseline},
+            remediation="Set the baseline configuration to a table with a file path.",
+        )
+
+    if baseline is not None and "path" in baseline:
+        configured_path = baseline["path"]
+        setting_name = "[baseline].path"
+    elif baseline_file is not None:
+        configured_path = baseline_file
+        setting_name = "baseline_file"
+    else:
+        configured_path = "buttress.baseline.json"
+        setting_name = "default baseline path"
+
+    if (
+        not isinstance(configured_path, str)
+        or not configured_path.strip()
+        or "\x00" in configured_path
+    ):
+        raise ConfigurationError(
+            f"Configured {setting_name} must be a non-empty, valid path string.",
+            resource=str(project_root),
+            details={"setting": setting_name, "value": configured_path},
+            remediation="Set the baseline path to a file inside the project root.",
+        )
+
+    try:
+        canonical_root = project_root.resolve(strict=False)
+        raw_path = Path(configured_path)
+        target_path = (raw_path if raw_path.is_absolute() else canonical_root / raw_path).resolve(
+            strict=False
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ConfigurationError(
+            f"Could not resolve configured {setting_name} '{configured_path}': {exc}",
+            resource=str(project_root),
+            details={"setting": setting_name, "value": configured_path},
+            remediation="Set the baseline path to a valid file inside the project root.",
+        ) from exc
+
+    try:
+        target_path = validate_safe_path(target_path, canonical_root)
+    except SecurityTraversalError as exc:
+        raise ConfigurationError(
+            f"Configured {setting_name} '{configured_path}' resolves outside "
+            f"the project root '{canonical_root}'.",
+            resource=str(canonical_root),
+            details={
+                "setting": setting_name,
+                "value": configured_path,
+                "resolved_path": str(target_path),
+            },
+            remediation="Set the baseline path to a file inside the project root.",
+        ) from exc
+
+    if target_path == canonical_root or target_path.is_dir():
+        raise ConfigurationError(
+            f"Configured {setting_name} '{configured_path}' must identify a file, not a directory.",
+            resource=str(target_path),
+            details={"setting": setting_name, "value": configured_path},
+            remediation="Set the baseline path to a file inside the project root.",
+        )
+
+    return target_path
 
 
 class ContractType(str, Enum):
@@ -352,10 +431,10 @@ class ButtressConfig(BaseModel):
     )
 
     def get_baseline_path(self, project_root: Path) -> Path:
-        """Resolve the effective baseline file path relative to project root."""
-        if self.baseline and isinstance(self.baseline, dict) and "path" in self.baseline:
-            return (project_root / str(self.baseline["path"])).resolve()
-        if self.baseline_file:
-            return (project_root / str(self.baseline_file)).resolve()
-        return (project_root / "buttress.baseline.json").resolve()
+        """Resolve the effective baseline file path strictly inside the project root."""
+        return resolve_configured_baseline_path(
+            project_root,
+            baseline_file=self.baseline_file,
+            baseline=self.baseline,
+        )
 

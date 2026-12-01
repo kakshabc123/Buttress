@@ -17,7 +17,7 @@ from buttress.application.contract_service import ContractService
 from buttress.application.report_service import ReportService
 from buttress.application.sync_service import SyncService
 from buttress.application.test_impact_service import TestImpactResult, TestImpactService
-from buttress.configuration.models import ButtressConfig
+from buttress.configuration.models import ButtressConfig, resolve_configured_baseline_path
 from buttress.configuration.precedence import resolve_project_configuration
 from buttress.domain.baseline import Baseline, BaselineComparisonResult
 from buttress.domain.contract import EvaluationSummary
@@ -193,10 +193,11 @@ class Project:
     @property
     def baseline_path(self) -> Path:
         """Resolved path to the project baseline file."""
-        if hasattr(self.config, "get_baseline_path"):
-            return self.config.get_baseline_path(self.root)
-        baseline_file = getattr(self.config, "baseline_file", None) or "buttress.baseline.json"
-        return self.root / baseline_file
+        return resolve_configured_baseline_path(
+            self.root,
+            baseline_file=getattr(self.config, "baseline_file", None),
+            baseline=getattr(self.config, "baseline", None),
+        )
 
     @property
     def baseline(self) -> Optional[Baseline]:

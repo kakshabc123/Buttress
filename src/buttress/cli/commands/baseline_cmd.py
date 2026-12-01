@@ -14,10 +14,19 @@ from buttress.application.analysis_service import AnalysisService
 from buttress.application.baseline_service import BaselineService
 from buttress.application.context import ApplicationContext
 from buttress.application.contract_service import ContractService
+from buttress.configuration.models import resolve_configured_baseline_path
 from buttress.configuration.precedence import resolve_project_configuration
 
 console = Console()
 err_console = Console(stderr=True)
+
+
+def _configured_baseline_path(config: Any, project_root: Path) -> Path:
+    return resolve_configured_baseline_path(
+        project_root,
+        baseline_file=getattr(config, "baseline_file", None),
+        baseline=getattr(config, "baseline", None),
+    )
 
 
 def _evaluate_active_findings(ctx: ApplicationContext) -> tuple[Any, Any, list[Any]]:
@@ -62,7 +71,11 @@ def baseline_create(ctx: ApplicationContext, output_file: Optional[Path]) -> Non
     """Evaluate contracts and capture all current violations into a new baseline."""
     config, baseline_service, active_findings = _evaluate_active_findings(ctx)
 
-    target_path = output_file or (config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json")
+    target_path = (
+        output_file
+        if output_file is not None
+        else _configured_baseline_path(config, ctx.project_root)
+    )
     baseline = baseline_service.create_or_update_baseline(active_findings, target_path)
 
     console.print(
@@ -76,7 +89,7 @@ def baseline_create(ctx: ApplicationContext, output_file: Optional[Path]) -> Non
 def baseline_update(ctx: ApplicationContext) -> None:
     """Refresh the existing project baseline with currently evaluated findings."""
     config, _ = resolve_project_configuration(ctx)
-    target_path = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json"
+    target_path = _configured_baseline_path(config, ctx.project_root)
     if not target_path.exists():
         err_console.print(
             f"[bold red]Error:[/bold red] Baseline file does not exist at {target_path}. "
@@ -99,7 +112,7 @@ def baseline_diff(ctx: ApplicationContext) -> None:
     config, _ = resolve_project_configuration(ctx)
     baseline_service = BaselineService()
 
-    target_path = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json"
+    target_path = _configured_baseline_path(config, ctx.project_root)
     baseline = baseline_service.load_baseline(target_path)
     if not baseline:
         err_console.print(f"[bold red]Error:[/bold red] Baseline not found at {target_path}.")
@@ -132,7 +145,7 @@ def baseline_inspect(ctx: ApplicationContext) -> None:
     """Inspect contents and recorded violation entries in buttress.baseline.json."""
     config, _ = resolve_project_configuration(ctx)
     baseline_service = BaselineService()
-    target_path = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else ctx.project_root / "buttress.baseline.json"
+    target_path = _configured_baseline_path(config, ctx.project_root)
     baseline = baseline_service.load_baseline(target_path)
     if not baseline:
         err_console.print(f"[bold red]Error:[/bold red] Baseline not found at {target_path}.")

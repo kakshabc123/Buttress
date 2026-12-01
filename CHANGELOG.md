@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Configured Baseline Path Containment (#51)**: Resolve configured baseline paths against the canonical project root and reject external destinations, including symlink escapes, while preserving valid in-project paths and explicit CLI `--output` behavior.
 - **PEP 735 Dependency-Group Name Validation (#44)**: Validate declared dependency-group names and include-group targets against PEP 735 naming requirements before normalization, rejecting invalid names with clear configuration errors while preserving valid normalized-name matching.
 - **PEP 735 Dependency-Group Includes (`#37`)**: Expanded nested `include-group` entries in place for `check-external --include-dev`, preserving order and duplicates while reporting malformed groups, missing references, normalized-name collisions, and include cycles.
 - **Rollback Compensating Recovery (`src/buttress/remediation/transaction.py`)**: Extracted `_revert_rollback_paths()` so compensating recovery failures during `rollback_transaction()` are never silently swallowed, backups remain preserved, and `RemediationTransactionError` reports exact reverted and failed file paths while keeping `rolled_back = False`.
