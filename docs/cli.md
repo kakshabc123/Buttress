@@ -88,7 +88,9 @@ buttress check-external --manifest requirements.txt -f json -o external_deps.jso
 ```
 With `--include-dev`, PEP 735 `[dependency-groups]` are included. `{ include-group = "name" }`
 entries expand recursively in place, preserving order and repeated requirements. Missing groups,
-include cycles, and malformed include entries are reported as manifest configuration errors.
+include cycles, invalid group names, normalized duplicates, and malformed include entries are
+reported as manifest configuration errors. Group names and include targets must use valid Python
+packaging name syntax; valid names are normalized for comparison.
 
 ### `buttress contracts`
 - `buttress contracts list`: Print configured contracts, types, and severity levels.

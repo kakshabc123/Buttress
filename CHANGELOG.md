@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **PEP 735 Dependency-Group Name Validation (#44)**: Validate declared dependency-group names and include-group targets against PEP 735 naming requirements before normalization, rejecting invalid names with clear configuration errors while preserving valid normalized-name matching.
 - **PEP 735 Dependency-Group Includes (`#37`)**: Expanded nested `include-group` entries in place for `check-external --include-dev`, preserving order and duplicates while reporting malformed groups, missing references, normalized-name collisions, and include cycles.
 - **Rollback Compensating Recovery (`src/buttress/remediation/transaction.py`)**: Extracted `_revert_rollback_paths()` so compensating recovery failures during `rollback_transaction()` are never silently swallowed, backups remain preserved, and `RemediationTransactionError` reports exact reverted and failed file paths while keeping `rolled_back = False`.
 - **Documentation Accuracy & Root Agent Guide**: Moved `docs/AGENTS.md` to root `AGENTS.md` (with verified `line-length = 100` and `static_dir` asset sandboxing), and corrected `ImportSite` / `DependencyGraph._module_paths` / rollback recovery details in `docs/DEPENDENCY_GRAPH.md` and `docs/TRANSACTION_ROLLBACK.md`.
