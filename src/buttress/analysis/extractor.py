@@ -55,28 +55,45 @@ class ImportExtractorVisitor(ast.NodeVisitor):
 
     @classmethod
     def _is_import_exception_type(cls, expr: Optional[ast.expr]) -> bool:
-        """Return True if an except/except* handler type expression handles import fallbacks."""
+        """Return True when an except handler can catch an import failure."""
+        import_exception_names = {
+            "ImportError",
+            "ModuleNotFoundError",
+            "Exception",
+            "BaseException",
+        }
         if expr is None:
             return True
         if isinstance(expr, ast.Name):
-            return expr.id in {"ImportError", "ModuleNotFoundError", "Exception"}
+            return expr.id in import_exception_names
         if isinstance(expr, ast.Attribute):
-            return expr.attr in {"ImportError", "ModuleNotFoundError", "Exception"}
+            return (
+                expr.attr in import_exception_names
+                and isinstance(expr.value, ast.Name)
+                and expr.value.id == "builtins"
+            )
         if isinstance(expr, ast.Tuple):
             return any(cls._is_import_exception_type(elt) for elt in expr.elts)
         return False
 
     def _visit_try_block(self, node: Any) -> None:
-        """Share conditional-depth tracking cleanly across try/except and Python 3.11+ try/except* nodes."""
+        """Classify try-body imports protected by handlers without marking sibling blocks."""
         handlers = getattr(node, "handlers", ())
         has_import_handler = any(self._is_import_exception_type(getattr(h, "type", None)) for h in handlers)
         if has_import_handler:
             self._conditional_depth += 1
         try:
-            self.generic_visit(node)
+            for stmt in getattr(node, "body", ()):
+                self.visit(stmt)
         finally:
             if has_import_handler:
                 self._conditional_depth -= 1
+        for handler in handlers:
+            self.visit(handler)
+        for stmt in getattr(node, "orelse", ()):
+            self.visit(stmt)
+        for stmt in getattr(node, "finalbody", ()):
+            self.visit(stmt)
 
     def visit_Try(self, node: ast.Try) -> None:
         """Track entry into try/except blocks (especially ImportError/ModuleNotFoundError fallbacks)."""

@@ -50,7 +50,7 @@ flowchart LR
 | --- | --- |
 | `if TYPE_CHECKING:` / `if typing.TYPE_CHECKING:` | Sets `is_type_checking = True` (`_type_checking_depth > 0`). |
 | `if sys.version_info ...:` / `if sys.platform ...:` | Sets `is_conditional = True` (`_conditional_depth > 0`). |
-| `try ... except ImportError / ModuleNotFoundError` (`visit_Try`) and Python 3.11+ `try ... except*` (`visit_TryStar`) | Handled uniformly via `_visit_try_block()` with `try/finally` depth restoration; marks block imports `is_conditional = True`. |
+| Try body with a matching handler (`ImportError`, `ModuleNotFoundError`, `Exception`, `BaseException`, or a tuple containing one; bare `except` also matches), including Python 3.11+ `except*` | Marks imports in the try body `is_conditional = True`; handler, `else`, and `finally` imports do not inherit that handler's conditional context. Unknown exception aliases and unrelated exception types do not make the try body conditional. |
 | Function/method body (`def` / `async def`) | Marks imports inside callables as lazy/function-scoped (`is_lazy = True`). |
 | `importlib.import_module("...")` / `__import__("...")` (`visit_Call`) | Extracts string-literal targets as `is_dynamic = True` (or records dynamic call sites when non-literal). |
 | Multi-line `import` / `from ... import (...)` | `_attach_import_line_spans()` records `(start_line, end_line)` bounds so inline comments on closing parentheses or intermediate lines match the enclosing statement. |
