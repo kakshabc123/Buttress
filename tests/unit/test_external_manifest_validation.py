@@ -6,6 +6,7 @@ canonical distribution/import mapping, undeclared/uninstalled package diagnostic
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -179,6 +180,185 @@ test =
         assert "pytest" in deps.development
         # sklearn mapping
         assert deps.contains("sklearn")
+
+
+class TestPep735DependencyGroupIncludes:
+    """Test PEP 735 group include expansion and validation."""
+
+    def test_includes_expand_in_place_and_preserve_specifiers(self, tmp_path: Path) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            """
+[project]
+dependencies = ["requests>=2"]
+
+[project.optional-dependencies]
+docs = ["sphinx"]
+
+[dependency-groups]
+lint = ["ruff>=0.1", "mypy"]
+dev = ["before>=1", { include-group = "lint" }, "pytest", "ruff<1"]
+""",
+            encoding="utf-8",
+        )
+
+        deps = ManifestParser(tmp_path).parse_pyproject(pyproject)
+        resolved = dict(deps.dependency_group_requirements)
+
+        assert resolved["lint"] == ["ruff>=0.1", "mypy"]
+        assert resolved["dev"] == [
+            "before>=1",
+            "ruff>=0.1",
+            "mypy",
+            "pytest",
+            "ruff<1",
+        ]
+        assert deps.development == {"before", "ruff", "mypy", "pytest"}
+        assert deps.production == {"requests"}
+        assert deps.optional == {"sphinx"}
+
+    def test_nested_and_repeated_includes_preserve_order_and_duplicates(
+        self, tmp_path: Path
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            """
+[dependency-groups]
+base = ["ruff>=1", "pytest"]
+lint = [{ include-group = "base" }, "ruff<2"]
+dev = ["before", { include-group = "lint" }, { include-group = "base" }, "after"]
+""",
+            encoding="utf-8",
+        )
+
+        deps = ManifestParser(tmp_path).parse_pyproject(pyproject)
+        resolved = dict(deps.dependency_group_requirements)
+
+        assert resolved["dev"] == [
+            "before",
+            "ruff>=1",
+            "pytest",
+            "ruff<2",
+            "ruff>=1",
+            "pytest",
+            "after",
+        ]
+        assert resolved["dev"].count("ruff>=1") == 2
+        assert deps.development == {"ruff", "pytest", "before", "after"}
+
+    def test_group_names_are_normalized_for_include_resolution(self, tmp_path: Path) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            """
+[dependency-groups]
+"Lint.Tools" = ["ruff"]
+dev = [{ include-group = "lint_tools" }]
+""",
+            encoding="utf-8",
+        )
+
+        deps = ManifestParser(tmp_path).parse_pyproject(pyproject)
+        assert dict(deps.dependency_group_requirements)["dev"] == ["ruff"]
+
+    def test_duplicate_group_names_after_normalization_are_rejected(
+        self, tmp_path: Path
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            """
+[dependency-groups]
+"lint_tools" = ["ruff"]
+"lint-tools" = ["mypy"]
+""",
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ManifestParseError, match="normalize to the same name 'lint-tools'"):
+            ManifestParser(tmp_path).parse_pyproject(pyproject)
+
+    def test_missing_group_reference_names_both_groups(self, tmp_path: Path) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            '[dependency-groups]\ndev = [{ include-group = "missing" }]\n',
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ManifestParseError) as error:
+            ManifestParser(tmp_path).parse_pyproject(pyproject)
+        assert "Dependency group 'dev'" in str(error.value)
+        assert "missing group 'missing'" in str(error.value)
+
+    @pytest.mark.parametrize(
+        ("dependency_groups", "cycle"),
+        [
+            ('a = [{ include-group = "a" }]\n', "'a' -> 'a'"),
+            (
+                'a = [{ include-group = "b" }]\n'
+                'b = [{ include-group = "c" }]\n'
+                'c = [{ include-group = "a" }]\n',
+                "'a' -> 'b' -> 'c' -> 'a'",
+            ),
+        ],
+    )
+    def test_direct_and_indirect_cycles_are_reported(
+        self,
+        tmp_path: Path,
+        dependency_groups: str,
+        cycle: str,
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(f"[dependency-groups]\n{dependency_groups}", encoding="utf-8")
+
+        with pytest.raises(ManifestParseError, match="Dependency-group include cycle") as error:
+            ManifestParser(tmp_path).parse_pyproject(pyproject)
+        assert cycle in str(error.value)
+
+    @pytest.mark.parametrize(
+        ("manifest", "message"),
+        [
+            ("dependency-groups = []\n", "Expected [dependency-groups] to be a table."),
+            (
+                '[dependency-groups]\ndev = "pytest"\n',
+                "Expected list in [dependency-groups.dev].",
+            ),
+            (
+                '[dependency-groups]\ndev = [{ include-group = 1 }]\n',
+                "'include-group' must be a non-empty string.",
+            ),
+            (
+                '[dependency-groups]\ndev = [{ include-group = "" }]\n',
+                "'include-group' must be a non-empty string.",
+            ),
+            (
+                '[dependency-groups]\ndev = [{ include-group = "lint", extra = true }]\n',
+                "the table must contain only 'include-group'.",
+            ),
+            (
+                "[dependency-groups]\ndev = [1]\n",
+                "Invalid entry in [dependency-groups.dev].",
+            ),
+            (
+                '[dependency-groups]\ndev = [{ other = "lint" }]\n',
+                "Invalid entry in [dependency-groups.dev].",
+            ),
+            (
+                "[dependency-groups]\ndev = [{ include-group = }]\n",
+                "Failed to parse manifest",
+            ),
+        ],
+    )
+    def test_invalid_dependency_group_structures_raise_manifest_errors(
+        self,
+        tmp_path: Path,
+        manifest: str,
+        message: str,
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(manifest, encoding="utf-8")
+
+        with pytest.raises(ManifestParseError) as error:
+            ManifestParser(tmp_path).parse_pyproject(pyproject)
+        assert message in str(error.value)
 
 
 class TestExternalDependencyValidation:
@@ -358,6 +538,70 @@ class TestCliCheckExternal:
         assert res_cfg.exit_code == 1
         assert "requests" in res_cfg.output
         assert "pytest" in res_cfg.output
+
+    def test_check_external_include_dev_expands_groups_without_changing_other_dependencies(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.cli.entrypoint import cli
+
+        (tmp_path / "pyproject.toml").write_text(
+            '[project]\nname="sample"\nversion="0.1"\ndependencies=["requests"]\n'
+            '[project.optional-dependencies]\ndocs=["sphinx"]\n'
+            '[dependency-groups]\nlint=["ruff"]\n'
+            'dev=[{ include-group = "lint" }, "pytest"]\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "buttress.toml").write_text('packages = ["sample"]\n', encoding="utf-8")
+        src_dir = tmp_path / "sample"
+        src_dir.mkdir()
+        (src_dir / "__init__.py").write_text("", encoding="utf-8")
+        (src_dir / "main.py").write_text(
+            "import pytest\nimport requests\nimport ruff\nimport sphinx\n",
+            encoding="utf-8",
+        )
+
+        runner = CliRunner()
+        included = runner.invoke(
+            cli,
+            ["--root", str(tmp_path), "check-external", "--include-dev", "--format", "json"],
+        )
+        assert included.exit_code == 0
+        included_report = json.loads(included.output)
+        assert included_report["undeclared_modules"] == []
+        assert {"requests", "ruff", "pytest", "sphinx"} <= set(
+            included_report["declared_dependencies"]
+        )
+
+        excluded = runner.invoke(
+            cli,
+            ["--root", str(tmp_path), "check-external", "--no-dev", "--format", "json"],
+        )
+        assert excluded.exit_code == 1
+        excluded_report = json.loads(excluded.output)
+        assert excluded_report["undeclared_modules"] == ["pytest", "ruff"]
+        assert "requests" not in excluded_report["undeclared_modules"]
+        assert "sphinx" not in excluded_report["undeclared_modules"]
+
+    def test_check_external_reports_missing_included_group_as_configuration_error(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.cli.entrypoint import cli
+
+        (tmp_path / "pyproject.toml").write_text(
+            '[dependency-groups]\ndev = [{ include-group = "missing" }]\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "buttress.toml").write_text('packages = ["sample"]\n', encoding="utf-8")
+        src_dir = tmp_path / "sample"
+        src_dir.mkdir()
+        (src_dir / "__init__.py").write_text("", encoding="utf-8")
+
+        result = CliRunner().invoke(
+            cli,
+            ["--root", str(tmp_path), "check-external", "--include-dev"],
+        )
+        assert result.exit_code == 3
+        assert "Dependency group 'dev' includes missing group 'missing'." in result.output
 
 
 class TestManifestParserErrorHandling:

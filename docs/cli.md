@@ -86,6 +86,9 @@ Cross-checks imported third-party modules against declared requirements in `pypr
 buttress check-external --include-optional
 buttress check-external --manifest requirements.txt -f json -o external_deps.json
 ```
+With `--include-dev`, PEP 735 `[dependency-groups]` are included. `{ include-group = "name" }`
+entries expand recursively in place, preserving order and repeated requirements. Missing groups,
+include cycles, and malformed include entries are reported as manifest configuration errors.
 
 ### `buttress contracts`
 - `buttress contracts list`: Print configured contracts, types, and severity levels.
