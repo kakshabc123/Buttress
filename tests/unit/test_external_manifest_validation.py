@@ -771,7 +771,8 @@ class TestCliCheckExternal:
 
         assert result.exit_code == 3
         assert "requests>>=2" in result.output
-        assert str(pyproject) in result.output
+        rendered_output = result.output.replace("\r\n", "").replace("\n", "").replace("\r", "")
+        assert str(pyproject) in rendered_output
 
     @pytest.mark.parametrize(
         ("strict", "expected_exit_code"),
