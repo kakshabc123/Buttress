@@ -155,27 +155,84 @@ class GitAdapter:
 
         return changes
 
-    def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:
-        """Return list of modified files in working directory or index."""
+    @staticmethod
+    def _parse_uncommitted_changes(output: str, repo_root: Path) -> list[GitFileChange]:
+        """Parse NUL-delimited porcelain status while preserving rename paths."""
+        fields = output.split("\0")
+        if fields and fields[-1] == "":
+            fields.pop()
+
+        changes: list[GitFileChange] = []
+        index = 0
+        while index < len(fields):
+            entry = fields[index]
+            index += 1
+            if len(entry) < 4 or entry[2] != " ":
+                raise VcsError(
+                    command="git status --porcelain",
+                    reason="Git returned malformed working-tree status metadata.",
+                )
+
+            index_status, worktree_status = entry[0], entry[1]
+            status_flags = {index_status, worktree_status}
+            new_name = entry[3:]
+            if not new_name:
+                raise VcsError(
+                    command="git status --porcelain",
+                    reason="Git returned an empty working-tree path.",
+                )
+
+            if "R" in status_flags or "C" in status_flags:
+                if index >= len(fields) or not fields[index]:
+                    raise VcsError(
+                        command="git status --porcelain",
+                        reason="Git returned incomplete rename or copy metadata.",
+                    )
+                old_name = fields[index]
+                index += 1
+                changes.append(
+                    GitFileChange(
+                        "R" if "R" in status_flags else "C",
+                        (repo_root / old_name).resolve(),
+                        (repo_root / new_name).resolve(),
+                    )
+                )
+                continue
+
+            candidate = (repo_root / new_name).resolve()
+            if "D" in status_flags:
+                changes.append(GitFileChange("D", candidate, None))
+            elif new_name.endswith("/") and candidate.is_dir():
+                changes.extend(
+                    GitFileChange("A", None, path.resolve())
+                    for path in sorted(candidate.rglob("*.py"))
+                )
+            else:
+                status = "A" if "A" in status_flags or status_flags == {"?"} else "M"
+                changes.append(GitFileChange(status, None, candidate))
+
+        return changes
+
+    def get_uncommitted_file_changes(self, repo_dir: Path) -> list[GitFileChange]:
+        """Return working-tree changes with rename and deletion metadata preserved."""
         resolved_root = repo_dir.resolve()
         try:
-            out = self._run_git(resolved_root, ["status", "--porcelain"], strip_output=False)
-            changed: list[Path] = []
-            for line in out.splitlines():
-                if len(line) > 3:
-                    path_str = line[3:].strip()
-                    if " -> " in path_str:
-                        path_str = path_str.split(" -> ", 1)[1].strip()
-                    if len(path_str) >= 2 and path_str[0] == '"' and path_str[-1] == '"':
-                        path_str = path_str[1:-1]
-                    candidate = (resolved_root / path_str).resolve()
-                    if path_str.endswith("/") and candidate.is_dir():
-                        changed.extend(sorted(p.resolve() for p in candidate.rglob("*.py")))
-                    else:
-                        changed.append(candidate)
-            return changed
+            out = self._run_git(
+                resolved_root, ["status", "--porcelain", "-z"], strip_output=False
+            )
         except VcsError:
             return []
+        return self._parse_uncommitted_changes(out, resolved_root)
+
+    def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:
+        """Return changed paths, retaining both sides of any working-tree rename."""
+        return list(
+            dict.fromkeys(
+                path
+                for change in self.get_uncommitted_file_changes(repo_dir)
+                for path in change.paths
+            )
+        )
 
     def map_files_to_modules(self, changed_files: list[Path], project: Project) -> set[str]:
         """Map changed file paths to corresponding Python module names within project."""

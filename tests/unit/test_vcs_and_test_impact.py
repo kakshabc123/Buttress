@@ -126,13 +126,13 @@ class TestTestImpactService:
         assert result.affected_test_files == test_files
         assert "Git comparison failed" in result.reason
         assert "running all tests conservatively" in result.reason
-        mock_git.get_uncommitted_changes.assert_not_called()
+        mock_git.get_uncommitted_file_changes.assert_not_called()
 
     def test_successful_empty_diff_keeps_no_tests_selected(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
         mock_git.get_changed_file_changes.return_value = []
-        mock_git.get_uncommitted_changes.return_value = []
+        mock_git.get_uncommitted_file_changes.return_value = []
 
         tests_dir = tmp_path / "tests"
         tests_dir.mkdir()
@@ -152,7 +152,7 @@ class TestTestImpactService:
         mock_git.get_changed_file_changes.return_value = [
             GitFileChange("M", None, tmp_path / "buttress.toml")
         ]
-        mock_git.get_uncommitted_changes.return_value = []
+        mock_git.get_uncommitted_file_changes.return_value = []
 
         tests_dir = tmp_path / "tests"
         tests_dir.mkdir()
@@ -173,7 +173,7 @@ class TestTestImpactService:
         mock_git.get_changed_file_changes.return_value = [
             GitFileChange("M", None, src_service)
         ]
-        mock_git.get_uncommitted_changes.return_value = []
+        mock_git.get_uncommitted_file_changes.return_value = []
 
         tests_dir = tmp_path / "tests"
         tests_dir.mkdir()
@@ -232,7 +232,7 @@ class TestTestImpactService:
         mock_git.get_changed_file_changes.return_value = [
             GitFileChange("M", None, core_file)
         ]
-        mock_git.get_uncommitted_changes.return_value = []
+        mock_git.get_uncommitted_file_changes.return_value = []
 
         service = TestImpactService(git_adapter=mock_git)
         result = service.compute_affected_tests(repo_dir=tmp_path, config=None)

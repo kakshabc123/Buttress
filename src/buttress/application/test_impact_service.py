@@ -16,7 +16,7 @@ from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
 from buttress.domain.exceptions import ButtressError, VcsError
 from buttress.domain.module import Project
-from buttress.infrastructure.vcs.git_adapter import GitAdapter, GitFileChange
+from buttress.infrastructure.vcs.git_adapter import GitAdapter
 
 
 def _map_paths_to_modules(
@@ -186,16 +186,14 @@ class TestImpactService:
             )
         changed_files = list(dict.fromkeys(path for change in changes for path in change.paths))
         if include_uncommitted:
-            uncommitted = self.git.get_uncommitted_changes(root)
-            for u in uncommitted:
-                if u not in changed_files:
-                    change = (
-                        GitFileChange("D", u, None)
-                        if not u.exists()
-                        else GitFileChange("M", None, u)
-                    )
+            changed_path_set = set(changed_files)
+            for change in self.git.get_uncommitted_file_changes(root):
+                if change not in changes:
                     changes.append(change)
-                    changed_files.extend(change.paths)
+                    for path in change.paths:
+                        if path not in changed_path_set:
+                            changed_files.append(path)
+                            changed_path_set.add(path)
 
         if not changed_files:
             return TestImpactResult(

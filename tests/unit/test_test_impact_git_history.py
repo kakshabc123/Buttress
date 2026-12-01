@@ -9,7 +9,7 @@ import pytest
 
 from buttress.application.test_impact_service import TestImpactResult, TestImpactService
 from buttress.configuration.models import ButtressConfig
-from buttress.infrastructure.vcs.git_adapter import GitAdapter
+from buttress.infrastructure.vcs.git_adapter import GitAdapter, GitFileChange
 
 _COAUTHOR = "Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
 
@@ -58,6 +58,131 @@ def _analyze(repo: Path, base_ref: str) -> TestImpactResult:
         config=ButtressConfig(source_roots=["src"], project_packages=["demo"]),
         include_uncommitted=False,
     )
+
+
+def _analyze_with_uncommitted_changes(
+    repo: Path, config: ButtressConfig | None = None
+) -> TestImpactResult:
+    return TestImpactService().compute_affected_tests(
+        repo_dir=repo,
+        base_ref="HEAD",
+        head_ref="HEAD",
+        config=config or ButtressConfig(source_roots=["src"], project_packages=["demo"]),
+    )
+
+
+def test_uncommitted_rename_selects_test_importing_old_module_identity(
+    tmp_path: Path,
+) -> None:
+    _initialize_repo(tmp_path)
+    old_module = _write(tmp_path, "src/demo/legacy.py", "VALUE = 1\n")
+    old_test = _test_file(tmp_path, "legacy", "demo.legacy")
+    _commit(tmp_path, "add legacy module and test")
+
+    new_module = tmp_path / "src/demo/modern.py"
+    _git(
+        tmp_path,
+        "mv",
+        old_module.relative_to(tmp_path).as_posix(),
+        new_module.relative_to(tmp_path).as_posix(),
+    )
+
+    changes = GitAdapter().get_uncommitted_file_changes(tmp_path)
+    assert changes == [GitFileChange("R", old_module, new_module)]
+    assert GitAdapter().get_uncommitted_changes(tmp_path) == [old_module, new_module]
+
+    result = _analyze_with_uncommitted_changes(tmp_path)
+
+    assert result.changed_files == [old_module, new_module]
+    assert result.changed_modules == {"demo.legacy", "demo.modern"}
+    assert result.affected_test_files == [old_test]
+
+
+def test_uncommitted_rename_selects_tests_importing_old_and_new_identities(
+    tmp_path: Path,
+) -> None:
+    _initialize_repo(tmp_path)
+    old_module = _write(tmp_path, "src/demo/legacy.py", "VALUE = 1\n")
+    old_test = _test_file(tmp_path, "legacy", "demo.legacy")
+    new_test = _test_file(tmp_path, "modern", "demo.modern")
+    _commit(tmp_path, "add legacy module and dependent tests")
+
+    new_module = tmp_path / "src/demo/modern.py"
+    _git(
+        tmp_path,
+        "mv",
+        old_module.relative_to(tmp_path).as_posix(),
+        new_module.relative_to(tmp_path).as_posix(),
+    )
+
+    result = _analyze_with_uncommitted_changes(tmp_path)
+
+    assert result.changed_files == [old_module, new_module]
+    assert result.affected_test_files == [old_test, new_test]
+
+
+def test_uncommitted_deletion_selects_dependent_test(tmp_path: Path) -> None:
+    _initialize_repo(tmp_path)
+    old_module = _write(tmp_path, "src/demo/legacy.py", "VALUE = 1\n")
+    dependent_test = _test_file(tmp_path, "legacy", "demo.legacy")
+    _commit(tmp_path, "add legacy module and test")
+    old_module.unlink()
+
+    changes = GitAdapter().get_uncommitted_file_changes(tmp_path)
+    assert changes == [GitFileChange("D", old_module, None)]
+
+    result = _analyze_with_uncommitted_changes(tmp_path)
+
+    assert result.changed_files == [old_module]
+    assert result.affected_test_files == [dependent_test]
+
+
+def test_uncommitted_modification_selects_only_dependent_test(tmp_path: Path) -> None:
+    _initialize_repo(tmp_path)
+    module = _write(tmp_path, "src/demo/service.py", "VALUE = 1\n")
+    dependent_test = _test_file(tmp_path, "service", "demo.service")
+    unrelated_test = _test_file(tmp_path, "unrelated", "demo.other")
+    _commit(tmp_path, "add service and tests")
+    module.write_text("VALUE = 2\n", encoding="utf-8")
+
+    changes = GitAdapter().get_uncommitted_file_changes(tmp_path)
+    assert changes == [GitFileChange("M", None, module)]
+
+    result = _analyze_with_uncommitted_changes(tmp_path)
+
+    assert result.changed_files == [module]
+    assert result.affected_test_files == [dependent_test]
+    assert unrelated_test not in result.affected_test_files
+
+
+def test_uncommitted_rename_with_quoted_space_and_arrow_paths(
+    tmp_path: Path,
+) -> None:
+    _initialize_repo(tmp_path)
+    default_source = tmp_path / "src"
+    source_name = ' src "quoted space -> path" '
+    source_root = tmp_path / source_name
+    default_source.rename(source_root)
+    old_module = _write(tmp_path, f'{source_name}/demo/legacy.py', "VALUE = 1\n")
+    dependent_test = _test_file(tmp_path, "legacy", "demo.legacy")
+    _commit(tmp_path, "add source with unusual path and test")
+
+    new_module = source_root / "demo/modern.py"
+    _git(
+        tmp_path,
+        "mv",
+        old_module.relative_to(tmp_path).as_posix(),
+        new_module.relative_to(tmp_path).as_posix(),
+    )
+
+    changes = GitAdapter().get_uncommitted_file_changes(tmp_path)
+    assert changes == [GitFileChange("R", old_module, new_module)]
+
+    config = ButtressConfig(source_roots=[source_name], project_packages=["demo"])
+    result = _analyze_with_uncommitted_changes(tmp_path, config)
+
+    assert result.changed_files == [old_module, new_module]
+    assert result.affected_test_files == [dependent_test]
 
 
 def test_deleted_module_selects_the_test_that_imported_it(tmp_path: Path) -> None:
