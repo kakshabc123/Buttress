@@ -1,10 +1,12 @@
 """Unit tests for DOT, Mermaid, JSON, and SARIF 2.1.0 exporters."""
 
 import json
+import re
 from pathlib import Path
 
 from buttress.domain.finding import Finding, Severity
 from buttress.domain.graph import DependencyGraph
+from buttress.domain.import_statement import ImportKind, ImportStatement
 from buttress.domain.module import SourceLocation
 from buttress.infrastructure.exporters.dot import export_graphviz_dot
 from buttress.infrastructure.exporters.json_export import (
@@ -27,6 +29,42 @@ class TestExporters:
         assert "flowchart TD" in mermaid_str
         assert 'm_myapp_interfaces["myapp.interfaces"]' in mermaid_str
         assert "m_myapp_interfaces --> m_myapp_services" in mermaid_str
+
+    def test_mermaid_distinct_ids_for_dotted_and_underscore_modules(self) -> None:
+        stmts = [
+            ImportStatement(
+                source_module="foo.bar",
+                target_module="foo_bar",
+                kind=ImportKind.DIRECT,
+                location=SourceLocation(Path("foo/bar.py"), 1, 0),
+            ),
+            ImportStatement(
+                source_module="foo_bar",
+                target_module="a-b",
+                kind=ImportKind.DIRECT,
+                location=SourceLocation(Path("foo_bar.py"), 2, 0),
+            ),
+            ImportStatement(
+                source_module="a.b",
+                target_module="other.mod",
+                kind=ImportKind.DIRECT,
+                location=SourceLocation(Path("a/b.py"), 3, 0),
+            ),
+        ]
+        graph = DependencyGraph.from_import_statements(stmts, extra_nodes={"a_b"})
+
+        mermaid_str = export_mermaid(graph)
+        assert mermaid_str == export_mermaid(graph)
+
+        node_defs = re.findall(r'^\s+(m_[A-Za-z0-9_]+)\["([^"]+)"\]$', mermaid_str, flags=re.MULTILINE)
+        ids_by_label = {label: node_id for node_id, label in node_defs}
+
+        assert set(ids_by_label.keys()) == {"foo.bar", "foo_bar", "a-b", "a.b", "a_b", "other.mod"}
+        assert len(set(ids_by_label.values())) == 6
+        assert ids_by_label["other.mod"] == "m_other_mod"
+        assert f'{ids_by_label["foo.bar"]} --> {ids_by_label["foo_bar"]}' in mermaid_str
+        assert f'{ids_by_label["foo_bar"]} --> {ids_by_label["a-b"]}' in mermaid_str
+        assert f'{ids_by_label["a.b"]} --> m_other_mod' in mermaid_str
 
     def test_json_graph_export(self, simple_graph: DependencyGraph) -> None:
         json_str = export_graph_json(simple_graph)
