@@ -357,7 +357,7 @@ class ManifestParser:
                             f"Dependency group '{group_name}' includes missing group "
                             f"'{included_name}'.",
                             remediation=(
-                                "Define the referenced group in [dependency-groups] or correct "
+                                "Define the referenced group in the dependency-groups table or correct "
                                 "the include-group name."
                             ),
                         )

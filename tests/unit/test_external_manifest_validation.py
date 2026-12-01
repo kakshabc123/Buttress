@@ -601,7 +601,12 @@ class TestCliCheckExternal:
             ["--root", str(tmp_path), "check-external", "--include-dev"],
         )
         assert result.exit_code == 3
-        assert "Dependency group 'dev' includes missing group 'missing'." in result.output
+        normalized_output = " ".join(result.output.split())
+        assert "Dependency group 'dev' includes missing group 'missing'." in normalized_output
+        assert (
+            "Remediation: Define the referenced group in the dependency-groups table or "
+            "correct the include-group name."
+        ) in normalized_output
 
 
 class TestManifestParserErrorHandling:
