@@ -320,30 +320,56 @@ def extract_inline_suppressions_libcst(
 def _attach_import_line_spans(
     tree: ast.AST,
     suppressions: list[Suppression],
+    source_lines: list[str],
 ) -> None:
     """Attach enclosing multi-line import spans to statement-level inline suppressions."""
     if not suppressions:
         return
 
-    boundary_spans: dict[int, tuple[int, int]] = {}
+    import_spans: list[tuple[int, int, int, Optional[int], set[int]]] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             start = node.lineno
             end_raw = getattr(node, "end_lineno", None)
             end = int(end_raw) if isinstance(end_raw, int) else start
             if end > start:
-                stmt_span = (start, end)
-                boundary_spans[start] = stmt_span
-                boundary_spans[end] = stmt_span
+                alias_lines: set[int] = set()
+                for alias in node.names:
+                    alias_line = getattr(alias, "lineno", None)
+                    if isinstance(alias_line, int) and start < alias_line < end:
+                        alias_lines.add(alias_line)
+                end_col_raw = getattr(node, "end_col_offset", None)
+                end_col = int(end_col_raw) if isinstance(end_col_raw, int) else None
+                import_spans.append((start, end, node.col_offset, end_col, alias_lines))
 
-    if not boundary_spans:
+    if not import_spans:
         return
 
     for supp in suppressions:
         if supp.location is not None and supp.line_span is None:
-            matched_span = boundary_spans.get(supp.location.line)
-            if matched_span is not None:
-                supp.line_span = matched_span
+            line = supp.location.line
+            if not 1 <= line <= len(source_lines):
+                continue
+            source_line = source_lines[line - 1]
+            location_byte_column = len(source_line[: supp.location.column].encode("utf-8"))
+            line_bytes = source_line.encode("utf-8")
+            candidates: list[tuple[int, int]] = []
+            for start, end, start_col, end_col, alias_lines in import_spans:
+                if not start <= line <= end:
+                    continue
+                if start < line < end and line in alias_lines:
+                    continue
+                if line == start and location_byte_column < start_col:
+                    continue
+                if line == end:
+                    if end_col is None or location_byte_column < end_col:
+                        continue
+                    if line_bytes[end_col:location_byte_column].strip():
+                        continue
+                candidates.append((start, end))
+
+            if len(candidates) == 1:
+                supp.line_span = candidates[0]
 
 
 def extract_source_imports(
@@ -385,6 +411,6 @@ def extract_source_imports(
             source_module=source_module,
         )
 
-    _attach_import_line_spans(tree, suppressions)
+    _attach_import_line_spans(tree, suppressions, raw_lines)
     return visitor.imports, suppressions
 
