@@ -81,11 +81,12 @@ buttress check --no-baseline --fail-on warning
 > **Strict analysis default:** Unresolved non-conditional internal imports fail analysis with exit code `4` whenever `strict = true` (the default in `ButtressConfig`, overridable via `BUTTRESS_STRICT` or `--strict-analysis` / `--no-strict-analysis`). Imports in a try body are exempted when a matching handler can catch import failures; imports in its `except`, `else`, or `finally` blocks are not exempted by that handler. Sibling workspace packages during `--workspace` runs are also exempted.
 
 ### `buttress check-external`
-Cross-checks imported third-party modules against declared requirements in `pyproject.toml` / requirements files (exiting `1` on failures across both terminal and JSON modes, and supporting `-o path`):
+Cross-checks imported third-party modules against declared requirements in `pyproject.toml` / requirements files and supports `-o path`:
 ```bash
 buttress check-external --include-optional
 buttress check-external --manifest requirements.txt -f json -o external_deps.json
 ```
+Undeclared dependencies fail in both modes. Uninstalled imports are reported but are non-fatal by default; `--strict` makes them fail with exit code `1`. JSON `"passed"` remains `false` whenever undeclared or uninstalled imports are reported, even when a non-strict run exits `0` for uninstalled imports alone.
 With `--include-dev`, PEP 735 `[dependency-groups]` are included. `{ include-group = "name" }`
 entries expand recursively in place, preserving order and repeated requirements. Missing groups,
 include cycles, invalid group names, normalized duplicates, and malformed include entries are

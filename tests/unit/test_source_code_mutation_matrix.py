@@ -38,6 +38,8 @@ from buttress.remediation.rules.registry import RemediationRuleRegistry
 from buttress.remediation.service import RemediationService
 from buttress.remediation.transaction import StaleFileError, TransactionManager
 
+_COAUTHOR = "Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
+
 
 def compute_sha256(path: Path) -> str:
     """Calculate exact SHA-256 hash of file on disk."""
@@ -67,13 +69,24 @@ def init_git_repo(path: Path) -> None:
     subprocess.run(["git", "init"], cwd=path, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.name", "TestUser"], cwd=path, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "test@buttress.io"], cwd=path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "commit.gpgsign", "false"],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
     (path / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
 
 
 def git_commit_all(path: Path, msg: str = "initial commit") -> None:
     """Stage all files and commit in path."""
     subprocess.run(["git", "add", "."], cwd=path, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", msg], cwd=path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", msg, "-m", _COAUTHOR],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
 
 
 def git_status_porcelain(path: Path) -> str:

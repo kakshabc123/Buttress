@@ -24,6 +24,8 @@ from buttress.server.api.handlers import register_api_routes
 from buttress.server.router import Request, Router
 from buttress.server.server import ButtressServer
 
+_COAUTHOR = "Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>"
+
 
 def test_type_checking_else_branch_not_marked_type_checking() -> None:
     """Runtime imports in the `else:` branch of `if TYPE_CHECKING:` must not be tagged TYPE_CHECKING."""
@@ -110,8 +112,19 @@ def test_git_adapter_uncommitted_preserves_leading_status_space(tmp_path: Path) 
     subprocess.run(["git", "init"], cwd=tmp_path, capture_output=True, check=True)
     subprocess.run(["git", "config", "user.email", "t@e.st"], cwd=tmp_path, capture_output=True, check=True)
     subprocess.run(["git", "config", "user.name", "Tester"], cwd=tmp_path, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "config", "commit.gpgsign", "false"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
     subprocess.run(["git", "add", "."], cwd=tmp_path, capture_output=True, check=True)
-    subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init", "-m", _COAUTHOR],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
 
     (tmp_path / "pkg" / "alpha.py").write_text("x = 2\n", encoding="utf-8")
     changes = GitAdapter().get_uncommitted_changes(tmp_path)
@@ -204,13 +217,29 @@ def test_scan_report_explain_cache_and_diff_cli_flags(tmp_path: Path) -> None:
     subprocess.run(["git", "init"], cwd=tmp_path, capture_output=True, check=True)
     subprocess.run(["git", "config", "user.email", "t@e.st"], cwd=tmp_path, capture_output=True, check=True)
     subprocess.run(["git", "config", "user.name", "Tester"], cwd=tmp_path, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "config", "commit.gpgsign", "false"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
     subprocess.run(["git", "add", "."], cwd=tmp_path, capture_output=True, check=True)
-    subprocess.run(["git", "commit", "-m", "v1"], cwd=tmp_path, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "v1", "-m", _COAUTHOR],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
 
     # Add edge pkg.a -> pkg.c in v2 commit
     (tmp_path / "src" / "pkg" / "a.py").write_text("import pkg.b\nimport pkg.c\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=tmp_path, capture_output=True, check=True)
-    subprocess.run(["git", "commit", "-m", "v2"], cwd=tmp_path, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "commit", "-m", "v2", "-m", _COAUTHOR],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
 
     runner = CliRunner()
     res_scan = runner.invoke(cli, ["-r", str(tmp_path), "scan", "--module", "pkg.a", "-f", "json"])

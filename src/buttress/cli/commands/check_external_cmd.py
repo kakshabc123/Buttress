@@ -177,6 +177,11 @@ def check_external_cmd(
 
         if failed:
             out_con.print("[bold red]✗ External dependency check failed.[/bold red]\n")
+        elif check_result.uninstalled_modules:
+            out_con.print(
+                "\n[bold yellow]⚠ Uninstalled external imports detected; "
+                "these are non-fatal without --strict.[/bold yellow]\n"
+            )
         else:
             out_con.print("[bold green]✓ All external imports are installed and declared.[/bold green]\n")
 
