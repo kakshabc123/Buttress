@@ -80,12 +80,12 @@ class TestServerEndpoints:
             assert resp.headers.get("Content-Type", "").startswith("text/css")
 
     def test_api_get_project(self, running_server: tuple[ButtressServer, str]) -> None:
-        _, base_url = running_server
+        server, base_url = running_server
         req = urllib.request.Request(f"{base_url}api/v1/project")
         with urllib.request.urlopen(req) as resp:
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
-            assert data["project_name"] == "buttress"
+            assert data["project_name"] == server.project.name
             assert data["total_modules"] > 0
             assert "buttress" in data["packages"]
             assert data["cycles_count"] == 0

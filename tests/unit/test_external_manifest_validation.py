@@ -34,6 +34,18 @@ def _make_stmt(src: str, tgt: str, is_cond: bool = False) -> ImportStatement:
     )
 
 
+def _create_external_check_project(root: Path, source: str) -> None:
+    (root / "pyproject.toml").write_text(
+        '[project]\nname="sample"\nversion="0.1"\ndependencies=[]\n',
+        encoding="utf-8",
+    )
+    (root / "buttress.toml").write_text('packages = ["sample"]\n', encoding="utf-8")
+    source_dir = root / "sample"
+    source_dir.mkdir()
+    (source_dir / "__init__.py").write_text("", encoding="utf-8")
+    (source_dir / "main.py").write_text(source, encoding="utf-8")
+
+
 class TestManifestParser:
     """Test suite for ManifestParser across different manifest formats."""
 
@@ -552,6 +564,77 @@ class TestExternalDependencyValidation:
 
 class TestCliCheckExternal:
     """Test suite for CLI check-external command."""
+
+    def test_cli_check_external_empty_project_keeps_success_message(self, tmp_path: Path) -> None:
+        _create_external_check_project(tmp_path, "")
+
+        result = CliRunner().invoke(
+            check_external_cmd,
+            obj=ApplicationContext(project_root=tmp_path),
+        )
+
+        assert result.exit_code == 0
+        assert "All external imports are installed and declared" in result.output
+
+    def test_cli_check_external_uninstalled_is_nonfatal_without_strict(
+        self, tmp_path: Path
+    ) -> None:
+        missing_import = "buttress_issue_49_uninstalled_probe"
+        _create_external_check_project(tmp_path, f"import {missing_import}\n")
+
+        result = CliRunner().invoke(
+            check_external_cmd,
+            obj=ApplicationContext(project_root=tmp_path),
+        )
+
+        assert result.exit_code == 0
+        assert missing_import in result.output
+        assert "Uninstalled external imports detected" in result.output
+        assert "non-fatal without --strict" in result.output
+        assert "All external imports are installed and declared" not in result.output
+
+    def test_cli_check_external_uninstalled_fails_in_strict_mode(self, tmp_path: Path) -> None:
+        missing_import = "buttress_issue_49_uninstalled_probe"
+        _create_external_check_project(tmp_path, f"import {missing_import}\n")
+
+        result = CliRunner().invoke(
+            check_external_cmd,
+            ["--strict"],
+            obj=ApplicationContext(project_root=tmp_path),
+        )
+
+        assert result.exit_code == 1
+        assert "External dependency check failed" in result.output
+        assert "All external imports are installed and declared" not in result.output
+
+    @pytest.mark.parametrize(
+        ("strict", "expected_exit_code"),
+        [(False, 0), (True, 1)],
+        ids=["non-strict", "strict"],
+    )
+    def test_cli_check_external_json_preserves_passed_semantics(
+        self,
+        tmp_path: Path,
+        strict: bool,
+        expected_exit_code: int,
+    ) -> None:
+        missing_import = "buttress_issue_49_uninstalled_probe"
+        _create_external_check_project(tmp_path, f"import {missing_import}\n")
+        args = ["--format", "json"]
+        if strict:
+            args.append("--strict")
+
+        result = CliRunner().invoke(
+            check_external_cmd,
+            args,
+            obj=ApplicationContext(project_root=tmp_path),
+        )
+
+        report = json.loads(result.output)
+        assert result.exit_code == expected_exit_code
+        assert report["passed"] is False
+        assert report["undeclared_modules"] == []
+        assert report["uninstalled_modules"] == [missing_import]
 
     def test_cli_check_external_clean_project(self, tmp_path: Path) -> None:
         (tmp_path / "pyproject.toml").write_text(
