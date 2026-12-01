@@ -4,11 +4,30 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from buttress.domain.exceptions import VcsError
 from buttress.domain.module import Project
+
+
+@dataclass(frozen=True)
+class GitFileChange:
+    """A path change reported by Git, including both sides of a detected rename."""
+
+    status: str
+    old_path: Optional[Path]
+    new_path: Optional[Path]
+
+    @property
+    def paths(self) -> tuple[Path, ...]:
+        """Return the distinct paths involved in this change."""
+        if self.old_path is None:
+            return (self.new_path,) if self.new_path is not None else ()
+        if self.new_path is None or self.new_path == self.old_path:
+            return (self.old_path,)
+        return (self.old_path, self.new_path)
 
 
 def _validate_git_ref(ref: str) -> str:
@@ -62,21 +81,79 @@ class GitAdapter:
         head_ref: str = "HEAD",
     ) -> list[Path]:
         """Return changed paths; raise VcsError for invalid refs or failed comparisons."""
+        return [
+            path
+            for change in self.get_changed_file_changes(repo_dir, base_ref, head_ref)
+            for path in (change.new_path or change.old_path,)
+            if path is not None
+        ]
+
+    def get_changed_file_changes(
+        self,
+        repo_dir: Path,
+        base_ref: str = "HEAD~1",
+        head_ref: str = "HEAD",
+    ) -> list[GitFileChange]:
+        """Return Git changes with rename and deletion metadata preserved."""
         safe_base = _validate_git_ref(base_ref)
         safe_head = _validate_git_ref(head_ref)
         resolved_root = repo_dir.resolve()
         try:
-            out = self._run_git(resolved_root, ["diff", "--name-only", f"{safe_base}...{safe_head}"])
-            lines = [line.strip() for line in out.splitlines() if line.strip()]
-            return [(resolved_root / line).resolve() for line in lines]
+            out = self._run_git(
+                resolved_root,
+                ["diff", "--name-status", "-z", "--find-renames", f"{safe_base}...{safe_head}"],
+                strip_output=False,
+            )
+            return self._parse_file_changes(out, resolved_root)
         except VcsError as merge_base_error:
             # Fallback to direct two-dot diff
             try:
-                out = self._run_git(resolved_root, ["diff", "--name-only", safe_base, safe_head])
-                lines = [line.strip() for line in out.splitlines() if line.strip()]
-                return [(resolved_root / line).resolve() for line in lines]
+                out = self._run_git(
+                    resolved_root,
+                    ["diff", "--name-status", "-z", "--find-renames", safe_base, safe_head],
+                    strip_output=False,
+                )
+                return self._parse_file_changes(out, resolved_root)
             except VcsError as direct_diff_error:
                 raise direct_diff_error from merge_base_error
+
+    def get_merge_base(self, repo_dir: Path, base_ref: str, head_ref: str) -> str:
+        """Return the commit used as the left side of a three-dot comparison."""
+        safe_base = _validate_git_ref(base_ref)
+        safe_head = _validate_git_ref(head_ref)
+        return self._run_git(repo_dir.resolve(), ["merge-base", safe_base, safe_head])
+
+    @staticmethod
+    def _parse_file_changes(output: str, repo_root: Path) -> list[GitFileChange]:
+        """Parse Git's NUL-delimited name-status output without losing unusual path names."""
+        fields = output.split("\0")
+        if fields and fields[-1] == "":
+            fields.pop()
+
+        changes: list[GitFileChange] = []
+        index = 0
+        while index < len(fields):
+            status = fields[index]
+            index += 1
+            path_count = 2 if status.startswith(("R", "C")) else 1
+            if not status or index + path_count > len(fields):
+                raise VcsError(
+                    command="git diff --name-status",
+                    reason="Git returned malformed changed-file metadata.",
+                )
+
+            first_path = (repo_root / fields[index]).resolve()
+            index += 1
+            if path_count == 2:
+                second_path = (repo_root / fields[index]).resolve()
+                index += 1
+                changes.append(GitFileChange(status, first_path, second_path))
+            elif status == "D":
+                changes.append(GitFileChange(status, first_path, None))
+            else:
+                changes.append(GitFileChange(status, None, first_path))
+
+        return changes
 
     def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:
         """Return list of modified files in working directory or index."""

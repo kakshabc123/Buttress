@@ -10,11 +10,62 @@ from pathlib import Path
 from typing import Any, Optional
 
 from buttress.analysis.scanner import ProjectScanner
+from buttress.application.git_revision import scan_git_revision
 from buttress.configuration.discovery import discover_source_roots, find_config_file
 from buttress.configuration.loader import load_config
 from buttress.configuration.models import ButtressConfig
-from buttress.domain.exceptions import VcsError
-from buttress.infrastructure.vcs.git_adapter import GitAdapter
+from buttress.domain.exceptions import ButtressError, VcsError
+from buttress.domain.module import Project
+from buttress.infrastructure.vcs.git_adapter import GitAdapter, GitFileChange
+
+
+def _map_paths_to_modules(
+    paths: list[Path], repo_root: Path, project: Project
+) -> set[str]:
+    """Map repository-relative paths to module names in a scanned project snapshot."""
+    relative_paths: set[Path] = set()
+    for path in paths:
+        try:
+            relative_paths.add(path.resolve().relative_to(repo_root.resolve()))
+        except ValueError:
+            continue
+
+    modules: set[str] = set()
+    for module_name, module in project.modules.items():
+        for source_file in module.source_files:
+            try:
+                relative_path = source_file.path.resolve().relative_to(project.root_path.resolve())
+            except ValueError:
+                continue
+            if relative_path in relative_paths:
+                modules.add(module_name)
+                break
+    return modules
+
+
+def _is_within_project_source_roots(path: Path, repo_root: Path, project: Project) -> bool:
+    """Return whether a repository path was under a source root in a scanned snapshot."""
+    try:
+        relative_path = path.resolve().relative_to(repo_root.resolve())
+    except ValueError:
+        return False
+    for source_root in project.source_roots:
+        try:
+            relative_root = source_root.resolve().relative_to(project.root_path.resolve())
+            relative_path.relative_to(relative_root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _is_test_path(path: Path, tests_dir: Path) -> bool:
+    """Return whether a path is inside the project's discovered test directory."""
+    try:
+        path.resolve().relative_to(tests_dir.resolve())
+        return True
+    except ValueError:
+        return False
 
 
 @dataclass
@@ -49,6 +100,20 @@ class TestImpactResult:
     def impacted_test_files(self) -> list[Path]:
         """Alias for affected_test_files."""
         return self.affected_test_files
+
+
+def _full_run_result(
+    test_files: list[Path], reason: str, changed_files: Optional[list[Path]] = None
+) -> TestImpactResult:
+    """Build the standard conservative full-test result."""
+    return TestImpactResult(
+        changed_files=changed_files or [],
+        changed_modules=set(),
+        affected_modules=set(),
+        affected_test_files=test_files,
+        is_full_run_required=True,
+        reason=reason,
+    )
 
 
 class TestImpactService:
@@ -111,26 +176,26 @@ class TestImpactService:
                 reason="Repository is not a Git working tree; running all tests conservatively.",
             )
 
-        # 2. Get changed files from Git
+        # 2. Get changed paths from Git, preserving deleted and renamed source paths.
         try:
-            changed_files = self.git.get_changed_files(root, base_ref, head_ref)
+            changes = self.git.get_changed_file_changes(root, base_ref, head_ref)
         except VcsError as exc:
-            return TestImpactResult(
-                changed_files=[],
-                changed_modules=set(),
-                affected_modules=set(),
-                affected_test_files=all_test_files,
-                is_full_run_required=True,
-                reason=(
-                    f"Git comparison failed ({exc.message}); "
-                    "running all tests conservatively."
-                ),
+            return _full_run_result(
+                all_test_files,
+                f"Git comparison failed ({exc.message}); running all tests conservatively.",
             )
+        changed_files = list(dict.fromkeys(path for change in changes for path in change.paths))
         if include_uncommitted:
             uncommitted = self.git.get_uncommitted_changes(root)
             for u in uncommitted:
                 if u not in changed_files:
-                    changed_files.append(u)
+                    change = (
+                        GitFileChange("D", u, None)
+                        if not u.exists()
+                        else GitFileChange("M", None, u)
+                    )
+                    changes.append(change)
+                    changed_files.extend(change.paths)
 
         if not changed_files:
             return TestImpactResult(
@@ -181,10 +246,62 @@ class TestImpactService:
         graph = scan_result.graph
         project = scan_result.project
 
-        # 5. Map changed files to module names
-        changed_modules = self.git.map_files_to_modules(changed_files, project)
+        # 5. Map current paths and previous identities for deleted or renamed modules.
+        current_paths = [change.new_path for change in changes if change.new_path is not None]
+        current_changed_modules = _map_paths_to_modules(current_paths, root, project)
+
+        old_python_paths = [
+            change.old_path
+            for change in changes
+            if change.old_path is not None
+            and (change.status == "D" or change.status.startswith("R"))
+            and change.old_path.suffix in {".py", ".pyi"}
+            and not _is_test_path(change.old_path, tests_dir)
+        ]
+        previous_scan = None
+        previous_changed_modules: set[str] = set()
+        if old_python_paths:
+            try:
+                previous_revision = self.git.get_merge_base(root, base_ref, head_ref)
+            except VcsError:
+                previous_revision = base_ref
+            try:
+                previous_scan = scan_git_revision(
+                    root, previous_revision, config, self.git, include_tests=True
+                )
+            except ButtressError as exc:
+                return _full_run_result(
+                    all_test_files,
+                    f"Previous Git revision scan failed ({exc.message}); "
+                    "running all tests conservatively.",
+                    changed_files,
+                )
+            if previous_scan is None:
+                return _full_run_result(
+                    all_test_files,
+                    f"Cannot analyze previous Git revision '{previous_revision}' for deleted or renamed "
+                    "source modules; running all tests conservatively.",
+                    changed_files,
+                )
+            previous_changed_modules = _map_paths_to_modules(
+                old_python_paths, root, previous_scan.project
+            )
+            unresolved_source_paths = [
+                path
+                for path in old_python_paths
+                if _is_within_project_source_roots(path, root, previous_scan.project)
+                and not _map_paths_to_modules([path], root, previous_scan.project)
+            ]
+            if unresolved_source_paths:
+                return _full_run_result(
+                    all_test_files,
+                    "Cannot map deleted or renamed source paths to their previous modules; "
+                    "running all tests conservatively.",
+                    changed_files,
+                )
 
         all_test_resolved = {p.resolve() for p in all_test_files}
+        changed_modules = current_changed_modules | previous_changed_modules
         if not changed_modules:
             # If changed files are Python test files themselves
             test_files_changed = [f.resolve() for f in changed_files if f.resolve() in all_test_resolved]
@@ -208,10 +325,16 @@ class TestImpactService:
                 reason="No Python source or test modules affected by changes.",
             )
 
-        # 6. Compute transitive dependents closure for all changed modules
-        affected_modules: set[str] = set(changed_modules)
-        for mod in changed_modules:
-            affected_modules.update(graph.transitive_dependents(mod))
+        # 6. Compute dependents against both current and previous dependency graphs.
+        affected_current_modules = set(current_changed_modules)
+        for mod in current_changed_modules:
+            affected_current_modules.update(graph.transitive_dependents(mod))
+
+        affected_previous_modules = set(previous_changed_modules)
+        if previous_scan is not None:
+            for mod in previous_changed_modules:
+                affected_previous_modules.update(previous_scan.graph.transitive_dependents(mod))
+        affected_modules = affected_current_modules | affected_previous_modules
 
         # 7. Identify test files that import any affected module
         selected_tests: set[Path] = set()
@@ -223,14 +346,24 @@ class TestImpactService:
                 selected_tests.add(resolved_f)
 
         for test_file in all_test_files:
-            # Find module corresponding to this test file
-            for mod_name, module_obj in project.modules.items():
-                if any(s.path.resolve() == test_file.resolve() for s in module_obj.source_files):
-                    # Check if this test module depends on any affected module
-                    deps = graph.transitive_dependencies(mod_name)
-                    if any(dep in affected_modules for dep in deps):
-                        selected_tests.add(test_file)
-                    break
+            current_test_modules = _map_paths_to_modules([test_file], root, project)
+            if any(
+                graph.transitive_dependencies(module_name) & affected_current_modules
+                for module_name in current_test_modules
+            ):
+                selected_tests.add(test_file)
+                continue
+
+            if previous_scan is not None:
+                previous_test_modules = _map_paths_to_modules(
+                    [test_file], root, previous_scan.project
+                )
+                if any(
+                    previous_scan.graph.transitive_dependencies(module_name)
+                    & affected_previous_modules
+                    for module_name in previous_test_modules
+                ):
+                    selected_tests.add(test_file)
 
         return TestImpactResult(
             changed_files=changed_files,

@@ -16,7 +16,7 @@ from buttress.domain.module import (
     SourceFile,
     SourceLocation,
 )
-from buttress.infrastructure.vcs.git_adapter import GitAdapter
+from buttress.infrastructure.vcs.git_adapter import GitAdapter, GitFileChange
 from buttress.integrations.pytest_plugin import (
     pytest_addoption,
     pytest_collection_modifyitems,
@@ -107,7 +107,7 @@ class TestTestImpactService:
     def test_failed_git_comparison_falls_back_to_all_tests(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.side_effect = VcsError(
+        mock_git.get_changed_file_changes.side_effect = VcsError(
             "git diff", "unknown revision: missing-base"
         )
 
@@ -131,7 +131,7 @@ class TestTestImpactService:
     def test_successful_empty_diff_keeps_no_tests_selected(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.return_value = []
+        mock_git.get_changed_file_changes.return_value = []
         mock_git.get_uncommitted_changes.return_value = []
 
         tests_dir = tmp_path / "tests"
@@ -149,7 +149,9 @@ class TestTestImpactService:
     def test_core_config_change_triggers_full_run(self, tmp_path: Path) -> None:
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.return_value = [tmp_path / "buttress.toml"]
+        mock_git.get_changed_file_changes.return_value = [
+            GitFileChange("M", None, tmp_path / "buttress.toml")
+        ]
         mock_git.get_uncommitted_changes.return_value = []
 
         tests_dir = tmp_path / "tests"
@@ -168,9 +170,10 @@ class TestTestImpactService:
         mock_git.is_git_repository.return_value = True
 
         src_service = tmp_path / "src" / "service.py"
-        mock_git.get_changed_files.return_value = [src_service]
+        mock_git.get_changed_file_changes.return_value = [
+            GitFileChange("M", None, src_service)
+        ]
         mock_git.get_uncommitted_changes.return_value = []
-        mock_git.map_files_to_modules.return_value = {"service"}
 
         tests_dir = tmp_path / "tests"
         tests_dir.mkdir()
@@ -226,13 +229,10 @@ class TestTestImpactService:
 
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.return_value = [core_file]
+        mock_git.get_changed_file_changes.return_value = [
+            GitFileChange("M", None, core_file)
+        ]
         mock_git.get_uncommitted_changes.return_value = []
-
-        def fake_map(files, proj):
-            return ["myapp.core"] if any(f == core_file for f in files) else []
-
-        mock_git.map_files_to_modules.side_effect = fake_map
 
         service = TestImpactService(git_adapter=mock_git)
         result = service.compute_affected_tests(repo_dir=tmp_path, config=None)
@@ -272,7 +272,9 @@ class TestTestImpactService:
 
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.side_effect = VcsError("git diff", "unknown revision")
+        mock_git.get_changed_file_changes.side_effect = VcsError(
+            "git diff", "unknown revision"
+        )
         service = TestImpactService(git_adapter=mock_git)
         run_pytest = MagicMock()
         run_pytest.return_value.returncode = 0
@@ -360,7 +362,9 @@ class TestPytestPluginIntegration:
 
         mock_git = MagicMock()
         mock_git.is_git_repository.return_value = True
-        mock_git.get_changed_files.side_effect = VcsError("git diff", "unknown revision")
+        mock_git.get_changed_file_changes.side_effect = VcsError(
+            "git diff", "unknown revision"
+        )
         service = TestImpactService(git_adapter=mock_git)
         monkeypatch.setattr(
             "buttress.integrations.pytest_plugin.TestImpactService", lambda: service
