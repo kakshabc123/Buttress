@@ -15,6 +15,7 @@ from buttress.application.context import ApplicationContext
 from buttress.application.contract_service import ContractService
 from buttress.application.report_service import ReportService
 from buttress.cli.errors import get_output_console
+from buttress.configuration.models import resolve_configured_baseline_path
 from buttress.configuration.precedence import resolve_project_configuration
 from buttress.domain.contract import EvaluationSummary
 from buttress.domain.finding import Severity
@@ -177,7 +178,11 @@ def check_cmd(
     )
 
     # 3. Handle baseline comparison
-    baseline_file = config.get_baseline_path(ctx.project_root) if hasattr(config, "get_baseline_path") else (ctx.project_root / "buttress.baseline.json")
+    baseline_file = resolve_configured_baseline_path(
+        ctx.project_root,
+        baseline_file=getattr(config, "baseline_file", None),
+        baseline=getattr(config, "baseline", None),
+    )
     baselined_findings = []
 
     if not no_baseline and baseline_file.is_file():
