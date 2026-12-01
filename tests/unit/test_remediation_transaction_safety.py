@@ -82,6 +82,15 @@ def _create_symlink_or_skip(link: Path, target: Path) -> None:
         pytest.skip(f"Symlink creation is unavailable on this filesystem: {exc}")
 
 
+def _create_windows_directory_symlink_or_skip(link: Path, target: Path) -> None:
+    if os.name != "nt":
+        pytest.skip("This regression test exercises Windows directory reparse handling.")
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"Windows directory symlink creation is unavailable: {exc}")
+
+
 def test_transaction_atomic_apply_and_backup(temp_project: Path):
     src_file = temp_project / "app.py"
     orig_content = src_file.read_text(encoding="utf-8")
@@ -284,6 +293,47 @@ def test_rollback_rejects_backup_symlink_outside_transaction_directory(
 
     assert (temp_project / "app.py").read_bytes() == modified_content
     assert outside_backup.read_bytes() == b"outside transaction backup"
+
+
+def test_windows_rollback_rejects_internal_intermediate_directory_symlink(
+    temp_project: Path,
+) -> None:
+    manager = TransactionManager(temp_project)
+    record = _apply_test_transaction(temp_project, ("nested/app.py",))
+    backup_dir = Path(record.backup_path)
+    original_directory = backup_dir / "nested"
+    internal_target = backup_dir / "internal-target"
+    original_directory.rename(internal_target)
+    _create_windows_directory_symlink_or_skip(original_directory, internal_target)
+    modified_content = (temp_project / "nested" / "app.py").read_bytes()
+    backup_content = (internal_target / "app.py.bak").read_bytes()
+
+    with pytest.raises(SecurityTraversalError, match="reparse-point"):
+        manager.rollback_transaction(record.tx_id)
+
+    assert (temp_project / "nested" / "app.py").read_bytes() == modified_content
+    assert (internal_target / "app.py.bak").read_bytes() == backup_content
+
+
+def test_windows_rollback_rejects_external_intermediate_directory_symlink(
+    temp_project: Path,
+) -> None:
+    manager = TransactionManager(temp_project)
+    record = _apply_test_transaction(temp_project, ("nested/app.py",))
+    backup_dir = Path(record.backup_path)
+    original_directory = backup_dir / "nested"
+    outside_directory = temp_project.parent / "outside-backup-directory"
+    original_directory.rename(outside_directory)
+    _create_windows_directory_symlink_or_skip(original_directory, outside_directory)
+    modified_content = (temp_project / "nested" / "app.py").read_bytes()
+    backup_file = outside_directory / "app.py.bak"
+    backup_content = backup_file.read_bytes()
+
+    with pytest.raises(SecurityTraversalError, match="reparse-point"):
+        manager.rollback_transaction(record.tx_id)
+
+    assert (temp_project / "nested" / "app.py").read_bytes() == modified_content
+    assert backup_file.read_bytes() == backup_content
 
 
 def test_rollback_rejects_missing_backup_without_changing_source(
