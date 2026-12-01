@@ -39,6 +39,20 @@ class TestGitAdapter:
         assert len(head) == 40
         assert all(c in "0123456789abcdefABCDEF" for c in head)
 
+    def test_run_git_requests_utf8_decoding_for_unicode_output(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        output = "src/demo/café.py\0"
+        run_git = MagicMock(
+            return_value=subprocess.CompletedProcess(
+                args=["git", "status"], returncode=0, stdout=output, stderr=""
+            )
+        )
+        monkeypatch.setattr("buttress.infrastructure.vcs.git_adapter.subprocess.run", run_git)
+
+        assert GitAdapter()._run_git(tmp_path, ["status"], strip_output=False) == output
+        assert run_git.call_args.kwargs["encoding"] == "utf-8"
+
     def test_get_changed_files_raises_when_both_diff_strategies_fail(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

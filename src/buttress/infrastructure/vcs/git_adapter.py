@@ -51,6 +51,7 @@ class GitAdapter:
                 [self.git_binary] + args,
                 cwd=repo_dir,
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 check=True,
             )
