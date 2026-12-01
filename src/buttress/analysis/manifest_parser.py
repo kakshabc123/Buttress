@@ -25,6 +25,12 @@ try:
 except ImportError:
     Requirement = None  # type: ignore[assignment,misc]
 
+_FALLBACK_BARE_REQUIREMENT_RE = re.compile(
+    r"(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
+    r"(?:\s*\[\s*[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+    r"(?:\s*,\s*[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)*\s*\])?"
+)
+
 # Known distribution name -> top-level import package names
 DISTRIBUTION_TO_IMPORTS: dict[str, list[str]] = {
     "pyyaml": ["yaml"],
@@ -222,7 +228,7 @@ class ManifestParser:
         for req_str in raw_project_deps:
             if not isinstance(req_str, str):
                 raise ManifestParseError(str(path), "Expected string entries in [project].dependencies.")
-            name = self._extract_req_name(req_str)
+            name = self._extract_req_name(req_str, path)
             if name:
                 deps.production.add(name)
 
@@ -238,7 +244,7 @@ class ManifestParser:
             for req_str in req_list:
                 if not isinstance(req_str, str):
                     raise ManifestParseError(str(path), f"Expected string entries in [project.optional-dependencies.{group}].")
-                name = self._extract_req_name(req_str)
+                name = self._extract_req_name(req_str, path)
                 if name:
                     target_set.add(name)
 
@@ -247,7 +253,7 @@ class ManifestParser:
         deps.dependency_group_requirements.extend(resolved_groups)
         for _group, req_list in resolved_groups:
             for req_item in req_list:
-                name = self._extract_req_name(req_item)
+                name = self._extract_req_name(req_item, path)
                 if name:
                     deps.development.add(name)
 
@@ -277,7 +283,7 @@ class ManifestParser:
             if isinstance(flit_reqs, list):
                 for req_str in flit_reqs:
                     if isinstance(req_str, str):
-                        name = self._extract_req_name(req_str)
+                        name = self._extract_req_name(req_str, path)
                         if name:
                             deps.production.add(name)
 
@@ -442,7 +448,7 @@ class ManifestParser:
             if line.startswith("-"):
                 continue
 
-            name = self._extract_req_name(line)
+            name = self._extract_req_name(line, resolved_path)
             if name:
                 if is_dev:
                     deps.development.add(name)
@@ -470,7 +476,7 @@ class ManifestParser:
         if cfg.has_section("options"):
             install_reqs = cfg.get("options", "install_requires", fallback="")
             for line in install_reqs.splitlines():
-                name = self._extract_req_name(line)
+                name = self._extract_req_name(line, path)
                 if name:
                     deps.production.add(name)
 
@@ -479,7 +485,7 @@ class ManifestParser:
                 is_dev = extra.lower() in {"dev", "test", "docs"}
                 target_set = deps.development if is_dev else deps.optional
                 for line in val.splitlines():
-                    name = self._extract_req_name(line)
+                    name = self._extract_req_name(line, path)
                     if name:
                         target_set.add(name)
         deps.manifest_sources.append(path)
@@ -504,7 +510,7 @@ class ManifestParser:
             cleaned = cleaned[1:-1].strip()
         return cleaned
 
-    def _extract_req_name(self, req_str: str) -> Optional[str]:
+    def _extract_req_name(self, req_str: str, manifest_path: Path) -> Optional[str]:
         """Extract clean distribution name from requirement specification."""
         clean = req_str.strip()
         if not clean or clean.startswith("#"):
@@ -518,11 +524,17 @@ class ManifestParser:
             try:
                 req = Requirement(clean)
                 return normalize_distribution_name(req.name)
-            except Exception:
-                pass
+            except ValueError as exc:
+                raise ManifestParseError(
+                    str(manifest_path),
+                    f"Invalid requirement {req_str!r}: {exc}",
+                ) from exc
 
-        # Fallback regex extraction: name with optional extras [extra] followed by operators
-        m = re.match(r"^([A-Za-z0-9_\-\.]+)", clean)
-        if m:
-            return normalize_distribution_name(m.group(1))
-        return None
+        match = _FALLBACK_BARE_REQUIREMENT_RE.fullmatch(clean)
+        if match:
+            return normalize_distribution_name(match.group("name"))
+        raise ManifestParseError(
+            str(manifest_path),
+            f"Cannot safely parse requirement {req_str!r} without packaging; "
+            "the fallback supports only bare project names and extras.",
+        )
