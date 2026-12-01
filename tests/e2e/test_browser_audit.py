@@ -508,6 +508,10 @@ class TestBrowserAuditAndInteractionMatrix:
         assert page.locator("[data-cli-cmd='buttress check']").is_visible()
         page.locator("[data-cli-cmd='buttress check'] .btn-copy-cli").click()
 
+        page.click("[data-help-tab='start']")
+        start_text = page.locator("#help-tab-body").inner_text()
+        assert "buttress check -f sarif -o buttress.sarif" in start_text
+        assert "buttress report --format sarif" not in start_text
         page.click("[data-help-tab='troubleshoot']")
         assert "CFG_MISSING" in page.locator("#help-ts-list").inner_text()
         page.click("[data-help-tab='docs']")
