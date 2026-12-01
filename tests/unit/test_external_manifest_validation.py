@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+import buttress.analysis.manifest_parser as manifest_parser_module
 from buttress.analysis.manifest_parser import (
     ManifestParser,
 )
@@ -192,6 +193,150 @@ test =
         assert "pytest" in deps.development
         # sklearn mapping
         assert deps.contains("sklearn")
+
+    @pytest.mark.parametrize(
+        "requirement",
+        ["requests>>=2", "requests=>2", "requests>="],
+    )
+    def test_installed_requirement_parser_rejects_malformed_requirements(
+        self, tmp_path: Path, requirement: str
+    ) -> None:
+        assert manifest_parser_module.Requirement is not None
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            f'[project]\ndependencies = ["{requirement}"]\n',
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ManifestParseError) as raised:
+            ManifestParser(tmp_path).parse_pyproject(pyproject)
+
+        assert str(pyproject) in str(raised.value)
+        assert requirement in str(raised.value)
+
+    @pytest.mark.parametrize(
+        ("manifest_format", "requirement"),
+        [
+            ("pep621-optional", "requests>>=2"),
+            ("pep735", "requests=>2"),
+            ("flit", "requests>="),
+            ("requirements", "requests>>=2"),
+            ("setup.cfg", "requests=>2"),
+        ],
+    )
+    def test_malformed_requirements_include_manifest_diagnostics(
+        self,
+        tmp_path: Path,
+        manifest_format: str,
+        requirement: str,
+    ) -> None:
+        parser = ManifestParser(tmp_path)
+        if manifest_format == "pep621-optional":
+            manifest = tmp_path / "pyproject.toml"
+            manifest.write_text(
+                f'[project.optional-dependencies]\nextra = ["{requirement}"]\n',
+                encoding="utf-8",
+            )
+        elif manifest_format == "pep735":
+            manifest = tmp_path / "pyproject.toml"
+            manifest.write_text(
+                f'[dependency-groups]\ndev = ["{requirement}"]\n',
+                encoding="utf-8",
+            )
+        elif manifest_format == "flit":
+            manifest = tmp_path / "pyproject.toml"
+            manifest.write_text(
+                f'[tool.flit.metadata]\nrequires = ["{requirement}"]\n',
+                encoding="utf-8",
+            )
+        elif manifest_format == "requirements":
+            manifest = tmp_path / "requirements.txt"
+            manifest.write_text(f"{requirement}\n", encoding="utf-8")
+        else:
+            manifest = tmp_path / "setup.cfg"
+            manifest.write_text(
+                f"[options]\ninstall_requires =\n    {requirement}\n",
+                encoding="utf-8",
+            )
+
+        with pytest.raises(ManifestParseError) as raised:
+            if manifest_format in {"pep621-optional", "pep735", "flit"}:
+                parser.parse_pyproject(manifest)
+            elif manifest_format == "requirements":
+                parser.parse_requirements_file(manifest)
+            else:
+                parser.parse_setup_cfg(manifest)
+
+        assert str(manifest) in str(raised.value)
+        assert requirement in str(raised.value)
+
+    @pytest.mark.parametrize(
+        "requirement",
+        ["requests>>=2", "requests=>2", "requests>="],
+    )
+    def test_requirement_fallback_rejects_malformed_syntax(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        requirement: str,
+    ) -> None:
+        monkeypatch.setattr(manifest_parser_module, "Requirement", None)
+        req_file = tmp_path / "requirements.txt"
+        req_file.write_text(f"{requirement}\n", encoding="utf-8")
+
+        with pytest.raises(ManifestParseError) as raised:
+            ManifestParser(tmp_path).parse_requirements_file(req_file)
+
+        assert str(req_file) in str(raised.value)
+        assert requirement in str(raised.value)
+
+    def test_requirement_fallback_accepts_only_bare_names_and_extras(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(manifest_parser_module, "Requirement", None)
+        req_file = tmp_path / "requirements.txt"
+        req_file.write_text("Requests[security]\n", encoding="utf-8")
+
+        deps = ManifestParser(tmp_path).parse_requirements_file(req_file)
+
+        assert deps.production == {"requests"}
+
+    def test_valid_pep_508_requirements_keep_constraints_extras_markers_and_urls(
+        self, tmp_path: Path
+    ) -> None:
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            """
+[project]
+dependencies = [
+    "Requests>=2.31",
+    "click[extra]>=8.0; python_version < '3.13'",
+    "demo @ https://example.invalid/demo-1.0.tar.gz",
+]
+""",
+            encoding="utf-8",
+        )
+
+        deps = ManifestParser(tmp_path).parse_pyproject(pyproject)
+
+        assert deps.production == {"requests", "click", "demo"}
+
+    def test_requirements_comments_editable_and_pip_options_remain_ignored(
+        self, tmp_path: Path
+    ) -> None:
+        req_file = tmp_path / "requirements.txt"
+        req_file.write_text(
+            "# comment\n"
+            "-e .\n"
+            "--index-url https://example.invalid/simple\n"
+            "-f https://example.invalid/packages\n"
+            "requests>=2 # inline comment\n",
+            encoding="utf-8",
+        )
+
+        deps = ManifestParser(tmp_path).parse_requirements_file(req_file)
+
+        assert deps.production == {"requests"}
 
 
 class TestPep735DependencyGroupIncludes:
@@ -606,6 +751,28 @@ class TestCliCheckExternal:
         assert result.exit_code == 1
         assert "External dependency check failed" in result.output
         assert "All external imports are installed and declared" not in result.output
+
+    def test_malformed_requirement_cannot_pass_strict_external_check(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.cli.entrypoint import cli
+
+        _create_external_check_project(tmp_path, "import requests\n")
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            '[project]\nname="sample"\nversion="0.1"\ndependencies=["requests>>=2"]\n',
+            encoding="utf-8",
+        )
+
+        result = CliRunner().invoke(
+            cli,
+            ["--root", str(tmp_path), "check-external", "--strict"],
+        )
+
+        assert result.exit_code == 3
+        assert "requests>>=2" in result.output
+        rendered_output = result.output.replace("\r\n", "").replace("\n", "").replace("\r", "")
+        assert str(pyproject) in rendered_output
 
     @pytest.mark.parametrize(
         ("strict", "expected_exit_code"),
