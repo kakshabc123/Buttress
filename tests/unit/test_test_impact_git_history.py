@@ -155,12 +155,12 @@ def test_uncommitted_modification_selects_only_dependent_test(tmp_path: Path) ->
     assert unrelated_test not in result.affected_test_files
 
 
-def test_uncommitted_rename_with_quoted_space_and_arrow_paths(
+def test_uncommitted_rename_with_windows_valid_spaces_and_arrow(
     tmp_path: Path,
 ) -> None:
     _initialize_repo(tmp_path)
     default_source = tmp_path / "src"
-    source_name = ' src "quoted space -> path" '
+    source_name = "src with spaces \u2192 arrow"
     source_root = tmp_path / source_name
     default_source.rename(source_root)
     old_module = _write(tmp_path, f'{source_name}/demo/legacy.py', "VALUE = 1\n")

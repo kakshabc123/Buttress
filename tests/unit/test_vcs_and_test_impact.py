@@ -85,6 +85,25 @@ class TestGitAdapter:
 
         assert GitAdapter().get_uncommitted_file_changes(tmp_path) == []
 
+    def test_parse_uncommitted_rename_preserves_quoted_arrow_and_trailing_space_paths(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def preserve_path(path: Path, strict: bool = False) -> Path:
+            return path
+
+        monkeypatch.setattr(Path, "resolve", preserve_path)
+        repo_root = Path("repository")
+        new_name = 'src/demo/new "quoted" -> module.py '
+        old_name = 'src/demo/old "quoted" -> module.py '
+
+        changes = GitAdapter._parse_uncommitted_changes(
+            f"R  {new_name}\0{old_name}\0", repo_root
+        )
+
+        assert changes == [
+            GitFileChange("R", repo_root / old_name, repo_root / new_name)
+        ]
+
     def test_map_files_to_modules(self, tmp_path: Path) -> None:
         adapter = GitAdapter()
         file_path = tmp_path / "src" / "myapp" / "core.py"
