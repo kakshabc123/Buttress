@@ -15,7 +15,8 @@ from buttress.domain.exceptions import ConfigurationError, SecurityTraversalErro
 from buttress.infrastructure.vcs.git_adapter import GitAdapter
 from buttress.remediation.models import TransactionRecord
 from buttress.remediation.transaction import TransactionManager
-from buttress.server.security import validate_host
+from buttress.server.router import Request, Router
+from buttress.server.security import validate_host, validate_origin
 from buttress.server.server import ButtressServer
 
 
@@ -46,6 +47,55 @@ class TestHostAndCorsSecurity:
         assert validate_host("127.0.0.1:9999", 8765) is False
         assert validate_host("", 8765) is False
 
+    def test_validate_origin_matches_configured_http_authority(self) -> None:
+        assert validate_origin(None, "127.0.0.1", 8765) is True
+        assert validate_origin("http://127.0.0.1:8765", "127.0.0.1", 8765) is True
+        assert validate_origin("http://127.0.0.1", "127.0.0.1", 80) is True
+        assert validate_origin("http://localhost:8765", "localhost", 8765) is True
+        assert validate_origin("http://[::1]:8765", "::1", 8765) is True
+        assert (
+            validate_origin("http://[0:0:0:0:0:0:0:1]:8765", "::1", 8765) is True
+        )
+
+        assert validate_origin("http://localhost:8765", "127.0.0.1", 8765) is False
+        assert validate_origin("http://127.0.0.2:8765", "127.0.0.1", 8765) is False
+        assert validate_origin("http://127.0.0.1:9999", "127.0.0.1", 8765) is False
+        assert validate_origin("http://127.0.0.1", "127.0.0.1", 8765) is False
+        assert validate_origin("http://127.0.0.1:8765", "localhost", 8765) is False
+
+    def test_validate_origin_rejects_unsupported_and_malformed_origins(self) -> None:
+        for origin in (
+            "",
+            "null",
+            "https://127.0.0.1:8765",
+            "ftp://127.0.0.1:8765",
+            "http://127.0.0.1:8765/path",
+            "http://127.0.0.1:8765?query",
+            "http://127.0.0.1:8765#fragment",
+            "http://user@127.0.0.1:8765",
+            "http://127.0.0.1:not-a-port",
+            "http://127.0.0.1:",
+            "http://[::1",
+            "http://example.com:8765",
+            "http://8.8.8.8:8765",
+        ):
+            assert validate_origin(origin, "127.0.0.1", 8765) is False
+
+    def test_router_does_not_reflect_unvalidated_preflight_origin(self) -> None:
+        router = Router()
+        request = Request(
+            method="OPTIONS",
+            path="/api/v1/project",
+            query_params={},
+            headers={"Origin": "http://127.0.0.2:8765"},
+            body_bytes=b"",
+        )
+
+        response = router.dispatch(request)
+
+        assert response is not None
+        assert response.headers.get("Access-Control-Allow-Origin") is None
+
     def test_live_http_security_headers_and_rejections(self, isolated_project: Path) -> None:
         project = Project.open(isolated_project)
         server = ButtressServer(project, host="127.0.0.1", port=0)
@@ -58,6 +108,21 @@ class TestHostAndCorsSecurity:
                 csp = resp.headers.get("Content-Security-Policy", "")
                 assert "default-src 'self'" in csp
                 assert "frame-ancestors 'none'" in csp
+
+            trusted_origin = f"http://127.0.0.1:{bound_port}"
+            req_good_origin = urllib.request.Request(
+                f"{url}api/v1/project",
+                headers={"Origin": trusted_origin},
+            )
+            with urllib.request.urlopen(req_good_origin) as resp:
+                assert resp.status == 200
+
+            req_good_referer = urllib.request.Request(
+                f"{url}api/v1/project",
+                headers={"Referer": f"{trusted_origin}/ui/page"},
+            )
+            with urllib.request.urlopen(req_good_referer) as resp:
+                assert resp.status == 200
 
             # 2. Untrusted Host header rejected (DNS rebinding guard)
             req_bad_host = urllib.request.Request(
@@ -78,19 +143,38 @@ class TestHostAndCorsSecurity:
             with pytest.raises(urllib.error.HTTPError) as exc_info:
                 urllib.request.urlopen(req_bad_origin)
             assert exc_info.value.code == 403
+            assert exc_info.value.headers.get("Access-Control-Allow-Origin") is None
 
-            # 4. OPTIONS preflight does NOT return wildcard ACAO header
+            req_bad_loopback_origin = urllib.request.Request(
+                f"{url}api/v1/project",
+                headers={"Origin": f"http://localhost:{bound_port}"},
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                urllib.request.urlopen(req_bad_loopback_origin)
+            assert exc_info.value.code == 403
+
+            # 4. OPTIONS preflight reflects only the validated Origin.
             req_options = urllib.request.Request(
                 f"{url}api/v1/project",
                 method="OPTIONS",
-                headers={"Origin": f"http://127.0.0.1:{bound_port}"},
+                headers={"Origin": trusted_origin},
             )
             with urllib.request.urlopen(req_options) as resp:
                 assert resp.status == 204
                 acao = resp.headers.get("Access-Control-Allow-Origin")
-                assert acao == f"http://127.0.0.1:{bound_port}"
+                assert acao == trusted_origin
                 assert acao != "*"
                 assert resp.headers.get("Vary") == "Origin"
+
+            req_bad_options = urllib.request.Request(
+                f"{url}api/v1/project",
+                method="OPTIONS",
+                headers={"Origin": f"http://localhost:{bound_port}"},
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                urllib.request.urlopen(req_bad_options)
+            assert exc_info.value.code == 403
+            assert exc_info.value.headers.get("Access-Control-Allow-Origin") is None
         finally:
             server.stop()
 

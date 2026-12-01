@@ -33,25 +33,46 @@ def validate_origin(origin_header: Optional[str], allowed_host: str, allowed_por
 
     Guards against Cross-Site Request Forgery (CSRF) from malicious websites.
     """
-    if not origin_header:
-        # Same-origin requests (e.g. GET navigation) frequently omit Origin
+    if origin_header is None:
+        # Preserve the existing policy for requests without an Origin or Referer.
         return True
+    if (
+        not origin_header
+        or any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in origin_header)
+        or "?" in origin_header
+        or "#" in origin_header
+        or not 1 <= allowed_port <= 65535
+        or not is_loopback_host(allowed_host)
+    ):
+        return False
 
     try:
-        parsed = urllib.parse.urlparse(origin_header)
-        origin_hostname = parsed.hostname or ""
-        origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
-
-        # Origin must be loopback
-        if not is_loopback_host(origin_hostname):
+        parsed = urllib.parse.urlsplit(origin_header)
+        if (
+            parsed.scheme.lower() != "http"
+            or not parsed.netloc
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.netloc.endswith(":")
+        ):
             return False
 
-        # If allowed port is specified, verify port match
-        if allowed_port and origin_port != allowed_port:
+        origin_hostname = parsed.hostname
+        if not origin_hostname or not is_loopback_host(origin_hostname):
             return False
 
-        return True
-    except Exception:
+        try:
+            hosts_match = ipaddress.ip_address(origin_hostname) == ipaddress.ip_address(allowed_host)
+        except ValueError:
+            hosts_match = origin_hostname.casefold() == allowed_host.casefold()
+
+        origin_port = parsed.port
+        effective_port = origin_port if origin_port is not None else 80
+        return hosts_match and effective_port == allowed_port
+    except ValueError:
         return False
 
 

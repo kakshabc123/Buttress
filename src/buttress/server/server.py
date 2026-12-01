@@ -51,8 +51,26 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
         if not validate_host(self.headers.get("Host"), self.server.port):
             self._send_response(error_response("Untrusted Host header rejected.", status_code=403, code="FORBIDDEN"))
             return
-        origin = self.headers.get("Origin") or self.headers.get("Referer")
-        if not validate_origin(origin, self.server.host, self.server.port):
+        origin = self.headers.get("Origin")
+        origin_to_validate = origin
+        if origin is None:
+            referer = self.headers.get("Referer")
+            if referer is not None:
+                try:
+                    parsed_referer = urllib.parse.urlsplit(referer)
+                except ValueError:
+                    origin_to_validate = referer
+                else:
+                    if referer != referer.strip() or any(
+                        char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F
+                        for char in referer
+                    ):
+                        origin_to_validate = referer
+                    else:
+                        origin_to_validate = urllib.parse.urlunsplit(
+                            (parsed_referer.scheme, parsed_referer.netloc, "", "", "")
+                        )
+        if not validate_origin(origin_to_validate, self.server.host, self.server.port):
             self._send_response(error_response("Cross-origin request rejected for security.", status_code=403, code="FORBIDDEN"))
             return
 
@@ -81,6 +99,7 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
                 headers=dict(self.headers),
                 body_bytes=body_bytes,
                 path_params={},
+                validated_origin=origin,
             )
             try:
                 with self.server.api_lock:
