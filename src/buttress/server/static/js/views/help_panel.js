@@ -53,7 +53,7 @@ const GETTING_STARTED_STEPS = [
   },
   {
     step: "10. Export CI Reports",
-    cmd: "buttress report --format sarif -o buttress.sarif",
+    cmd: "buttress check -f sarif -o buttress.sarif",
     desc: "Export JSON, SARIF 2.1.0, Graphviz DOT, or Mermaid reports from the Reports view or CLI.",
   },
 ];
