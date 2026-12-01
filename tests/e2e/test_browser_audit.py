@@ -580,7 +580,102 @@ class TestBrowserAuditAndInteractionMatrix:
 
         context.close()
 
-    def test_11_custom_contract_builder_and_module_policy_persistence(
+    @pytest.mark.parametrize("flow", ["single", "batch"], ids=["single-fix", "apply-all-safe"])
+    @pytest.mark.parametrize(
+        ("verification", "expected_variant", "expected_text"),
+        [
+            (
+                {
+                    "status": "success",
+                    "passed": True,
+                    "message": "All target violations resolved.",
+                },
+                "pass",
+                "All target violations resolved.",
+            ),
+            (
+                {
+                    "status": "violation_remains",
+                    "passed": False,
+                    "message": "The target violation remains.",
+                },
+                "err",
+                "The target violation remains.",
+            ),
+            (
+                {
+                    "status": "regression_introduced",
+                    "passed": False,
+                    "message": "A new violation was introduced.",
+                },
+                "err",
+                "A new violation was introduced.",
+            ),
+            (None, "err", "No verification result was returned."),
+        ],
+        ids=["verified", "violation-remains", "regression", "verification-missing"],
+    )
+    def test_11_remediation_apply_toasts_reflect_verification(
+        self,
+        audit_project: tuple[ButtressServer, str, Path],
+        browser: Browser,
+        flow: str,
+        verification: dict[str, object] | None,
+        expected_variant: str,
+        expected_text: str,
+    ) -> None:
+        _, url, _ = audit_project
+        transaction_id = "tx-issue-53-test"
+        response = {
+            "status": "applied",
+            "transaction": {"tx_id": transaction_id},
+        }
+        if verification is not None:
+            response["verification"] = verification
+
+        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = context.new_page()
+        page.route(
+            "**/api/v1/remediations/apply",
+            lambda route: route.fulfill(status=200, json=response),
+        )
+        page.goto(f"{url}#remediation", wait_until="networkidle")
+        page.wait_for_selector("#rem-suggestions-list .item-list-btn", state="visible")
+
+        if flow == "single":
+            page.locator("#rem-suggestions-list .item-list-btn").first.click()
+            apply_button = page.locator("#btn-apply-single-fix")
+            apply_button.wait_for(state="visible")
+            assert apply_button.is_enabled()
+            apply_button.click()
+            page.wait_for_selector("#confirm-modal-accept", state="visible")
+            page.click("#confirm-modal-accept")
+        else:
+            apply_button = page.locator("#btn-fix-all")
+            assert apply_button.is_enabled()
+            apply_button.click()
+            page.wait_for_selector("#confirm-modal-accept", state="visible")
+            page.click("#confirm-modal-accept")
+
+        toast = page.locator("#toast-region .toast").last
+        toast.wait_for(state="visible")
+        toast_text = toast.inner_text()
+        assert transaction_id in toast_text
+        assert expected_text in toast_text
+        assert "applied" in toast_text.lower()
+        assert "rolled back" not in toast_text.lower()
+        assert expected_variant in (toast.get_attribute("class") or "").split()
+        toast_title = toast.locator(".toast-title").inner_text().lower()
+        if verification is None:
+            assert "verification unavailable" in toast_title
+        elif verification["passed"] is False:
+            assert "verification failed" in toast_title
+        else:
+            assert toast_title == ("fix applied" if flow == "single" else "batch fix applied")
+
+        context.close()
+
+    def test_12_custom_contract_builder_and_module_policy_persistence(
         self, audit_project: tuple[ButtressServer, str, Path], browser: Browser
     ) -> None:
         """Verify non-standard Contract Builder types (module_policy/custom fields) persist via UI."""

@@ -13,6 +13,36 @@ function fixabilityLabel(fixability) {
   return { cls: "", label: "Manual Fix" };
 }
 
+function showRemediationApplyToast(res, actionLabel) {
+  const txId = res?.transaction?.tx_id || "Transaction";
+  const verification = res?.verification;
+  if (verification?.passed === true) {
+    const message = verification.message || "Post-fix checks passed.";
+    showToast(
+      actionLabel,
+      `${txId}: Transaction was applied and verified: ${message}`,
+      "pass"
+    );
+    return;
+  }
+
+  const verificationAvailable = Boolean(verification);
+  const title = verificationAvailable
+    ? `${actionLabel}, verification failed`
+    : `${actionLabel}, verification unavailable`;
+  const message =
+    verification?.message ||
+    (verificationAvailable
+      ? "Post-fix verification did not pass."
+      : "No verification result was returned.");
+  const result = verificationAvailable ? "did not pass" : "is unavailable";
+  showToast(
+    title,
+    `${txId}: Transaction was applied. Verification ${result}: ${message}`,
+    "err"
+  );
+}
+
 export async function renderRemediation(container, { isStale }) {
   container.innerHTML = `
     <div class="page-header-bar">
@@ -342,7 +372,7 @@ export async function renderRemediation(container, { isStale }) {
     try {
       const res = await API.applyRemediation({ finding_id: activeProposal.finding_id });
       store.invalidateCache();
-      showToast("Fix applied", `${res.transaction?.tx_id}: ${res.verification?.message || "Verified"}`, "pass");
+      showRemediationApplyToast(res, "Fix applied");
       await Promise.all([loadPlan(), loadHistory()]);
     } catch (err) {
       showToast("Apply failed", err.message, "err");
@@ -369,7 +399,7 @@ export async function renderRemediation(container, { isStale }) {
         selected_proposal_ids: safeProposals.map((p) => p.proposal_id),
       });
       store.invalidateCache();
-      showToast("Batch fix applied", `${res.transaction?.tx_id}: ${res.verification?.message || "Verified"}`, "pass");
+      showRemediationApplyToast(res, "Batch fix applied");
       await Promise.all([loadPlan(), loadHistory()]);
     } catch (err) {
       showToast("Batch apply failed", err.message, "err");
