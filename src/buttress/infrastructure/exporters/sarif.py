@@ -30,11 +30,11 @@ def _build_physical_location(location: SourceLocation) -> dict[str, Any]:
     """Build an OASIS SARIF 2.1.0 physicalLocation object from a SourceLocation."""
     region: dict[str, Any] = {
         "startLine": max(1, location.line),
-        "startColumn": max(1, location.column or 1),
+        "startColumn": max(1, location.column + 1),
         "endLine": max(1, location.end_line or location.line),
     }
     if location.end_column is not None:
-        region["endColumn"] = max(1, location.end_column)
+        region["endColumn"] = max(1, location.end_column + 1)
     return {
         "artifactLocation": {
             "uri": location.file_path.as_posix(),
