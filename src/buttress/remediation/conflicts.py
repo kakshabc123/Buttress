@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import ntpath
+import os
+import posixpath
 from collections import defaultdict
+from pathlib import Path
 from typing import Sequence
 
 from buttress.remediation.models import FileEdit, RemediationProposal
@@ -12,15 +16,35 @@ class ConflictDetector:
     """Analyzes remediation proposals for line-range overlaps, contradictory edits, and dependencies."""
 
     @staticmethod
+    def _normalize_path(file_path: str | Path) -> str:
+        """Lexically normalize a file path for cross-platform conflict grouping without filesystem access."""
+        raw = os.fspath(file_path)
+        if not raw or not raw.strip():
+            return raw
+        slashed = raw.replace("\\", "/")
+        drive, rest = ntpath.splitdrive(slashed)
+        if not rest:
+            return drive
+        norm_rest = posixpath.normpath(rest)
+        return f"{drive}{norm_rest}"
+
+    @staticmethod
+    def _group_proposals_by_file(
+        proposals: Sequence[RemediationProposal],
+    ) -> dict[str, list[RemediationProposal]]:
+        """Group proposals with edits by their lexically normalized file path."""
+        by_file: dict[str, list[RemediationProposal]] = defaultdict(list)
+        for proposal in proposals:
+            if proposal.file_path and proposal.edits:
+                norm_path = ConflictDetector._normalize_path(proposal.file_path)
+                by_file[norm_path].append(proposal)
+        return by_file
+
+    @staticmethod
     def detect_conflicts(proposals: Sequence[RemediationProposal]) -> list[str]:
         """Detect conflicting proposals across the same files."""
         conflicts: list[str] = []
-        by_file: dict[str, list[RemediationProposal]] = defaultdict(list)
-
-        for p in proposals:
-            if p.file_path and p.edits:
-                norm_path = str(p.file_path).replace("\\", "/")
-                by_file[norm_path].append(p)
+        by_file = ConflictDetector._group_proposals_by_file(proposals)
 
         for file_path, file_proposals in by_file.items():
             if len(file_proposals) <= 1:
@@ -47,12 +71,7 @@ class ConflictDetector:
     def find_conflicting_proposals(proposals: Sequence[RemediationProposal]) -> dict[str, list[str]]:
         """Identify which proposals conflict with other proposals by proposal_id."""
         conflicts_by_id: dict[str, list[str]] = defaultdict(list)
-        by_file: dict[str, list[RemediationProposal]] = defaultdict(list)
-
-        for p in proposals:
-            if p.file_path and p.edits:
-                norm_path = str(p.file_path).replace("\\", "/")
-                by_file[norm_path].append(p)
+        by_file = ConflictDetector._group_proposals_by_file(proposals)
 
         for file_path, file_proposals in by_file.items():
             if len(file_proposals) <= 1:
@@ -81,27 +100,19 @@ class ConflictDetector:
 
     @staticmethod
     def _edits_overlap(e1: FileEdit, e2: FileEdit) -> bool:
-        """Check if two file edits overlap in line/column spans [start, end)."""
-        # Normalize so e1 starts before or at e2
-        if (e1.start_line, e1.start_col) > (e2.start_line, e2.start_col):
-            e1, e2 = e2, e1
+        """Check if two file edits overlap symmetrically in line/column spans [start, end)."""
+        s1 = (e1.start_line, e1.start_col)
+        t1 = (e1.end_line, e1.end_col)
+        s2 = (e2.start_line, e2.start_col)
+        t2 = (e2.end_line, e2.end_col)
 
-        # If e1 ends before e2 starts
-        if e1.end_line < e2.start_line:
-            return False
-
-        # If e1 ends on the same line that e2 starts
-        if e1.end_line == e2.start_line:
-            if (
-                e1.start_line == e1.end_line
-                and e2.start_line == e2.end_line
-                and e1.start_col == e1.end_col == e2.start_col == e2.end_col
-            ):
-                return True
-            return e1.end_col > e2.start_col
-
-        # e1 ends on a line strictly after e2 starts -> overlap
-        return True
+        if s1 == t1 and s2 == t2:
+            return s1 == s2
+        if s1 == t1:
+            return s2 <= s1 < t2
+        if s2 == t2:
+            return s1 <= s2 < t1
+        return s1 < t2 and s2 < t1
 
     @staticmethod
     def order_file_edits(edits: Sequence[FileEdit]) -> list[FileEdit]:
