@@ -32,6 +32,28 @@ jobs:
       - name: Run strict Mypy type checks
         run: mypy src/buttress
 
+  mypy-windows:
+    name: Strict Typecheck (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run strict Mypy type checks on Windows
+        run: python -m mypy src/buttress
+
   test:
     name: Test (Python ${{ matrix.python-version }} on ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -89,9 +111,57 @@ jobs:
         run: |
           pytest tests/e2e/test_browser_audit.py -v
 
+  parity:
+    name: Differential Parity (Import Linter & Tach)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies and pinned parity tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,parity]"
+
+      - name: Verify pinned competitor tools
+        run: |
+          python - <<'EOF'
+          import importlib.metadata
+          import shutil
+          import sys
+
+          expected = {
+              "import-linter": ("lint-imports", "2.17"),
+              "tach": ("tach", "0.35.3"),
+          }
+          for dist_name, (binary_name, expected_version) in expected.items():
+              binary_path = shutil.which(binary_name)
+              if not binary_path:
+                  print(f"Missing required executable '{binary_name}' on PATH.", file=sys.stderr)
+                  sys.exit(1)
+              installed_version = importlib.metadata.version(dist_name)
+              if installed_version != expected_version:
+                  print(
+                      f"Version mismatch for {dist_name}: expected {expected_version}, got {installed_version}.",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              print(f"Verified {dist_name}=={installed_version} ({binary_path})")
+          EOF
+
+      - name: Run differential parity suite
+        run: pytest tests/parity -v
+
   publish-pypi:
     name: Publish to PyPI
-    needs: [lint-and-type, test, e2e]
+    needs: [lint-and-type, mypy-windows, test, e2e, parity]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'v3ravani/buttress'
     runs-on: ubuntu-latest
     steps:
@@ -147,7 +217,7 @@ jobs:
 
   coverage-badge:
     name: Update Coverage Badge
-    needs: [lint-and-type, test, e2e]
+    needs: [lint-and-type, mypy-windows, test, e2e, parity]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'v3ravani/buttress'
     runs-on: ubuntu-latest
     permissions:

@@ -41,6 +41,13 @@ uv run pytest tests/unit -q
 uv run pytest tests/e2e/test_browser_audit.py -v
 ```
 
+To run the differential parity suite locally against the pinned competitor tools (preferably on Python 3.12):
+
+```bash
+python -m pip install -e ".[dev,parity]"
+pytest tests/parity -v
+```
+
 ### Coding Principles
 - Keep architectural boundaries clean (for example, `server` must never introduce a cyclic dependency importing `cli`).
 - Preserve existing comments, public SDK contracts (`src/buttress/api/`), and deterministic CLI exit codes (`0` success, `1` violations, `2` usage, `3` configuration, `4` analysis incomplete, `5` operational, `130` interrupt).

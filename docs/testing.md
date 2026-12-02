@@ -28,6 +28,13 @@ mypy src/buttress
 pytest tests/unit -q
 ```
 
+To reproduce the pinned differential parity environment locally (recommended on Python 3.12):
+
+```bash
+python -m pip install -e ".[dev,parity]"
+pytest tests/parity -v
+```
+
 ## 2. Test Suite Organization & Coverage Map
 
 | Test Suite / Module | What It Verifies |
@@ -67,4 +74,12 @@ uv run pytest tests/unit --cov=buttress --cov-report=term-missing
 
 ## 5. Continuous Integration Gates
 
-`.github/workflows/ci.yml` executes automated checks on pushes and pull requests (`ruff check src tests`, `mypy src/buttress`, `pytest tests/unit --cov=buttress --cov-fail-under=68`, and `pytest tests/e2e/test_browser_audit.py`). Run `pytest tests/parity -v` when `import-linter` and `tach` (or `uvx`) are available to execute live differential parity checks.
+`.github/workflows/ci.yml` executes the following mandatory checks on pushes and pull requests:
+
+- **`lint-and-type` (`ubuntu-latest`, Python 3.12):** `ruff check src tests` and `mypy src/buttress`.
+- **`mypy-windows` (`windows-latest`, Python 3.12):** `python -m mypy src/buttress` enforcing strict typing on Windows.
+- **`test` (`ubuntu-latest` and `windows-latest`, Python 3.10–3.14):** `pytest tests/unit --cov=buttress --cov-report=term-missing --cov-fail-under=68` plus CLI executable smoke checks.
+- **`e2e` (`ubuntu-latest`, Python 3.12):** `pytest tests/e2e/test_browser_audit.py -v` in headless Playwright Chromium.
+- **`parity` (`ubuntu-latest`, Python 3.12):** Installs `.[dev,parity]` (`import-linter==2.17`, `tach==0.35.3`), verifies both executables and exact versions in a preflight check so tests cannot silently skip, and runs `pytest tests/parity -v`.
+
+Both `publish-pypi` and `coverage-badge` depend on all five gates (`[lint-and-type, mypy-windows, test, e2e, parity]`).
