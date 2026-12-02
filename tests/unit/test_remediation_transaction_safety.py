@@ -1,7 +1,11 @@
 """Unit tests for transaction safety, stale preview rejection, backups, and rollback."""
 
 import hashlib
+import json
 import os
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -1391,5 +1395,380 @@ def test_rollback_history_update_and_compensating_recovery_both_fail(
     persisted = mgr.get_transaction(record.tx_id)
     assert persisted is not None
     assert persisted.rolled_back is False
+
+
+def test_concurrent_apply_plan_serializes_and_rejects_stale_second_transaction(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test A: Independent managers serialize apply_plan(); second sees updated file and raises StaleFileError."""
+    import buttress.remediation.transaction as tx_mod
+
+    target = temp_project / "app.py"
+    orig_content = target.read_text(encoding="utf-8")
+    orig_hash = TransactionManager.compute_file_hash(orig_content)
+
+    plan1 = RemediationPlan(
+        plan_id="plan_concurrent_1",
+        created_at=1.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_c1",
+                finding_id="f_c1",
+                rule_id="r",
+                rule_name="First edit",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="First edit",
+                file_path="app.py",
+                source_hash_before=orig_hash,
+                edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, "# first_tx\n"),),
+            ),
+        ),
+    )
+    plan2 = RemediationPlan(
+        plan_id="plan_concurrent_2",
+        created_at=2.0,
+        scope=RemediationScope.PROJECT,
+        proposals=(
+            RemediationProposal(
+                proposal_id="p_c2",
+                finding_id="f_c2",
+                rule_id="r",
+                rule_name="Second edit",
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Second edit",
+                file_path="app.py",
+                source_hash_before=orig_hash,
+                edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, "# second_tx\n"),),
+            ),
+        ),
+    )
+
+    mgr1 = TransactionManager(project_root=temp_project)
+    mgr2 = TransactionManager(project_root=temp_project)
+
+    entered_critical = threading.Event()
+    release_first = threading.Event()
+    critical_entries: list[str] = []
+    orig_apply_edits = tx_mod.SourceCodeTransformer.apply_edits
+
+    def synchronized_apply_edits(source: str, edits: object) -> str:
+        tid = threading.current_thread().name
+        critical_entries.append(tid)
+        if tid == "tx-worker-1":
+            entered_critical.set()
+            assert release_first.wait(timeout=10.0)
+        return orig_apply_edits(source, edits)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tx_mod.SourceCodeTransformer, "apply_edits", synchronized_apply_edits)
+
+    results: dict[str, object] = {}
+
+    def run_first() -> None:
+        try:
+            results["first"] = mgr1.apply_plan(plan1)
+        except Exception as exc:
+            results["first_err"] = exc
+
+    def run_second() -> None:
+        try:
+            results["second"] = mgr2.apply_plan(plan2)
+        except Exception as exc:
+            results["second_err"] = exc
+
+    t1 = threading.Thread(target=run_first, name="tx-worker-1")
+    t2 = threading.Thread(target=run_second, name="tx-worker-2")
+
+    t1.start()
+    assert entered_critical.wait(timeout=5.0)
+    t2.start()
+
+    # Give t2 a brief window to attempt entering apply_plan; it must remain blocked on the lock
+    t2.join(timeout=0.15)
+    assert t2.is_alive()
+    assert critical_entries == ["tx-worker-1"]
+
+    release_first.set()
+    t1.join(timeout=10.0)
+    t2.join(timeout=10.0)
+
+    assert not t1.is_alive()
+    assert not t2.is_alive()
+    assert isinstance(results.get("first"), TransactionRecord)
+    assert isinstance(results.get("second_err"), StaleFileError)
+    assert "# first_tx" in target.read_text(encoding="utf-8")
+    assert "# second_tx" not in target.read_text(encoding="utf-8")
+
+    history = mgr1.list_history()
+    assert len(history) == 1
+    assert history[0].tx_id == results["first"].tx_id  # type: ignore[attr-defined]
+
+
+def test_concurrent_rollback_transaction_serializes_and_rejects_second_rollback(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test B: Concurrent rollbacks serialize; only one succeeds and the second sees rolled_back=True."""
+    import buttress.remediation.transaction as tx_mod
+
+    target = temp_project / "app.py"
+    orig_content = target.read_text(encoding="utf-8")
+    mgr1 = TransactionManager(project_root=temp_project)
+    mgr2 = TransactionManager(project_root=temp_project)
+
+    record = mgr1.apply_plan(
+        RemediationPlan(
+            plan_id="plan_rb_conc",
+            created_at=1.0,
+            scope=RemediationScope.PROJECT,
+            proposals=(
+                RemediationProposal(
+                    proposal_id="p_rbc",
+                    finding_id="f_rbc",
+                    rule_id="r",
+                    rule_name="Edit",
+                    fixability=FixabilityStatus.AUTOMATIC,
+                    explanation="Edit",
+                    file_path="app.py",
+                    source_hash_before=TransactionManager.compute_file_hash(orig_content),
+                    edits=(FileEdit(Path("app.py"), 1, 0, 2, 0, ""),),
+                ),
+            ),
+        )
+    )
+
+    entered_rollback = threading.Event()
+    release_first = threading.Event()
+    orig_write_bytes = tx_mod.atomic_write_bytes
+    write_callers: list[str] = []
+
+    def synchronized_write_bytes(path: Path, data: bytes) -> None:
+        tid = threading.current_thread().name
+        write_callers.append(tid)
+        if tid == "rb-worker-1":
+            entered_rollback.set()
+            assert release_first.wait(timeout=10.0)
+        orig_write_bytes(path, data)
+
+    monkeypatch.setattr(tx_mod, "atomic_write_bytes", synchronized_write_bytes)
+
+    results: dict[str, object] = {}
+
+    def run_rb1() -> None:
+        try:
+            results["rb1"] = mgr1.rollback_transaction(record.tx_id)
+        except Exception as exc:
+            results["rb1_err"] = exc
+
+    def run_rb2() -> None:
+        try:
+            results["rb2"] = mgr2.rollback_transaction(record.tx_id)
+        except Exception as exc:
+            results["rb2_err"] = exc
+
+    t1 = threading.Thread(target=run_rb1, name="rb-worker-1")
+    t2 = threading.Thread(target=run_rb2, name="rb-worker-2")
+
+    t1.start()
+    assert entered_rollback.wait(timeout=5.0)
+    t2.start()
+
+    t2.join(timeout=0.15)
+    assert t2.is_alive()
+    assert write_callers == ["rb-worker-1"]
+
+    release_first.set()
+    t1.join(timeout=10.0)
+    t2.join(timeout=10.0)
+
+    assert not t1.is_alive()
+    assert not t2.is_alive()
+    assert isinstance(results.get("rb1"), TransactionRecord)
+    assert isinstance(results.get("rb2_err"), RemediationTransactionError)
+    assert "already been rolled back" in str(results["rb2_err"])
+    assert target.read_text(encoding="utf-8") == orig_content
+
+    persisted = mgr1.get_transaction(record.tx_id)
+    assert persisted is not None
+    assert persisted.rolled_back is True
+
+
+def test_nested_locked_file_transaction_reuses_os_lock_and_releases_on_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test C: Nested locked_file_transaction() reuses OS lock, cleans up on error, and blocks other threads."""
+    import buttress.utils.atomic_write as aw_mod
+
+    target = tmp_path / "remediation_history.json"
+    os_lock_acquisitions = 0
+    orig_interprocess_lock = aw_mod.interprocess_file_lock
+
+    def counting_interprocess_lock(lock_path: Path, timeout: float = 15.0, poll_interval: float = 0.02):
+        nonlocal os_lock_acquisitions
+        os_lock_acquisitions += 1
+        return orig_interprocess_lock(lock_path, timeout=timeout, poll_interval=poll_interval)
+
+    monkeypatch.setattr(aw_mod, "interprocess_file_lock", counting_interprocess_lock)
+
+    outer_held = threading.Event()
+    release_outer = threading.Event()
+    competing_acquired = threading.Event()
+
+    def competing_worker() -> None:
+        with aw_mod.locked_file_transaction(target, timeout=5.0):
+            competing_acquired.set()
+
+    competing = threading.Thread(target=competing_worker)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with aw_mod.locked_file_transaction(target, timeout=5.0):
+            outer_held.set()
+            competing.start()
+            # Competing thread must remain blocked while outer lock is held
+            assert not competing_acquired.wait(timeout=0.15)
+            # Nested acquisition (with relative/parent-traversed path) must not acquire a second OS lock
+            nested_alias = target.parent / "." / target.name
+            with aw_mod.locked_file_transaction(nested_alias, timeout=5.0):
+                assert os_lock_acquisitions == 1
+                release_outer.set()
+                raise RuntimeError("boom")
+
+    assert release_outer.is_set()
+    competing.join(timeout=5.0)
+    assert not competing.is_alive()
+    assert competing_acquired.is_set()
+    # One acquisition for the outer+nested block, one for the competing thread
+    assert os_lock_acquisitions == 2
+
+
+def test_interprocess_file_lock_serializes_across_independent_processes(tmp_path: Path) -> None:
+    """Test D: Independent OS processes serialize via locked_file_transaction()."""
+    target = tmp_path / "shared_history.json"
+    ready_file = tmp_path / "proc1.ready"
+    release_file = tmp_path / "proc1.release"
+    log_file = tmp_path / "order.log"
+
+    proc1_code = (
+        "import pathlib, time\n"
+        "from buttress.utils.atomic_write import locked_file_transaction\n"
+        f"target = pathlib.Path({str(target)!r})\n"
+        f"ready = pathlib.Path({str(ready_file)!r})\n"
+        f"release = pathlib.Path({str(release_file)!r})\n"
+        f"log = pathlib.Path({str(log_file)!r})\n"
+        "with locked_file_transaction(target, timeout=10.0):\n"
+        "    log.open('a', encoding='utf-8').write('p1_enter\\n')\n"
+        "    ready.write_text('1', encoding='utf-8')\n"
+        "    deadline = time.monotonic() + 10.0\n"
+        "    while not release.exists() and time.monotonic() < deadline:\n"
+        "        time.sleep(0.02)\n"
+        "    log.open('a', encoding='utf-8').write('p1_exit\\n')\n"
+    )
+    proc2_code = (
+        "import pathlib\n"
+        "from buttress.utils.atomic_write import locked_file_transaction\n"
+        f"target = pathlib.Path({str(target)!r})\n"
+        f"log = pathlib.Path({str(log_file)!r})\n"
+        "with locked_file_transaction(target, timeout=10.0):\n"
+        "    log.open('a', encoding='utf-8').write('p2_enter\\n')\n"
+        "    log.open('a', encoding='utf-8').write('p2_exit\\n')\n"
+    )
+
+    p1 = subprocess.Popen([sys.executable, "-c", proc1_code])
+    try:
+        # Wait until process 1 holds the OS lock
+        import time
+
+        deadline = time.monotonic() + 10.0
+        while not ready_file.exists() and time.monotonic() < deadline:
+            assert p1.poll() is None, "Process 1 exited unexpectedly"
+            time.sleep(0.02)
+        assert ready_file.exists()
+
+        p2 = subprocess.Popen([sys.executable, "-c", proc2_code])
+        try:
+            # While p1 holds the lock, p2 must not be able to enter
+            time.sleep(0.2)
+            assert p2.poll() is None
+            assert log_file.read_text(encoding="utf-8").splitlines() == ["p1_enter"]
+
+            release_file.write_text("go", encoding="utf-8")
+            assert p1.wait(timeout=10.0) == 0
+            assert p2.wait(timeout=10.0) == 0
+        finally:
+            if p2.poll() is None:
+                p2.kill()
+    finally:
+        if p1.poll() is None:
+            p1.kill()
+
+    assert log_file.read_text(encoding="utf-8").splitlines() == [
+        "p1_enter",
+        "p1_exit",
+        "p2_enter",
+        "p2_exit",
+    ]
+
+
+def test_rollback_fails_closed_on_corrupted_history_hash_parity(temp_project: Path) -> None:
+    """Test G: Corrupted persisted history with missing file_hashes_after entry fails closed."""
+    target = temp_project / "app.py"
+    mgr = TransactionManager(project_root=temp_project)
+    record = _apply_test_transaction(temp_project)
+
+    # Simulate subsequent user edit that would have been clobbered if parity wasn't checked
+    target.write_text("def main():\n    return 999  # user work\n", encoding="utf-8")
+    user_bytes = target.read_bytes()
+
+    corrupted_payload = json.loads(mgr.history_file.read_text(encoding="utf-8"))
+    corrupted_payload["transactions"][0]["file_hashes_after"].pop("app.py")
+    corrupted_text = json.dumps(corrupted_payload, indent=2)
+    mgr.history_file.write_text(corrupted_text, encoding="utf-8")
+
+    with pytest.raises(RemediationTransactionError, match="Corrupt transaction entry.*path-set mismatch"):
+        mgr.rollback_transaction(record.tx_id)
+
+    assert target.read_bytes() == user_bytes
+    assert mgr.history_file.read_text(encoding="utf-8") == corrupted_text
+    assert Path(record.backup_path).is_dir()
+
+
+def test_rollback_defensive_check_rejects_inconsistent_in_memory_record(
+    temp_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defensive rollback validation rejects inconsistent modified_files/file_hashes_after even in memory."""
+    target = temp_project / "app.py"
+    mgr = TransactionManager(project_root=temp_project)
+    record = _apply_test_transaction(temp_project)
+    modified_bytes = target.read_bytes()
+
+    mismatched = TransactionRecord(
+        tx_id=record.tx_id,
+        timestamp=record.timestamp,
+        scope=record.scope,
+        applied_proposals=record.applied_proposals,
+        modified_files=["app.py"],
+        file_hashes_before=record.file_hashes_before,
+        file_hashes_after={},
+        backup_path=record.backup_path,
+        rolled_back=False,
+    )
+    monkeypatch.setattr(mgr, "get_transaction", lambda _tx_id: mismatched)
+
+    with pytest.raises(RemediationTransactionError, match="inconsistent path/hash metadata"):
+        mgr.rollback_transaction(record.tx_id)
+
+    assert target.read_bytes() == modified_bytes
+    assert Path(record.backup_path).is_dir()
+
+
+def test_revert_rollback_paths_reports_missing_pre_rollback_snapshot_as_failure(
+    temp_project: Path,
+) -> None:
+    """Compensating recovery must never silently skip a restored path missing from pre_rollback_contents."""
+    mgr = TransactionManager(project_root=temp_project)
+    app_path = (temp_project / "app.py").resolve()
+    reverted, failed = mgr._revert_rollback_paths([app_path], {})
+
+    assert reverted == []
+    assert failed == ["app.py"]
 
 

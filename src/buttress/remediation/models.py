@@ -293,15 +293,73 @@ class TransactionRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TransactionRecord:
+        if not isinstance(data, dict):
+            raise ValueError("TransactionRecord payload must be a JSON object.")
+
+        tx_id = data["tx_id"]
+        timestamp = data["timestamp"]
+        scope = data["scope"]
+        applied_proposals = data.get("applied_proposals", [])
+        modified_files = data.get("modified_files", [])
+        file_hashes_before = data.get("file_hashes_before", {})
+        file_hashes_after = data.get("file_hashes_after", {})
+        backup_path = data.get("backup_path")
+        rolled_back = data.get("rolled_back", False)
+        verification = data.get("verification")
+
+        if not isinstance(tx_id, str) or not tx_id:
+            raise ValueError("TransactionRecord 'tx_id' must be a non-empty string.")
+        if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+            raise ValueError("TransactionRecord 'timestamp' must be a number.")
+        if not isinstance(scope, str):
+            raise ValueError("TransactionRecord 'scope' must be a string.")
+        if not isinstance(applied_proposals, list):
+            raise ValueError("TransactionRecord 'applied_proposals' must be a list.")
+        if not isinstance(modified_files, list) or not all(
+            isinstance(path, str) for path in modified_files
+        ):
+            raise ValueError("TransactionRecord 'modified_files' must be a list of strings.")
+        if not isinstance(file_hashes_before, dict) or not all(
+            isinstance(k, str) and isinstance(v, str)
+            for k, v in file_hashes_before.items()
+        ):
+            raise ValueError(
+                "TransactionRecord 'file_hashes_before' must be a mapping of string paths to hashes."
+            )
+        if not isinstance(file_hashes_after, dict) or not all(
+            isinstance(k, str) and isinstance(v, str)
+            for k, v in file_hashes_after.items()
+        ):
+            raise ValueError(
+                "TransactionRecord 'file_hashes_after' must be a mapping of string paths to hashes."
+            )
+        if backup_path is not None and not isinstance(backup_path, str):
+            raise ValueError("TransactionRecord 'backup_path' must be a string or null.")
+        if not isinstance(rolled_back, bool):
+            raise ValueError("TransactionRecord 'rolled_back' must be a boolean.")
+        if verification is not None and not isinstance(verification, dict):
+            raise ValueError("TransactionRecord 'verification' must be a mapping or null.")
+
+        modified_set = set(modified_files)
+        after_set = set(file_hashes_after.keys())
+        if modified_set != after_set:
+            missing_hashes = sorted(modified_set - after_set)
+            extra_hashes = sorted(after_set - modified_set)
+            raise ValueError(
+                "TransactionRecord path-set mismatch between 'modified_files' and "
+                f"'file_hashes_after' (missing_hashes={missing_hashes}, "
+                f"extra_hashes={extra_hashes})."
+            )
+
         return cls(
-            tx_id=data["tx_id"],
-            timestamp=data["timestamp"],
-            scope=data["scope"],
-            applied_proposals=data.get("applied_proposals", []),
-            modified_files=data.get("modified_files", []),
-            file_hashes_before=data.get("file_hashes_before", {}),
-            file_hashes_after=data.get("file_hashes_after", {}),
-            backup_path=data.get("backup_path"),
-            rolled_back=data.get("rolled_back", False),
-            verification=data.get("verification"),
+            tx_id=tx_id,
+            timestamp=float(timestamp),
+            scope=scope,
+            applied_proposals=applied_proposals,
+            modified_files=modified_files,
+            file_hashes_before=file_hashes_before,
+            file_hashes_after=file_hashes_after,
+            backup_path=backup_path,
+            rolled_back=rolled_back,
+            verification=verification,
         )

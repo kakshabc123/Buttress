@@ -560,6 +560,14 @@ class TransactionManager:
         selected_proposal_ids: Optional[Sequence[str]] = None,
     ) -> TransactionRecord:
         """Apply approved proposals from a remediation plan atomically with full backup."""
+        with locked_file_transaction(self.history_file):
+            return self._apply_plan_locked(plan, selected_proposal_ids)
+
+    def _apply_plan_locked(
+        self,
+        plan: RemediationPlan,
+        selected_proposal_ids: Optional[Sequence[str]] = None,
+    ) -> TransactionRecord:
         proposals_to_apply = [
             p for p in plan.eligible_proposals
             if selected_proposal_ids is None or p.proposal_id in selected_proposal_ids
@@ -715,12 +723,28 @@ class TransactionManager:
 
     def rollback_transaction(self, tx_id: str) -> TransactionRecord:
         """Rollback a prior transaction safely, ensuring no subsequent edits are destroyed."""
+        with locked_file_transaction(self.history_file):
+            return self._rollback_transaction_locked(tx_id)
+
+    def _rollback_transaction_locked(self, tx_id: str) -> TransactionRecord:
         record = self.get_transaction(tx_id)
         if not record:
             raise RemediationTransactionError(f"Transaction '{tx_id}' not found in history.", tx_id=tx_id)
 
         if record.rolled_back:
             raise RemediationTransactionError(f"Transaction '{tx_id}' has already been rolled back.", tx_id=tx_id)
+
+        modified_set = set(record.modified_files)
+        after_set = set(record.file_hashes_after.keys())
+        if modified_set != after_set:
+            missing_hashes = sorted(modified_set - after_set)
+            extra_hashes = sorted(after_set - modified_set)
+            raise RemediationTransactionError(
+                f"Transaction '{tx_id}' has inconsistent path/hash metadata between "
+                f"modified_files and file_hashes_after "
+                f"(missing_hashes={missing_hashes}, extra_hashes={extra_hashes}).",
+                tx_id=tx_id,
+            )
 
         raw_backup = Path(record.backup_path) if record.backup_path else (self.backup_dir / tx_id)
         tx_backup_dir = raw_backup.resolve()
@@ -837,6 +861,11 @@ class TransactionManager:
             except ValueError:
                 label = prev_path.as_posix()
             if prev_path not in pre_rollback_contents:
+                logger.critical(
+                    "Failed compensating recovery on '%s' during rollback abort: missing pre-rollback snapshot.",
+                    label,
+                )
+                failed.append(label)
                 continue
             try:
                 atomic_write_bytes(prev_path, pre_rollback_contents[prev_path])

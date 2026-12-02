@@ -27,11 +27,27 @@ else:
 # Per-canonical-path thread locks to serialize in-process concurrent writers
 _PATH_LOCKS: dict[str, threading.RLock] = {}
 _REGISTRY_LOCK = threading.Lock()
+_HELD_LOCK_DEPTHS = threading.local()
+
+
+def _canonical_lock_key(path: Path) -> str:
+    """Return a canonical filesystem key for lock tracking."""
+    resolved = path.resolve()
+    return str(resolved).lower() if os.name == "nt" else str(resolved)
+
+
+def _get_thread_held_locks() -> dict[str, int]:
+    """Return per-thread lock re-entrancy depth map keyed by canonical path."""
+    depths: dict[str, int] | None = getattr(_HELD_LOCK_DEPTHS, "depths", None)
+    if depths is None:
+        depths = {}
+        _HELD_LOCK_DEPTHS.depths = depths
+    return depths
 
 
 def _get_path_lock(path: Path) -> threading.RLock:
     """Obtain or create a re-entrant thread lock for a canonical file path."""
-    canonical_key = str(path.resolve()).lower() if os.name == "nt" else str(path.resolve())
+    canonical_key = _canonical_lock_key(path)
     with _REGISTRY_LOCK:
         if canonical_key not in _PATH_LOCKS:
             _PATH_LOCKS[canonical_key] = threading.RLock()
@@ -110,12 +126,39 @@ def locked_file_transaction(
     *,
     timeout: float = 15.0,
 ) -> Generator[None, None, None]:
-    """Acquire both in-process thread lock and OS-level interprocess lock for a file."""
+    """Acquire both in-process thread lock and OS-level interprocess lock for a file.
+
+    Re-entrant on the same thread and canonical path: nested acquisitions reuse the
+    active OS-level interprocess lock rather than opening a second file descriptor.
+    """
     target = file_path.resolve()
+    canonical_key = _canonical_lock_key(target)
     lock_path = target.with_suffix(target.suffix + ".lock")
     with _get_path_lock(target):
+        held = _get_thread_held_locks()
+        depth = held.get(canonical_key, 0)
+        if depth > 0:
+            held[canonical_key] = depth + 1
+            try:
+                yield
+            finally:
+                remaining = held.get(canonical_key, 0) - 1
+                if remaining <= 0:
+                    held.pop(canonical_key, None)
+                else:
+                    held[canonical_key] = remaining
+            return
+
         with interprocess_file_lock(lock_path, timeout=timeout):
-            yield
+            held[canonical_key] = 1
+            try:
+                yield
+            finally:
+                remaining = held.get(canonical_key, 0) - 1
+                if remaining <= 0:
+                    held.pop(canonical_key, None)
+                else:
+                    held[canonical_key] = remaining
 
 
 def update_toml_transaction(
