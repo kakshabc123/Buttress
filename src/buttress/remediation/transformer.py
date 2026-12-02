@@ -47,15 +47,54 @@ class SemanticImportTransformer:
     """Semantically-sound, AST-driven import transformation and safety verification engine."""
 
     @staticmethod
+    def _ast_span_to_char_coords(
+        lines: Sequence[str],
+        node: ast.AST,
+        fallback_len: int,
+    ) -> tuple[int, int, int, int]:
+        """Convert an AST node's UTF-8 byte column span into 1-indexed lines and 0-indexed char columns."""
+        start_line = getattr(node, "lineno", 1)
+        end_line = getattr(node, "end_lineno", start_line)
+        if start_line < 1 or start_line > len(lines) or end_line < 1 or end_line > len(lines):
+            raise SourceTransformationError(
+                f"AST node line span {start_line}-{end_line} is out of bounds for source with {len(lines)} lines.",
+                line=start_line,
+            )
+        start_col_byte = getattr(node, "col_offset", 0)
+        start_col = SourceCodeTransformer._byte_col_to_char_col(lines[start_line - 1], start_col_byte)
+        end_col_byte = getattr(node, "end_col_offset", None)
+        end_col = (
+            SourceCodeTransformer._byte_col_to_char_col(lines[end_line - 1], end_col_byte)
+            if isinstance(end_col_byte, int)
+            else start_col + fallback_len
+        )
+        return (start_line, start_col, end_line, end_col)
+
+    @staticmethod
     def find_attribute_chains(
         tree: ast.AST,
         target_module: str,
         ignore_lines: Optional[set[int]] = None,
+        *,
+        source: Optional[str] = None,
+        source_lines: Optional[Sequence[str]] = None,
     ) -> list[tuple[int, int, int, int]]:
         """Locate all AST references to target_module (e.g. 'app.legacy.crypto').
 
+        Requires ``source`` or ``source_lines`` to convert AST UTF-8 byte offsets
+        into Python string character column indices.
         Returns list of (start_line, start_col, end_line, end_col).
         """
+        if source_lines is not None:
+            lines: Sequence[str] = source_lines
+        elif source is not None:
+            lines = source.replace("\r\n", "\n").split("\n")
+        else:
+            raise ValueError(
+                "SemanticImportTransformer.find_attribute_chains() requires 'source' or "
+                "'source_lines' to convert AST UTF-8 byte offsets to character columns."
+            )
+
         parts = target_module.split(".")
         matches: list[tuple[int, int, int, int]] = []
         ignored = ignore_lines or set()
@@ -75,16 +114,20 @@ class SemanticImportTransformer:
                     node_parts.append(curr.id)
                     chain = list(reversed(node_parts))
                     if chain == parts:
-                        end_l = getattr(node, "end_lineno", node.lineno)
-                        end_c = getattr(node, "end_col_offset", node.col_offset + len(target_module))
-                        matches.append((node.lineno, node.col_offset, end_l, end_c))
+                        matches.append(
+                            SemanticImportTransformer._ast_span_to_char_coords(
+                                lines, node, len(target_module)
+                            )
+                        )
 
             # Case B: Single identifier (e.g. crypto)
             elif len(parts) == 1 and isinstance(node, ast.Name) and node.id == target_module:
                 if not isinstance(getattr(node, "ctx", None), ast.Store):
-                    end_l = getattr(node, "end_lineno", node.lineno)
-                    end_c = getattr(node, "end_col_offset", node.col_offset + len(target_module))
-                    matches.append((node.lineno, node.col_offset, end_l, end_c))
+                    matches.append(
+                        SemanticImportTransformer._ast_span_to_char_coords(
+                            lines, node, len(target_module)
+                        )
+                    )
 
         return matches
 
@@ -347,7 +390,8 @@ class SemanticImportTransformer:
             )
 
         orig_stmt = "\n".join(lines[start_line - 1:end_line])
-        indent = lines[start_line - 1][:node.col_offset]
+        indent_col = SourceCodeTransformer._byte_col_to_char_col(lines[start_line - 1], node.col_offset)
+        indent = lines[start_line - 1][:indent_col]
 
         # Extract trailing comment if any
         trailing_comment = ""
@@ -440,8 +484,20 @@ class SemanticImportTransformer:
                     tree,
                     matched_old_name,
                     ignore_lines=set(range(start_line, end_line + 1)),
+                    source_lines=lines,
                 )
                 for r_line_s, r_col_s, r_line_e, r_col_e in ref_spans:
+                    orig_ref = (
+                        lines[r_line_s - 1][r_col_s:r_col_e]
+                        if r_line_s == r_line_e
+                        else "\n".join(
+                            [
+                                lines[r_line_s - 1][r_col_s:],
+                                *lines[r_line_s : r_line_e - 1],
+                                lines[r_line_e - 1][:r_col_e],
+                            ]
+                        )
+                    )
                     ref_edits.append(
                         FileEdit(
                             file_path=Path(file_path),
@@ -450,7 +506,7 @@ class SemanticImportTransformer:
                             end_line=r_line_e,
                             end_col=r_col_e,
                             replacement=eff_new_module,
-                            original_text=matched_old_name,
+                            original_text=orig_ref,
                         )
                     )
                 references_rewritten = len(ref_edits)

@@ -12,6 +12,7 @@ Verifies:
 
 from __future__ import annotations
 
+import ast
 import hashlib
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -634,3 +635,111 @@ class TestCustomRemediationMultiFindingAndTransactions:
 
         with pytest.raises(RemediationTransactionError, match="modified after preview generation"):
             service.apply_plan(plan, mock_project)
+
+
+class TestSemanticImportUnicodeOffsets:
+    """Regression tests for UTF-8 byte-to-character offset conversion (Issue #71)."""
+
+    def test_find_attribute_chains_converts_utf8_byte_offsets_to_char_columns(self) -> None:
+        source = 'label = "café 🚀"; x = app.legacy.crypto.encrypt(label)\n'
+        tree = ast.parse(source)
+
+        with pytest.raises(ValueError, match="requires 'source' or 'source_lines'"):
+            SemanticImportTransformer.find_attribute_chains(tree, "app.legacy.crypto")
+
+        spans = SemanticImportTransformer.find_attribute_chains(
+            tree,
+            "app.legacy.crypto",
+            source=source,
+        )
+        expected_start = source.index("app.legacy.crypto")
+        expected_end = expected_start + len("app.legacy.crypto")
+        assert spans == [(1, expected_start, 1, expected_end)]
+
+        s_line, s_col, e_line, e_col = spans[0]
+        assert s_line == e_line == 1
+        assert source.splitlines()[s_line - 1][s_col:e_col] == "app.legacy.crypto"
+
+    def test_unaliased_import_rewrites_references_after_multibyte_utf8_prefix(self) -> None:
+        source = (
+            "import app.legacy.crypto\n\n"
+            'label = "café 🚀"; result = app.legacy.crypto.encrypt(label)\n'
+        )
+        result = SemanticImportTransformer.transform(
+            source=source,
+            target_line=1,
+            old_module="app.legacy.crypto",
+            new_module="app.security.vault",
+            file_path="service.py",
+            strict_verify=False,
+        )
+
+        assert result.fixability == FixabilityStatus.AUTOMATIC
+        assert result.bound_name_changed is True
+        assert result.references_rewritten == 1
+        assert "import app.security.vault\n" in result.modified_source
+        assert 'label = "café 🚀"; result = app.security.vault.encrypt(label)\n' in result.modified_source
+        assert "app.legacy.crypto" not in result.modified_source
+        ast.parse(result.modified_source)
+
+    def test_find_attribute_chains_multiple_non_ascii_sequences(self) -> None:
+        source = 'msg = "naïve résumé 🚀🧪🔒 café"; out = app.legacy.crypto.seal(msg)\n'
+        tree = ast.parse(source)
+        spans = SemanticImportTransformer.find_attribute_chains(
+            tree,
+            "app.legacy.crypto",
+            source=source,
+        )
+        expected_start = source.index("app.legacy.crypto")
+        expected_end = expected_start + len("app.legacy.crypto")
+        assert spans == [(1, expected_start, 1, expected_end)]
+        assert source[spans[0][1] : spans[0][3]] == "app.legacy.crypto"
+
+    def test_find_attribute_chains_multiline_span_with_unicode(self) -> None:
+        source = (
+            "import app.legacy.crypto\n"
+            'a = "café"; res = (app\n'
+            '    .legacy  # 🚀🧪\n'
+            '    .crypto.encrypt(a))\n'
+        )
+        tree = ast.parse(source)
+        lines = source.splitlines()
+        spans = SemanticImportTransformer.find_attribute_chains(
+            tree,
+            "app.legacy.crypto",
+            ignore_lines={1},
+            source_lines=lines,
+        )
+        assert len(spans) == 1
+        s_line, s_col, e_line, e_col = spans[0]
+        assert s_line == 2
+        assert e_line == 4
+        assert s_col == lines[1].index("app")
+        assert e_col == lines[3].index(".crypto") + len(".crypto")
+
+        result = SemanticImportTransformer.transform(
+            source=source,
+            target_line=1,
+            old_module="app.legacy.crypto",
+            new_module="app.security.vault",
+            file_path="service.py",
+            strict_verify=False,
+        )
+        assert result.fixability == FixabilityStatus.AUTOMATIC
+        assert result.references_rewritten == 1
+        assert "app.security.vault.encrypt(a)" in result.modified_source
+        assert "app.legacy.crypto" not in result.modified_source
+        ast.parse(result.modified_source)
+
+    def test_find_attribute_chains_single_identifier_with_unicode(self) -> None:
+        source = 'prefix = "über 🚀"; val = crypto.hash_pw(prefix)\n'
+        tree = ast.parse(source)
+        spans = SemanticImportTransformer.find_attribute_chains(
+            tree,
+            "crypto",
+            source=source,
+        )
+        expected_start = source.index("crypto")
+        expected_end = expected_start + len("crypto")
+        assert spans == [(1, expected_start, 1, expected_end)]
+        assert source[spans[0][1] : spans[0][3]] == "crypto"
