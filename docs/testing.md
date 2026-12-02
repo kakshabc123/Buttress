@@ -74,7 +74,7 @@ uv run pytest tests/unit --cov=buttress --cov-report=term-missing
 
 ## 5. Continuous Integration Gates
 
-`.github/workflows/ci.yml` executes the following mandatory checks on pushes and pull requests:
+`.github/workflows/ci.yml` executes the following mandatory checks on pushes, pull requests, and manual `workflow_dispatch` runs (while `publish-pypi` and `coverage-badge` remain restricted to `push` events on `main`):
 
 - **`lint-and-type` (`ubuntu-latest`, Python 3.12):** `ruff check src tests` and `mypy src/buttress`.
 - **`mypy-windows` (`windows-latest`, Python 3.12):** `python -m mypy src/buttress` enforcing strict typing on Windows.
