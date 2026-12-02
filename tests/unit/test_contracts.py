@@ -99,6 +99,48 @@ class TestProtectedContract:
         assert len(res.findings) == 1
         assert "myapp.intruder" in res.findings[0].message
 
+    def test_protected_resets_ignore_rule_state_across_evaluations(self) -> None:
+        loc = SourceLocation(Path("src.py"), 1, 0)
+        ignored_stmt = ImportStatement("myapp.legacy", "myapp.protected_pkg", loc, ImportKind.DIRECT)
+        bad_stmt = ImportStatement("myapp.intruder", "myapp.protected_pkg", loc, ImportKind.DIRECT)
+
+        contract = ProtectedContract(
+            name="ProtectCore",
+            packages=["myapp.protected_pkg"],
+            allowed_importers=["myapp.authorized"],
+            ignore_imports=["myapp.legacy -> myapp.protected_pkg"],
+        )
+
+        # First evaluation: legacy edge is ignored; only intruder violation is reported
+        res1 = contract.evaluate(DependencyGraph.from_import_statements([ignored_stmt, bad_stmt]))
+        assert [f.id for f in res1.findings] == ["protected_myapp.intruder_myapp.protected_pkg"]
+
+        # Second evaluation on same contract instance without the ignored edge: must surface unmatched_ignore
+        res2 = contract.evaluate(DependencyGraph.from_import_statements([bad_stmt]))
+        assert [f.id for f in res2.findings] == [
+            "protected_myapp.intruder_myapp.protected_pkg",
+            "unmatched_ignore_myapp.legacy -> myapp.protected_pkg",
+        ]
+
+    def test_protected_evaluates_all_overlapping_ignore_rules(self) -> None:
+        loc = SourceLocation(Path("src.py"), 1, 0)
+        stmt = ImportStatement("myapp.legacy", "myapp.protected_pkg", loc, ImportKind.DIRECT)
+
+        contract = ProtectedContract(
+            name="ProtectCore",
+            packages=["myapp.protected_pkg"],
+            allowed_importers=["myapp.authorized"],
+            ignore_imports=[
+                "myapp.legacy -> myapp.protected_pkg",
+                "myapp.* -> myapp.protected_pkg",
+            ],
+        )
+
+        res = contract.evaluate(DependencyGraph.from_import_statements([stmt]))
+        assert res.passed
+        assert res.findings == ()
+        assert all(rule.matched for rule in contract.ignore_rules)
+
 
 class TestLayersContract:
     def test_layers_downward_passes(self, simple_graph: DependencyGraph) -> None:
@@ -270,6 +312,69 @@ class TestAcyclicSiblingsContract:
         res = contract.evaluate(graph)
         assert not res.passed
         assert "Circular dependency between sibling packages" in res.findings[0].message
+
+    def test_acyclic_siblings_resets_ignore_rule_state_across_evaluations(self) -> None:
+        loc = SourceLocation(Path("src.py"), 1, 0)
+        billing_to_users = ImportStatement(
+            "myapp.features.billing.models",
+            "myapp.features.users.service",
+            loc,
+            ImportKind.DIRECT,
+        )
+        users_to_billing = ImportStatement(
+            "myapp.features.users.auth",
+            "myapp.features.billing.helpers",
+            loc,
+            ImportKind.DIRECT,
+        )
+
+        contract = AcyclicSiblingsContract(
+            name="NoCycleBetweenFeatures",
+            parent_package="myapp.features",
+            ignore_imports=["myapp.features.users.* -> myapp.features.billing.*"],
+        )
+
+        # First evaluation: cycle is broken by ignore rule; no unmatched_ignore findings
+        res1 = contract.evaluate(DependencyGraph.from_import_statements([billing_to_users, users_to_billing]))
+        assert res1.passed
+        assert res1.findings == ()
+
+        # Second evaluation without users_to_billing: stale ignore rule must be reported as unmatched_ignore
+        res2 = contract.evaluate(DependencyGraph.from_import_statements([billing_to_users]))
+        assert res2.passed
+        assert [f.id for f in res2.findings] == [
+            "unmatched_ignore_myapp.features.users.* -> myapp.features.billing.*",
+        ]
+
+    def test_acyclic_siblings_evaluates_all_overlapping_concrete_and_sibling_ignore_rules(self) -> None:
+        loc = SourceLocation(Path("src.py"), 1, 0)
+        billing_to_users = ImportStatement(
+            "myapp.features.billing.models",
+            "myapp.features.users.service",
+            loc,
+            ImportKind.DIRECT,
+        )
+        users_to_billing = ImportStatement(
+            "myapp.features.users.auth",
+            "myapp.features.billing.helpers",
+            loc,
+            ImportKind.DIRECT,
+        )
+
+        # Overlapping concrete-edge and collapsed sibling-package-edge rules
+        contract = AcyclicSiblingsContract(
+            name="NoCycleBetweenFeatures",
+            parent_package="myapp.features",
+            ignore_imports=[
+                "myapp.features.users.auth -> myapp.features.billing.helpers",
+                "myapp.features.users -> myapp.features.billing",
+            ],
+        )
+
+        res = contract.evaluate(DependencyGraph.from_import_statements([billing_to_users, users_to_billing]))
+        assert res.passed
+        assert res.findings == ()
+        assert all(rule.matched for rule in contract.ignore_rules)
 
 
 class TestModulePolicyContract:
