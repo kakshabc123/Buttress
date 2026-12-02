@@ -198,15 +198,20 @@ class TransactionManager:
         if os.name == "nt":
             return self._read_backup_file_windows(tx_backup_dir, backup_file)
 
-        required_flags = ("O_NOFOLLOW", "O_DIRECTORY")
-        if not all(hasattr(os, flag) for flag in required_flags) or os.open not in os.supports_dir_fd:
+        o_nofollow = getattr(os, "O_NOFOLLOW", None)
+        o_directory = getattr(os, "O_DIRECTORY", None)
+        if (
+            not isinstance(o_nofollow, int)
+            or not isinstance(o_directory, int)
+            or os.open not in os.supports_dir_fd
+        ):
             raise SecurityTraversalError(
                 path=str(backup_file),
                 base_dir=str(tx_backup_dir),
                 reason="This platform cannot securely open backup files without following symlinks.",
             )
 
-        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        directory_flags = os.O_RDONLY | o_directory | o_nofollow
         backup_root = self.backup_dir.resolve()
         try:
             tx_relative_path = tx_backup_dir.relative_to(backup_root)
@@ -225,9 +230,11 @@ class TransactionManager:
                 os.close(current_fd)
                 current_fd = next_fd
 
+            o_nonblock_raw = getattr(os, "O_NONBLOCK", 0)
+            o_nonblock = o_nonblock_raw if isinstance(o_nonblock_raw, int) else 0
             file_fd = os.open(
                 relative_path.parts[-1],
-                os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                os.O_RDONLY | o_nofollow | o_nonblock,
                 dir_fd=current_fd,
             )
             try:
@@ -267,10 +274,26 @@ class TransactionManager:
         from ctypes import wintypes
 
         relative_path = backup_file.relative_to(tx_backup_dir)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
-        ntdll = ctypes.WinDLL("ntdll")  # type: ignore[attr-defined]
-        get_last_error = ctypes.get_last_error  # type: ignore[attr-defined]
-        format_error = ctypes.FormatError  # type: ignore[attr-defined]
+        win_dll_factory: Any = getattr(ctypes, "WinDLL", None)
+        get_last_error: Any = getattr(ctypes, "get_last_error", None)
+        format_error: Any = getattr(ctypes, "FormatError", None)
+        open_osfhandle: Any = getattr(msvcrt, "open_osfhandle", None)
+        o_binary = getattr(os, "O_BINARY", None)
+        if (
+            not callable(win_dll_factory)
+            or not callable(get_last_error)
+            or not callable(format_error)
+            or not callable(open_osfhandle)
+            or not isinstance(o_binary, int)
+        ):
+            raise SecurityTraversalError(
+                path=str(backup_file),
+                base_dir=str(tx_backup_dir),
+                reason="Required Windows handle-traversal APIs are unavailable on this platform.",
+            )
+
+        kernel32: Any = win_dll_factory("kernel32", use_last_error=True)
+        ntdll: Any = win_dll_factory("ntdll")
 
         class UnicodeString(ctypes.Structure):
             _fields_ = [
@@ -530,9 +553,11 @@ class TransactionManager:
                     reason=f"Backup file '{backup_file}' resolves outside its transaction directory.",
                 )
 
-            file_descriptor = msvcrt.open_osfhandle(  # type: ignore[attr-defined]
-                handle,
-                os.O_RDONLY | os.O_BINARY,  # type: ignore[attr-defined]
+            file_descriptor = int(
+                open_osfhandle(
+                    handle,
+                    os.O_RDONLY | o_binary,
+                )
             )
             handle = invalid_handle
             try:
