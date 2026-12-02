@@ -27,6 +27,7 @@ def compute_finding_fingerprint(
     target_module: Optional[str] = None,
     imported_symbol: Optional[str] = None,
     relative_file_path: Optional[str] = None,
+    violation_kind: Optional[str] = None,
 ) -> str:
     """Calculate a stable, deterministic SHA-256 fingerprint for baseline comparison.
 
@@ -48,6 +49,9 @@ def compute_finding_fingerprint(
     hasher.update(b"|")
     if relative_file_path:
         hasher.update(relative_file_path.replace("\\", "/").strip().encode("utf-8"))
+    if violation_kind:
+        hasher.update(b"|")
+        hasher.update(violation_kind.strip().encode("utf-8"))
 
     return hasher.hexdigest()
 

@@ -136,3 +136,56 @@ class TestFindingsAndFingerprints:
             with pytest.raises(ConfigurationError):
                 service.load_baseline(b_file)
 
+    def test_fingerprint_violation_kind_discriminator_and_backward_compat(self) -> None:
+        import hashlib
+
+        base_kwargs = {
+            "rule_name": "TachModulePolicies",
+            "contract_type": "module_policy",
+            "source_module": "a",
+            "target_module": "b",
+            "imported_symbol": None,
+            "relative_file_path": "a.py",
+        }
+        fp_default = compute_finding_fingerprint(**base_kwargs)
+        fp_none = compute_finding_fingerprint(**base_kwargs, violation_kind=None)
+        expected_legacy = hashlib.sha256(b"TachModulePolicies|module_policy|a|b||a.py").hexdigest()
+        assert fp_default == fp_none == expected_legacy
+
+        fp_dep = compute_finding_fingerprint(**base_kwargs, violation_kind="deprecated_dep")
+        fp_und = compute_finding_fingerprint(**base_kwargs, violation_kind="undeclared_dep")
+        assert fp_dep == compute_finding_fingerprint(**base_kwargs, violation_kind="deprecated_dep")
+        assert fp_dep != fp_und
+        assert fp_dep != fp_default
+        assert fp_und != fp_default
+
+    def test_baseline_retains_distinct_module_policy_violations_on_same_edge(self) -> None:
+        from buttress.contracts.module_policy import ModulePolicyContract
+        from buttress.domain.graph import DependencyGraph
+        from buttress.domain.import_statement import ImportKind, ImportStatement
+        from buttress.domain.policy import DeprecatedDependency, ModulePolicy
+
+        stmt = ImportStatement(
+            source_module="a",
+            target_module="b",
+            kind=ImportKind.DIRECT,
+            location=SourceLocation(Path("a.py"), 1, 0),
+        )
+        graph = DependencyGraph.from_import_statements([stmt])
+        policy = ModulePolicy(
+            path="a",
+            depends_on=(),
+            deprecated_dependencies=(DeprecatedDependency(source="a", target="b", reason="old"),),
+        )
+        res = ModulePolicyContract(policies=[policy]).evaluate(graph)
+        assert {f.id for f in res.findings} == {"deprecated_dep_a_b", "undeclared_dep_a_b"}
+
+        baseline = Baseline.from_findings(res.findings)
+        assert len(baseline.entries) == 2
+
+        deprecated_only = [f for f in res.findings if f.id == "deprecated_dep_a_b"]
+        partial_baseline = Baseline.from_findings(deprecated_only)
+        comparison = partial_baseline.compare_with_findings(res.findings)
+        assert [f.id for f in comparison.retained_findings] == ["deprecated_dep_a_b"]
+        assert [f.id for f in comparison.new_findings] == ["undeclared_dep_a_b"]
+

@@ -516,4 +516,75 @@ class TestContractRegistry:
         with pytest.raises(UnknownContractTypeError):
             registry.create_contract({"name": "Bad", "type": "alien_contract"})
 
+    def test_module_policy_distinct_fingerprints_across_all_violation_categories(self) -> None:
+        from buttress.domain.policy import DeprecatedDependency, ModulePolicy
+
+        loc = SourceLocation(Path("a.py"), 1, 0)
+        edge_ab = DependencyGraph.from_import_statements([ImportStatement("a", "b", loc, ImportKind.DIRECT)])
+
+        # 1. deprecated_dep vs undeclared_dep on identical (a, b, a.py)
+        pol_dep_und = ModulePolicy(
+            path="a",
+            depends_on=(),
+            deprecated_dependencies=(DeprecatedDependency(source="a", target="b", reason="old"),),
+        )
+        c_dep_und = ModulePolicyContract(policies=[pol_dep_und])
+        res1 = c_dep_und.evaluate(edge_ab)
+        res1_repeat = c_dep_und.evaluate(edge_ab)
+        assert [f.fingerprint for f in res1.findings] == [f.fingerprint for f in res1_repeat.findings]
+        fp_by_id = {f.id: f.fingerprint for f in res1.findings}
+        assert set(fp_by_id.keys()) == {"deprecated_dep_a_b", "undeclared_dep_a_b"}
+        assert fp_by_id["deprecated_dep_a_b"] != fp_by_id["undeclared_dep_a_b"]
+
+        # 2. cannot_depend on identical (a, b, a.py)
+        res_cannot = ModulePolicyContract(
+            policies=[ModulePolicy(path="a", cannot_depend_on=("b",))]
+        ).evaluate(edge_ab)
+        fp_by_id.update({f.id: f.fingerprint for f in res_cannot.findings})
+        assert "cannot_depend_a_b" in fp_by_id
+
+        # 3. visibility_breach vs exclusive_interface on identical symbol-less edge (a, pkg.sub, a.py)
+        edge_sub = DependencyGraph.from_import_statements([ImportStatement("a", "pkg.sub", loc, ImportKind.DIRECT)])
+        res_vis_excl = ModulePolicyContract(
+            policies=[
+                ModulePolicy(
+                    path="pkg",
+                    visibility=("admin",),
+                    public_interface=("api",),
+                    exclusive_interface=True,
+                )
+            ]
+        ).evaluate(edge_sub)
+        vis_excl_fps = {f.id: f.fingerprint for f in res_vis_excl.findings}
+        assert set(vis_excl_fps.keys()) == {
+            "visibility_breach_a_pkg.sub",
+            "exclusive_interface_a_pkg.sub",
+        }
+        assert vis_excl_fps["visibility_breach_a_pkg.sub"] != vis_excl_fps["exclusive_interface_a_pkg.sub"]
+
+        # 4. public_interface vs private_symbol on identical (a, b, _priv, a.py)
+        edge_priv = DependencyGraph.from_import_statements(
+            [ImportStatement("a", "b", loc, ImportKind.FROM, imported_symbol="_priv")]
+        )
+        res_pub = ModulePolicyContract(
+            policies=[ModulePolicy(path="b", public_interface=("public_fn",))]
+        ).evaluate(edge_priv)
+        res_priv = ModulePolicyContract(policies=[ModulePolicy(path="b")]).evaluate(edge_priv)
+        fp_pub = res_pub.findings[0].fingerprint
+        fp_priv = res_priv.findings[0].fingerprint
+        assert res_pub.findings[0].id == "public_interface_a_b__priv"
+        assert res_priv.findings[0].id == "private_symbol_a_b__priv"
+        assert fp_pub != fp_priv
+
+        all_seven = [
+            fp_by_id["cannot_depend_a_b"],
+            fp_by_id["deprecated_dep_a_b"],
+            fp_by_id["undeclared_dep_a_b"],
+            vis_excl_fps["visibility_breach_a_pkg.sub"],
+            vis_excl_fps["exclusive_interface_a_pkg.sub"],
+            fp_pub,
+            fp_priv,
+        ]
+        assert len(set(all_seven)) == 7
+
 

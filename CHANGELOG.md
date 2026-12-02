@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **ModulePolicyContract Fingerprint Disambiguation (#72)**: Added an optional `violation_kind` discriminator to `compute_finding_fingerprint()` and passed explicit violation categories (`cannot_depend`, `deprecated_dep`, `undeclared_dep`, `visibility_breach`, `public_interface`, `exclusive_interface`, `private_symbol`) from `ModulePolicyContract` so distinct violations on the same edge no longer collide. Existing `ModulePolicyContract` baseline fingerprints in `buttress.baseline.json` are invalidated by this change and users may need to regenerate their baselines (`buttress baseline create`), while legacy fingerprints for unrelated contract types remain unchanged.
 - **Malformed Dependency Requirements (#54)**: Reject invalid PEP 508 entries instead of extracting a valid-looking distribution-name prefix, report the manifest and offending entry, and fail closed to bare names and extras when `packaging` is unavailable.
 - **Non-Strict External Dependency Output (#49)**: Replace the misleading full-success message when uninstalled imports are found in non-strict mode, while preserving JSON `passed` semantics and existing exit codes.
 - **Configured Baseline Path Containment (#51)**: Resolve configured baseline paths against the canonical project root and reject external destinations, including symlink escapes, while preserving valid in-project paths and explicit CLI `--output` behavior.
