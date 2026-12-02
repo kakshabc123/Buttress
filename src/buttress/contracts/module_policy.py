@@ -128,6 +128,7 @@ class ModulePolicyContract(BaseContract):
                             source_module=src_node,
                             target_module=tgt_node,
                             relative_file_path=loc.file_path.as_posix() if loc else None,
+                            violation_kind="cannot_depend",
                         )
                         findings.append(
                             Finding(
@@ -161,6 +162,7 @@ class ModulePolicyContract(BaseContract):
                                 source_module=src_node,
                                 target_module=tgt_node,
                                 relative_file_path=loc.file_path.as_posix() if loc else None,
+                                violation_kind="deprecated_dep",
                             )
                             findings.append(
                                 Finding(
@@ -188,6 +190,7 @@ class ModulePolicyContract(BaseContract):
                             source_module=src_node,
                             target_module=tgt_node,
                             relative_file_path=loc.file_path.as_posix() if loc else None,
+                            violation_kind="undeclared_dep",
                         )
                         findings.append(
                             Finding(
@@ -231,6 +234,7 @@ class ModulePolicyContract(BaseContract):
                         source_module=src_node,
                         target_module=tgt_node,
                         relative_file_path=loc.file_path.as_posix() if loc else None,
+                        violation_kind="visibility_breach",
                     )
                     findings.append(
                         Finding(
@@ -273,6 +277,7 @@ class ModulePolicyContract(BaseContract):
                         target_module=tgt_node,
                         imported_symbol=sym,
                         relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                        violation_kind="public_interface",
                     )
                     findings.append(
                         Finding(
@@ -294,6 +299,7 @@ class ModulePolicyContract(BaseContract):
                         source_module=src_node,
                         target_module=tgt_node,
                         relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                        violation_kind="exclusive_interface",
                     )
                     findings.append(
                         Finding(
@@ -317,6 +323,7 @@ class ModulePolicyContract(BaseContract):
                     target_module=tgt_node,
                     imported_symbol=sym,
                     relative_file_path=loc_site.file_path.as_posix() if loc_site else None,
+                    violation_kind="private_symbol",
                 )
                 findings.append(
                     Finding(
