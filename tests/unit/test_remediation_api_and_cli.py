@@ -143,3 +143,95 @@ def test_cli_fix_commands(repo_with_violation: Path):
     res = runner.invoke(cli, ["--root", str(repo_with_violation), "fix", "--undo", tx_id])
     assert res.exit_code == 0, f"STDOUT: {res.output}\nEXC: {res.exception}"
     assert "Rollback successful" in res.output
+
+
+def test_rest_api_remediations_return_422_on_strict_unresolved_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("BUTTRESS_STRICT", raising=False)
+
+    root = tmp_path / "strict_repo"
+    pkg = root / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "app.py").write_text("import pkg.nonexistent_ghost_mod\n", encoding="utf-8")
+    (root / "buttress.toml").write_text(
+        'strict = true\n'
+        'source_roots = ["src"]\n'
+        'project_packages = ["pkg"]\n',
+        encoding="utf-8",
+    )
+
+    project = Project.open(root)
+    assert project.config.strict is True
+    router = Router()
+    register_api_routes(router, project)
+
+    requests = [
+        Request(method="GET", path="/api/v1/remediations/plan", query_params={}, headers={}, body_bytes=b""),
+        Request(
+            method="GET",
+            path="/api/v1/remediations/preview/f1",
+            query_params={},
+            headers={},
+            body_bytes=b"",
+            path_params={"finding_id": "f1"},
+        ),
+        Request(method="POST", path="/api/v1/remediations/apply", query_params={}, headers={}, body_bytes=b"{}"),
+        Request(
+            method="POST",
+            path="/api/v1/remediations/apply",
+            query_params={},
+            headers={},
+            body_bytes=json.dumps({"finding_id": "f1"}).encode("utf-8"),
+        ),
+    ]
+
+    for req in requests:
+        res = router.dispatch(req)
+        assert res is not None
+        assert res.status_code == 422
+        payload = json.loads(res.body.decode("utf-8"))
+        assert payload["error"]["code"] == "ANALYSIS_INCOMPLETE"
+        assert payload["error"]["message"].startswith("Analysis incomplete:")
+        assert "pkg.nonexistent_ghost_mod" in payload["error"]["message"]
+
+    # Existing validation mappings remain intact
+    bad_scope_res = router.dispatch(
+        Request(
+            method="GET",
+            path="/api/v1/remediations/plan",
+            query_params={"scope": ["invalid_scope"]},
+            headers={},
+            body_bytes=b"",
+        )
+    )
+    assert bad_scope_res is not None
+    assert bad_scope_res.status_code == 400
+
+    bad_json_res = router.dispatch(
+        Request(method="POST", path="/api/v1/remediations/apply", query_params={}, headers={}, body_bytes=b"{bad")
+    )
+    assert bad_json_res is not None
+    assert bad_json_res.status_code == 400
+
+
+def test_rest_api_remediation_preview_missing_finding_returns_404(repo_with_violation: Path) -> None:
+    project = Project.open(repo_with_violation)
+    router = Router()
+    register_api_routes(router, project)
+
+    res = router.dispatch(
+        Request(
+            method="GET",
+            path="/api/v1/remediations/preview/nonexistent-id",
+            query_params={},
+            headers={},
+            body_bytes=b"",
+            path_params={"finding_id": "nonexistent-id"},
+        )
+    )
+    assert res is not None
+    assert res.status_code == 404
+    payload = json.loads(res.body.decode("utf-8"))
+    assert payload["error"]["code"] == "NOT_FOUND"
