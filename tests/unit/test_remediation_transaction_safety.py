@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+import multiprocessing
 import os
-import subprocess
-import sys
+import select
+import signal
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1449,6 +1451,7 @@ def test_concurrent_apply_plan_serializes_and_rejects_stale_second_transaction(
 
     entered_critical = threading.Event()
     release_first = threading.Event()
+    second_about_to_apply = threading.Event()
     critical_entries: list[str] = []
     orig_apply_edits = tx_mod.SourceCodeTransformer.apply_edits
 
@@ -1472,6 +1475,7 @@ def test_concurrent_apply_plan_serializes_and_rejects_stale_second_transaction(
 
     def run_second() -> None:
         try:
+            second_about_to_apply.set()
             results["second"] = mgr2.apply_plan(plan2)
         except Exception as exc:
             results["second_err"] = exc
@@ -1482,9 +1486,10 @@ def test_concurrent_apply_plan_serializes_and_rejects_stale_second_transaction(
     t1.start()
     assert entered_critical.wait(timeout=5.0)
     t2.start()
+    assert second_about_to_apply.wait(timeout=5.0)
 
-    # Give t2 a brief window to attempt entering apply_plan; it must remain blocked on the lock
-    t2.join(timeout=0.15)
+    # Worker 2 reached apply_plan() and must remain blocked on the transaction lock
+    t2.join(timeout=0.1)
     assert t2.is_alive()
     assert critical_entries == ["tx-worker-1"]
 
@@ -1538,6 +1543,7 @@ def test_concurrent_rollback_transaction_serializes_and_rejects_second_rollback(
 
     entered_rollback = threading.Event()
     release_first = threading.Event()
+    second_about_to_rollback = threading.Event()
     orig_write_bytes = tx_mod.atomic_write_bytes
     write_callers: list[str] = []
 
@@ -1561,6 +1567,7 @@ def test_concurrent_rollback_transaction_serializes_and_rejects_second_rollback(
 
     def run_rb2() -> None:
         try:
+            second_about_to_rollback.set()
             results["rb2"] = mgr2.rollback_transaction(record.tx_id)
         except Exception as exc:
             results["rb2_err"] = exc
@@ -1571,8 +1578,9 @@ def test_concurrent_rollback_transaction_serializes_and_rejects_second_rollback(
     t1.start()
     assert entered_rollback.wait(timeout=5.0)
     t2.start()
+    assert second_about_to_rollback.wait(timeout=5.0)
 
-    t2.join(timeout=0.15)
+    t2.join(timeout=0.1)
     assert t2.is_alive()
     assert write_callers == ["rb-worker-1"]
 
@@ -1611,9 +1619,11 @@ def test_nested_locked_file_transaction_reuses_os_lock_and_releases_on_exception
 
     outer_held = threading.Event()
     release_outer = threading.Event()
+    competing_about_to_acquire = threading.Event()
     competing_acquired = threading.Event()
 
     def competing_worker() -> None:
+        competing_about_to_acquire.set()
         with aw_mod.locked_file_transaction(target, timeout=5.0):
             competing_acquired.set()
 
@@ -1623,8 +1633,9 @@ def test_nested_locked_file_transaction_reuses_os_lock_and_releases_on_exception
         with aw_mod.locked_file_transaction(target, timeout=5.0):
             outer_held.set()
             competing.start()
+            assert competing_about_to_acquire.wait(timeout=5.0)
             # Competing thread must remain blocked while outer lock is held
-            assert not competing_acquired.wait(timeout=0.15)
+            assert not competing_acquired.wait(timeout=0.1)
             # Nested acquisition (with relative/parent-traversed path) must not acquire a second OS lock
             nested_alias = target.parent / "." / target.name
             with aw_mod.locked_file_transaction(nested_alias, timeout=5.0):
@@ -1640,65 +1651,85 @@ def test_nested_locked_file_transaction_reuses_os_lock_and_releases_on_exception
     assert os_lock_acquisitions == 2
 
 
+def _mp_lock_holder(
+    target: Path,
+    log_file: Path,
+    entered_event: Any,
+    release_event: Any,
+) -> None:
+    from buttress.utils.atomic_write import locked_file_transaction
+
+    with locked_file_transaction(target, timeout=10.0):
+        with log_file.open("a", encoding="utf-8") as handle:
+            handle.write("p1_enter\n")
+        entered_event.set()
+        if not release_event.wait(timeout=10.0):
+            raise TimeoutError("Timed out waiting for release_event in lock holder")
+        with log_file.open("a", encoding="utf-8") as handle:
+            handle.write("p1_exit\n")
+
+
+def _mp_lock_contender(
+    target: Path,
+    log_file: Path,
+    about_to_acquire_event: Any,
+    entered_event: Any,
+) -> None:
+    from buttress.utils.atomic_write import locked_file_transaction
+
+    about_to_acquire_event.set()
+    with locked_file_transaction(target, timeout=10.0):
+        entered_event.set()
+        with log_file.open("a", encoding="utf-8") as handle:
+            handle.write("p2_enter\n")
+            handle.write("p2_exit\n")
+
+
 def test_interprocess_file_lock_serializes_across_independent_processes(tmp_path: Path) -> None:
-    """Test D: Independent OS processes serialize via locked_file_transaction()."""
+    """Test D: Independent OS processes serialize via locked_file_transaction() using IPC events."""
     target = tmp_path / "shared_history.json"
-    ready_file = tmp_path / "proc1.ready"
-    release_file = tmp_path / "proc1.release"
     log_file = tmp_path / "order.log"
 
-    proc1_code = (
-        "import pathlib, time\n"
-        "from buttress.utils.atomic_write import locked_file_transaction\n"
-        f"target = pathlib.Path({str(target)!r})\n"
-        f"ready = pathlib.Path({str(ready_file)!r})\n"
-        f"release = pathlib.Path({str(release_file)!r})\n"
-        f"log = pathlib.Path({str(log_file)!r})\n"
-        "with locked_file_transaction(target, timeout=10.0):\n"
-        "    log.open('a', encoding='utf-8').write('p1_enter\\n')\n"
-        "    ready.write_text('1', encoding='utf-8')\n"
-        "    deadline = time.monotonic() + 10.0\n"
-        "    while not release.exists() and time.monotonic() < deadline:\n"
-        "        time.sleep(0.02)\n"
-        "    log.open('a', encoding='utf-8').write('p1_exit\\n')\n"
+    ctx = multiprocessing.get_context("spawn")
+    p1_entered = ctx.Event()
+    p1_release = ctx.Event()
+    p2_about_to_acquire = ctx.Event()
+    p2_entered = ctx.Event()
+
+    p1 = ctx.Process(
+        target=_mp_lock_holder,
+        args=(target, log_file, p1_entered, p1_release),
     )
-    proc2_code = (
-        "import pathlib\n"
-        "from buttress.utils.atomic_write import locked_file_transaction\n"
-        f"target = pathlib.Path({str(target)!r})\n"
-        f"log = pathlib.Path({str(log_file)!r})\n"
-        "with locked_file_transaction(target, timeout=10.0):\n"
-        "    log.open('a', encoding='utf-8').write('p2_enter\\n')\n"
-        "    log.open('a', encoding='utf-8').write('p2_exit\\n')\n"
+    p2 = ctx.Process(
+        target=_mp_lock_contender,
+        args=(target, log_file, p2_about_to_acquire, p2_entered),
     )
 
-    p1 = subprocess.Popen([sys.executable, "-c", proc1_code])
+    p1.start()
     try:
-        # Wait until process 1 holds the OS lock
-        import time
-
-        deadline = time.monotonic() + 10.0
-        while not ready_file.exists() and time.monotonic() < deadline:
-            assert p1.poll() is None, "Process 1 exited unexpectedly"
-            time.sleep(0.02)
-        assert ready_file.exists()
-
-        p2 = subprocess.Popen([sys.executable, "-c", proc2_code])
+        assert p1_entered.wait(timeout=10.0)
+        p2.start()
         try:
-            # While p1 holds the lock, p2 must not be able to enter
-            time.sleep(0.2)
-            assert p2.poll() is None
+            # Wait until p2 is deterministically right before locked_file_transaction()
+            assert p2_about_to_acquire.wait(timeout=10.0)
+            assert not p2_entered.wait(timeout=0.15)
+            assert p2.is_alive()
             assert log_file.read_text(encoding="utf-8").splitlines() == ["p1_enter"]
 
-            release_file.write_text("go", encoding="utf-8")
-            assert p1.wait(timeout=10.0) == 0
-            assert p2.wait(timeout=10.0) == 0
+            p1_release.set()
+            p1.join(timeout=10.0)
+            p2.join(timeout=10.0)
+            assert p1.exitcode == 0
+            assert p2.exitcode == 0
+            assert p2_entered.is_set()
         finally:
-            if p2.poll() is None:
-                p2.kill()
+            if p2.is_alive():
+                p2.terminate()
+                p2.join(timeout=5.0)
     finally:
-        if p1.poll() is None:
-            p1.kill()
+        if p1.is_alive():
+            p1.terminate()
+            p1.join(timeout=5.0)
 
     assert log_file.read_text(encoding="utf-8").splitlines() == [
         "p1_enter",
@@ -1706,6 +1737,91 @@ def test_interprocess_file_lock_serializes_across_independent_processes(tmp_path
         "p2_enter",
         "p2_exit",
     ]
+
+
+def test_fork_while_holding_locked_file_transaction_does_not_bypass_lock(tmp_path: Path) -> None:
+    """POSIX fork() while holding locked_file_transaction() must not let child bypass OS lock."""
+    if not hasattr(os, "fork"):
+        pytest.skip("POSIX fork() is unavailable on this platform.")
+
+    from buttress.utils.atomic_write import locked_file_transaction
+
+    target = tmp_path / "fork_history.json"
+    log_file = tmp_path / "fork_order.log"
+    child_ready_r, child_ready_w = os.pipe()
+    child_entered_r, child_entered_w = os.pipe()
+    pid: int | None = None
+
+    try:
+        with locked_file_transaction(target, timeout=10.0):
+            with log_file.open("a", encoding="utf-8") as handle:
+                handle.write("parent_enter\n")
+
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    os.close(child_ready_r)
+                    os.close(child_entered_r)
+                    os.write(child_ready_w, b"1")
+                    os.close(child_ready_w)
+                    with locked_file_transaction(target, timeout=10.0):
+                        with log_file.open("a", encoding="utf-8") as handle:
+                            handle.write("child_enter\n")
+                            handle.write("child_exit\n")
+                        os.write(child_entered_w, b"1")
+                        os.close(child_entered_w)
+                    os._exit(0)
+                except BaseException:
+                    os._exit(1)
+
+            os.close(child_ready_w)
+            os.close(child_entered_w)
+            child_ready_w = -1
+            child_entered_w = -1
+
+            ready_fds, _, _ = select.select([child_ready_r], [], [], 5.0)
+            assert ready_fds == [child_ready_r]
+            assert os.read(child_ready_r, 1) == b"1"
+
+            # Child is right before locked_file_transaction(); it must stay blocked while parent holds lock
+            entered_fds, _, _ = select.select([child_entered_r], [], [], 0.2)
+            assert entered_fds == []
+            assert log_file.read_text(encoding="utf-8").splitlines() == ["parent_enter"]
+
+            with log_file.open("a", encoding="utf-8") as handle:
+                handle.write("parent_exit\n")
+
+        entered_fds, _, _ = select.select([child_entered_r], [], [], 10.0)
+        assert entered_fds == [child_entered_r]
+        assert os.read(child_entered_r, 1) == b"1"
+
+        assert pid is not None
+        _, status = os.waitpid(pid, 0)
+        pid = None
+        assert os.waitstatus_to_exitcode(status) == 0
+
+        assert log_file.read_text(encoding="utf-8").splitlines() == [
+            "parent_enter",
+            "parent_exit",
+            "child_enter",
+            "child_exit",
+        ]
+    finally:
+        if pid is not None and pid > 0:
+            try:
+                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            except OSError:
+                pass
+            try:
+                os.waitpid(pid, 0)
+            except OSError:
+                pass
+        for fd in (child_ready_r, child_ready_w, child_entered_r, child_entered_w):
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
 
 def test_rollback_fails_closed_on_corrupted_history_hash_parity(temp_project: Path) -> None:

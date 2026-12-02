@@ -28,6 +28,55 @@ else:
 _PATH_LOCKS: dict[str, threading.RLock] = {}
 _REGISTRY_LOCK = threading.Lock()
 _HELD_LOCK_DEPTHS = threading.local()
+_ACTIVE_LOCK_FDS: set[int] = set()
+
+
+def _register_lock_fd(fd: int) -> None:
+    """Track an active OS-level lock file descriptor for fork-safe cleanup."""
+    with _REGISTRY_LOCK:
+        _ACTIVE_LOCK_FDS.add(fd)
+
+
+def _unregister_lock_fd(fd: int) -> None:
+    """Stop tracking an OS-level lock file descriptor."""
+    with _REGISTRY_LOCK:
+        _ACTIVE_LOCK_FDS.discard(fd)
+
+
+def _before_fork() -> None:
+    """Acquire registry lock before fork so lock state is consistent."""
+    _REGISTRY_LOCK.acquire()
+
+
+def _after_fork_parent() -> None:
+    """Release registry lock in parent after fork."""
+    _REGISTRY_LOCK.release()
+
+
+def _after_fork_child() -> None:
+    """Reset inherited lock state and close inherited lock fds in forked child.
+
+    Closing inherited lock fds without calling flock(LOCK_UN) prevents
+    descriptor leaks in the child while keeping the parent's OS lock intact.
+    """
+    global _REGISTRY_LOCK, _HELD_LOCK_DEPTHS
+    for inherited_fd in list(_ACTIVE_LOCK_FDS):
+        try:
+            os.close(inherited_fd)
+        except OSError:
+            pass
+    _ACTIVE_LOCK_FDS.clear()
+    _PATH_LOCKS.clear()
+    _HELD_LOCK_DEPTHS = threading.local()
+    _REGISTRY_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=_before_fork,
+        after_in_parent=_after_fork_parent,
+        after_in_child=_after_fork_child,
+    )
 
 
 def _canonical_lock_key(path: Path) -> str:
@@ -68,6 +117,7 @@ def interprocess_file_lock(
     lock_file = lock_path.resolve()
     lock_file.parent.mkdir(parents=True, exist_ok=True)
     start_time = time.monotonic()
+    owner_pid = os.getpid()
     locked = False
     fd = None
 
@@ -80,6 +130,7 @@ def interprocess_file_lock(
             try:
                 if fd is None:
                     fd = os.open(str(lock_file), flags)
+                    _register_lock_fd(fd)
 
                 if sys.platform == "win32":
                     import msvcrt
@@ -91,6 +142,7 @@ def interprocess_file_lock(
                     locked = True
             except (BlockingIOError, OSError, PermissionError) as exc:
                 if fd is not None:
+                    _unregister_lock_fd(fd)
                     try:
                         os.close(fd)
                     except OSError:
@@ -103,21 +155,23 @@ def interprocess_file_lock(
 
         yield
     finally:
-        if locked and fd is not None:
-            try:
-                if sys.platform == "win32":
-                    import msvcrt
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-        if fd is not None:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+        if os.getpid() == owner_pid:
+            if locked and fd is not None:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            if fd is not None:
+                _unregister_lock_fd(fd)
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
 
 
 @contextmanager
