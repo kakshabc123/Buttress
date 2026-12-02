@@ -89,6 +89,11 @@ class GitAdapter:
             if path is not None
         ]
 
+    def _resolve_git_root(self, repo_dir: Path) -> Path:
+        """Resolve the Git repository top-level directory for ``repo_dir``."""
+        top_level = self._run_git(repo_dir, ["rev-parse", "--show-toplevel"])
+        return Path(top_level).resolve()
+
     def get_changed_file_changes(
         self,
         repo_dir: Path,
@@ -105,7 +110,6 @@ class GitAdapter:
                 ["diff", "--name-status", "-z", "--find-renames", f"{safe_base}...{safe_head}"],
                 strip_output=False,
             )
-            return self._parse_file_changes(out, resolved_root)
         except VcsError as merge_base_error:
             # Fallback to direct two-dot diff
             try:
@@ -114,9 +118,12 @@ class GitAdapter:
                     ["diff", "--name-status", "-z", "--find-renames", safe_base, safe_head],
                     strip_output=False,
                 )
-                return self._parse_file_changes(out, resolved_root)
             except VcsError as direct_diff_error:
                 raise direct_diff_error from merge_base_error
+        if not out:
+            return []
+        git_root = self._resolve_git_root(resolved_root)
+        return self._parse_file_changes(out, git_root)
 
     def get_merge_base(self, repo_dir: Path, base_ref: str, head_ref: str) -> str:
         """Return the commit used as the left side of a three-dot comparison."""
@@ -220,7 +227,10 @@ class GitAdapter:
         out = self._run_git(
             resolved_root, ["status", "--porcelain", "-z"], strip_output=False
         )
-        return self._parse_uncommitted_changes(out, resolved_root)
+        if not out:
+            return []
+        git_root = self._resolve_git_root(resolved_root)
+        return self._parse_uncommitted_changes(out, git_root)
 
     def get_uncommitted_changes(self, repo_dir: Path) -> list[Path]:
         """Return changed paths, retaining both sides of any working-tree rename."""

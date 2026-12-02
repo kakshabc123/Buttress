@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **GitAdapter Nested Repository Path Resolution (#66)**: Resolved the Git repository top-level directory via `git rev-parse --show-toplevel` (`GitAdapter._resolve_git_root()`) in `get_changed_file_changes()` and `get_uncommitted_file_changes()` before joining Git's repo-root-relative paths, preventing doubled subdirectory prefixes when `repo_dir` is a nested subdirectory (e.g. a monorepo package).
 - **IPv6 Loopback Server Binding (#76)**: Configured `ButtressThreadingServer` instance `address_family` (`socket.AF_INET6` for IPv6 literals via `ipaddress.ip_address()`) before socket initialization and bracketed IPv6 hosts in `ButtressServer.start()` URLs (e.g., `http://[::1]:8765/`), preserving IPv4 and hostname behavior.
 - **Protected & AcyclicSiblings Ignore-Rule State Reset (#65)**: Reset `IgnoreRule.matched = False` at the start of `ProtectedContract.evaluate()` and `AcyclicSiblingsContract.evaluate()`, and evaluate all ignore rules (both concrete and collapsed sibling edges) without `any()` short-circuiting so stale/unmatched ignore warnings and overlapping ignore rules are tracked accurately across repeated evaluations.
 - **SARIF 1-Based Column Coordinates (#79)**: Converted 0-based `SourceLocation.column` and `end_column` values in `export_sarif()` (`_build_physical_location()`) to 1-based OASIS SARIF 2.1.0 `startColumn` and `endColumn` coordinates while omitting absent optional end columns.
