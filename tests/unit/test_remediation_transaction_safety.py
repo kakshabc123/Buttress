@@ -1,5 +1,6 @@
 """Unit tests for transaction safety, stale preview rejection, backups, and rollback."""
 
+import errno
 import hashlib
 import json
 import multiprocessing
@@ -1451,9 +1452,15 @@ def test_concurrent_apply_plan_serializes_and_rejects_stale_second_transaction(
 
     entered_critical = threading.Event()
     release_first = threading.Event()
-    second_about_to_apply = threading.Event()
+    second_at_lock = threading.Event()
     critical_entries: list[str] = []
     orig_apply_edits = tx_mod.SourceCodeTransformer.apply_edits
+    orig_locked_tx = tx_mod.locked_file_transaction
+
+    def synchronized_locked_tx(file_path: Path, *, timeout: float = 15.0):
+        if threading.current_thread().name == "tx-worker-2":
+            second_at_lock.set()
+        return orig_locked_tx(file_path, timeout=timeout)
 
     def synchronized_apply_edits(source: str, edits: object) -> str:
         tid = threading.current_thread().name
@@ -1463,6 +1470,7 @@ def test_concurrent_apply_plan_serializes_and_rejects_stale_second_transaction(
             assert release_first.wait(timeout=10.0)
         return orig_apply_edits(source, edits)  # type: ignore[arg-type]
 
+    monkeypatch.setattr(tx_mod, "locked_file_transaction", synchronized_locked_tx)
     monkeypatch.setattr(tx_mod.SourceCodeTransformer, "apply_edits", synchronized_apply_edits)
 
     results: dict[str, object] = {}
@@ -1475,7 +1483,6 @@ def test_concurrent_apply_plan_serializes_and_rejects_stale_second_transaction(
 
     def run_second() -> None:
         try:
-            second_about_to_apply.set()
             results["second"] = mgr2.apply_plan(plan2)
         except Exception as exc:
             results["second_err"] = exc
@@ -1486,9 +1493,9 @@ def test_concurrent_apply_plan_serializes_and_rejects_stale_second_transaction(
     t1.start()
     assert entered_critical.wait(timeout=5.0)
     t2.start()
-    assert second_about_to_apply.wait(timeout=5.0)
+    assert second_at_lock.wait(timeout=5.0)
 
-    # Worker 2 reached apply_plan() and must remain blocked on the transaction lock
+    # Worker 2 reached locked_file_transaction() and must remain blocked on the lock
     t2.join(timeout=0.1)
     assert t2.is_alive()
     assert critical_entries == ["tx-worker-1"]
@@ -1543,9 +1550,15 @@ def test_concurrent_rollback_transaction_serializes_and_rejects_second_rollback(
 
     entered_rollback = threading.Event()
     release_first = threading.Event()
-    second_about_to_rollback = threading.Event()
+    second_at_lock = threading.Event()
     orig_write_bytes = tx_mod.atomic_write_bytes
+    orig_locked_tx = tx_mod.locked_file_transaction
     write_callers: list[str] = []
+
+    def synchronized_locked_tx(file_path: Path, *, timeout: float = 15.0):
+        if threading.current_thread().name == "rb-worker-2":
+            second_at_lock.set()
+        return orig_locked_tx(file_path, timeout=timeout)
 
     def synchronized_write_bytes(path: Path, data: bytes) -> None:
         tid = threading.current_thread().name
@@ -1555,6 +1568,7 @@ def test_concurrent_rollback_transaction_serializes_and_rejects_second_rollback(
             assert release_first.wait(timeout=10.0)
         orig_write_bytes(path, data)
 
+    monkeypatch.setattr(tx_mod, "locked_file_transaction", synchronized_locked_tx)
     monkeypatch.setattr(tx_mod, "atomic_write_bytes", synchronized_write_bytes)
 
     results: dict[str, object] = {}
@@ -1567,7 +1581,6 @@ def test_concurrent_rollback_transaction_serializes_and_rejects_second_rollback(
 
     def run_rb2() -> None:
         try:
-            second_about_to_rollback.set()
             results["rb2"] = mgr2.rollback_transaction(record.tx_id)
         except Exception as exc:
             results["rb2_err"] = exc
@@ -1578,7 +1591,7 @@ def test_concurrent_rollback_transaction_serializes_and_rejects_second_rollback(
     t1.start()
     assert entered_rollback.wait(timeout=5.0)
     t2.start()
-    assert second_about_to_rollback.wait(timeout=5.0)
+    assert second_at_lock.wait(timeout=5.0)
 
     t2.join(timeout=0.1)
     assert t2.is_alive()
@@ -1619,21 +1632,28 @@ def test_nested_locked_file_transaction_reuses_os_lock_and_releases_on_exception
 
     outer_held = threading.Event()
     release_outer = threading.Event()
-    competing_about_to_acquire = threading.Event()
+    competing_at_lock = threading.Event()
     competing_acquired = threading.Event()
+    orig_get_path_lock = aw_mod._get_path_lock
+
+    def instrumented_get_path_lock(path: Path) -> threading.RLock:
+        if threading.current_thread().name == "competing-lock-worker":
+            competing_at_lock.set()
+        return orig_get_path_lock(path)
+
+    monkeypatch.setattr(aw_mod, "_get_path_lock", instrumented_get_path_lock)
 
     def competing_worker() -> None:
-        competing_about_to_acquire.set()
         with aw_mod.locked_file_transaction(target, timeout=5.0):
             competing_acquired.set()
 
-    competing = threading.Thread(target=competing_worker)
+    competing = threading.Thread(target=competing_worker, name="competing-lock-worker")
 
     with pytest.raises(RuntimeError, match="boom"):
         with aw_mod.locked_file_transaction(target, timeout=5.0):
             outer_held.set()
             competing.start()
-            assert competing_about_to_acquire.wait(timeout=5.0)
+            assert competing_at_lock.wait(timeout=5.0)
             # Competing thread must remain blocked while outer lock is held
             assert not competing_acquired.wait(timeout=0.1)
             # Nested acquisition (with relative/parent-traversed path) must not acquire a second OS lock
@@ -1675,10 +1695,16 @@ def _mp_lock_contender(
     about_to_acquire_event: Any,
     entered_event: Any,
 ) -> None:
-    from buttress.utils.atomic_write import locked_file_transaction
+    import buttress.utils.atomic_write as aw_mod
 
-    about_to_acquire_event.set()
-    with locked_file_transaction(target, timeout=10.0):
+    orig_interprocess = aw_mod.interprocess_file_lock
+
+    def signaled_interprocess_lock(lock_path: Path, timeout: float = 15.0, poll_interval: float = 0.02):
+        about_to_acquire_event.set()
+        return orig_interprocess(lock_path, timeout=timeout, poll_interval=poll_interval)
+
+    aw_mod.interprocess_file_lock = signaled_interprocess_lock  # type: ignore[assignment]
+    with aw_mod.locked_file_transaction(target, timeout=10.0):
         entered_event.set()
         with log_file.open("a", encoding="utf-8") as handle:
             handle.write("p2_enter\n")
@@ -1760,10 +1786,20 @@ def test_fork_while_holding_locked_file_transaction_does_not_bypass_lock(tmp_pat
             pid = os.fork()
             if pid == 0:
                 try:
+                    import buttress.utils.atomic_write as aw_mod
+
                     os.close(child_ready_r)
                     os.close(child_entered_r)
-                    os.write(child_ready_w, b"1")
-                    os.close(child_ready_w)
+                    orig_interprocess = aw_mod.interprocess_file_lock
+
+                    def child_signaled_interprocess(
+                        lock_path: Path, timeout: float = 15.0, poll_interval: float = 0.02
+                    ):
+                        os.write(child_ready_w, b"1")
+                        os.close(child_ready_w)
+                        return orig_interprocess(lock_path, timeout=timeout, poll_interval=poll_interval)
+
+                    aw_mod.interprocess_file_lock = child_signaled_interprocess  # type: ignore[assignment]
                     with locked_file_transaction(target, timeout=10.0):
                         with log_file.open("a", encoding="utf-8") as handle:
                             handle.write("child_enter\n")
@@ -1822,6 +1858,147 @@ def test_fork_while_holding_locked_file_transaction_does_not_bypass_lock(tmp_pat
                     os.close(fd)
                 except OSError:
                     pass
+
+
+def test_fork_blocked_during_lock_descriptor_open_and_registration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """POSIX fork() cannot proceed between os.open() and _ACTIVE_LOCK_FDS registration."""
+    if not hasattr(os, "fork"):
+        pytest.skip("POSIX fork() is unavailable on this platform.")
+
+    import fcntl
+
+    import buttress.utils.atomic_write as aw_mod
+
+    target = tmp_path / "fork_reg_race.json"
+    lock_path = target.with_suffix(target.suffix + ".lock").resolve()
+
+    fd_opened = threading.Event()
+    allow_registration_finish = threading.Event()
+    worker_holds_lock = threading.Event()
+    release_worker = threading.Event()
+    about_to_fork = threading.Event()
+    fork_completed = threading.Event()
+    opened_fds: list[int] = []
+
+    orig_os_open = aw_mod.os.open
+
+    def paused_open(path: str | bytes | os.PathLike[str] | os.PathLike[bytes], flags: int, *args: Any) -> int:
+        fd = orig_os_open(path, flags, *args)
+        if os.fspath(path) == str(lock_path) and threading.current_thread().name == "open-worker":
+            opened_fds.append(fd)
+            fd_opened.set()
+            assert allow_registration_finish.wait(timeout=10.0)
+        return fd
+
+    monkeypatch.setattr(aw_mod.os, "open", paused_open)
+
+    worker_errors: list[BaseException] = []
+
+    def lock_worker() -> None:
+        try:
+            with aw_mod.locked_file_transaction(target, timeout=10.0):
+                worker_holds_lock.set()
+                assert release_worker.wait(timeout=10.0)
+        except BaseException as exc:
+            worker_errors.append(exc)
+
+    t_worker = threading.Thread(target=lock_worker, name="open-worker")
+    child_result_r, child_result_w = os.pipe()
+    child_pid: int | None = None
+
+    try:
+        t_worker.start()
+        assert fd_opened.wait(timeout=5.0)
+        assert len(opened_fds) == 1
+        tracked_fd = opened_fds[0]
+
+        def fork_worker() -> None:
+            nonlocal child_pid
+            about_to_fork.set()
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    os.close(child_result_r)
+                    try:
+                        os.fstat(tracked_fd)
+                        fd_closed = False
+                    except OSError as exc:
+                        fd_closed = exc.errno == errno.EBADF
+                    status_byte = b"1" if (fd_closed and len(aw_mod._ACTIVE_LOCK_FDS) == 0) else b"0"
+                    os.write(child_result_w, status_byte)
+                    os.close(child_result_w)
+                    os._exit(0)
+                except BaseException:
+                    os._exit(1)
+            child_pid = pid
+            fork_completed.set()
+
+        t_fork = threading.Thread(target=fork_worker, name="fork-worker")
+        t_fork.start()
+        assert about_to_fork.wait(timeout=5.0)
+
+        # Fork must remain blocked in _before_fork() while open+registration holds _REGISTRY_LOCK
+        assert not fork_completed.wait(timeout=0.15)
+
+        allow_registration_finish.set()
+        assert fork_completed.wait(timeout=5.0)
+        assert worker_holds_lock.wait(timeout=5.0)
+        t_fork.join(timeout=5.0)
+        assert not t_fork.is_alive()
+
+        os.close(child_result_w)
+        child_result_w = -1
+        ready_fds, _, _ = select.select([child_result_r], [], [], 5.0)
+        assert ready_fds == [child_result_r]
+        assert os.read(child_result_r, 1) == b"1"
+
+        assert child_pid is not None
+        _, status = os.waitpid(child_pid, 0)
+        child_pid = None
+        assert os.waitstatus_to_exitcode(status) == 0
+
+        # Parent still holds the OS lock while t_worker is inside locked_file_transaction()
+        probe_fd = orig_os_open(str(lock_path), os.O_CREAT | os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(probe_fd)
+
+        release_worker.set()
+        t_worker.join(timeout=5.0)
+        assert not t_worker.is_alive()
+        assert worker_errors == []
+
+        # After parent releases, lock can be acquired normally
+        probe_fd = orig_os_open(str(lock_path), os.O_CREAT | os.O_RDWR)
+        try:
+            fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(probe_fd, fcntl.LOCK_UN)
+        finally:
+            os.close(probe_fd)
+    finally:
+        allow_registration_finish.set()
+        release_worker.set()
+        if child_pid is not None and child_pid > 0:
+            try:
+                os.kill(child_pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            except OSError:
+                pass
+            try:
+                os.waitpid(child_pid, 0)
+            except OSError:
+                pass
+        for fd in (child_result_r, child_result_w):
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if t_worker.is_alive():
+            t_worker.join(timeout=5.0)
 
 
 def test_rollback_fails_closed_on_corrupted_history_hash_parity(temp_project: Path) -> None:

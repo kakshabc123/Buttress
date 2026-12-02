@@ -31,16 +31,22 @@ _HELD_LOCK_DEPTHS = threading.local()
 _ACTIVE_LOCK_FDS: set[int] = set()
 
 
-def _register_lock_fd(fd: int) -> None:
-    """Track an active OS-level lock file descriptor for fork-safe cleanup."""
+def _open_and_register_lock_fd(lock_file: Path, flags: int) -> int:
+    """Open a lock descriptor and register it atomically with respect to fork()."""
     with _REGISTRY_LOCK:
+        fd = os.open(str(lock_file), flags)
         _ACTIVE_LOCK_FDS.add(fd)
+        return fd
 
 
-def _unregister_lock_fd(fd: int) -> None:
-    """Stop tracking an OS-level lock file descriptor."""
+def _close_and_unregister_lock_fd(fd: int) -> None:
+    """Unregister and close a lock descriptor atomically with respect to fork()."""
     with _REGISTRY_LOCK:
         _ACTIVE_LOCK_FDS.discard(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def _before_fork() -> None:
@@ -129,8 +135,7 @@ def interprocess_file_lock(
         while not locked:
             try:
                 if fd is None:
-                    fd = os.open(str(lock_file), flags)
-                    _register_lock_fd(fd)
+                    fd = _open_and_register_lock_fd(lock_file, flags)
 
                 if sys.platform == "win32":
                     import msvcrt
@@ -142,11 +147,7 @@ def interprocess_file_lock(
                     locked = True
             except (BlockingIOError, OSError, PermissionError) as exc:
                 if fd is not None:
-                    _unregister_lock_fd(fd)
-                    try:
-                        os.close(fd)
-                    except OSError:
-                        pass
+                    _close_and_unregister_lock_fd(fd)
                     fd = None
 
                 if time.monotonic() - start_time > timeout:
@@ -167,11 +168,7 @@ def interprocess_file_lock(
                 except OSError:
                     pass
             if fd is not None:
-                _unregister_lock_fd(fd)
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
+                _close_and_unregister_lock_fd(fd)
 
 
 @contextmanager
