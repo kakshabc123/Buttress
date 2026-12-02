@@ -12,6 +12,7 @@ Covers:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Generator
 
@@ -737,6 +738,91 @@ class TestBrowserAuditAndInteractionMatrix:
         page.locator("[data-set-tab='project']").click()
         page.locator("[data-set-tab='help']").click()
         page.wait_for_timeout(400)
+        assert page_errors == []
+
+        context.close()
+
+    def test_13_contract_audit_displays_evaluation_errors(
+        self, audit_project: tuple[ButtressServer, str, Path], browser: Browser
+    ) -> None:
+        """Verify Contracts Audit panel displays evaluation_errors safely alongside existing sections."""
+        _, url, _ = audit_project
+
+        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = context.new_page()
+        page_errors: list[str] = []
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+        audit_responses = [
+            {
+                "conflicts": ["RuleA vs RuleB"],
+                "ineffective": ["UnusedRule"],
+                "stale_suppressions": [{"rule_name": "IgnoreX", "file": "app.py", "line": 4}],
+                "evaluation_errors": [
+                    {
+                        "contract": "BrokenDependencyRule",
+                        "contract_type": "custom",
+                        "error": "RuntimeError: Deliberate contract evaluation failure <img src=x onerror=window.__xss=1>",
+                    }
+                ],
+                "total_contracts": 1,
+                "healthy": False,
+            },
+            {
+                "conflicts": [],
+                "ineffective": [],
+                "stale_suppressions": [],
+                "total_contracts": 1,
+                "healthy": True,
+            },
+        ]
+        call_index = 0
+
+        def handle_audit_route(route) -> None:  # type: ignore[no-untyped-def]
+            nonlocal call_index
+            payload = audit_responses[min(call_index, len(audit_responses) - 1)]
+            call_index += 1
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps(payload),
+            )
+
+        page.route("**/api/v1/contracts/audit", handle_audit_route)
+        page.goto(f"{url}#contracts", wait_until="networkidle")
+
+        audit_btn = page.locator("#btn-audit-contracts")
+        audit_btn.wait_for(state="visible")
+        audit_btn.click()
+
+        audit_panel = page.locator("#contracts-audit-panel")
+        audit_panel.wait_for(state="visible")
+        errors_section = page.locator("#contracts-audit-evaluation-errors")
+        errors_section.wait_for(state="visible")
+
+        panel_text = audit_panel.inner_text()
+        assert "Attention Needed" in panel_text
+        assert "No contradicting rules" not in panel_text
+        assert "Conflicts: RuleA vs RuleB" in panel_text
+        assert "Ineffective: UnusedRule" in panel_text
+        assert "Stale inline suppressions (1)" in panel_text
+
+        errors_text = errors_section.inner_text()
+        assert "Contract Evaluation Errors (1)" in errors_text
+        assert "BrokenDependencyRule" in errors_text
+        assert "Type: custom" in errors_text
+        assert (
+            "RuntimeError: Deliberate contract evaluation failure <img src=x onerror=window.__xss=1>"
+            in errors_text
+        )
+        assert page.locator("#contracts-audit-evaluation-errors img").count() == 0
+        assert page.evaluate("Boolean(window.__xss)") is False
+
+        # Re-audit with healthy response (omitting evaluation_errors) must hide error section
+        audit_btn.click()
+        audit_panel.locator(".status-indicator.pass").wait_for(state="visible")
+        assert page.locator("#contracts-audit-evaluation-errors").count() == 0
+        assert "No contradicting rules, ineffective declarations, or stale suppressions found." in audit_panel.inner_text()
         assert page_errors == []
 
         context.close()
