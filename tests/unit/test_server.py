@@ -592,4 +592,73 @@ class TestServerEndpoints:
         assert r_undo_403.status_code == 403
 
 
+def _ipv6_loopback_available() -> bool:
+    """Independently check whether the OS supports binding an AF_INET6 loopback socket."""
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+            probe.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
+class TestServerBinding:
+    """Regression tests for IPv4/IPv6 loopback binding and non-loopback rejection."""
+
+    def test_ipv4_loopback_bind_and_non_loopback_rejected(self, tmp_path: Path) -> None:
+        from buttress.domain.exceptions import SecurityTraversalError
+
+        (tmp_path / "pkg").mkdir()
+        (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "buttress.toml").write_text('source_roots = ["pkg"]\n', encoding="utf-8")
+        project = Project.open(tmp_path)
+
+        server = ButtressServer(project=project, host="127.0.0.1", port=0)
+        try:
+            url = server.start()
+            assert url == f"http://127.0.0.1:{server.actual_port}/"
+            assert server.actual_port > 0
+            assert server._server is not None
+            import socket
+
+            assert server._server.address_family == socket.AF_INET
+        finally:
+            server.stop()
+
+        external = ButtressServer(project=project, host="0.0.0.0", port=0)
+        with pytest.raises(SecurityTraversalError):
+            external.start()
+
+    def test_ipv6_loopback_bind_and_bracketed_url(self, tmp_path: Path) -> None:
+        if not _ipv6_loopback_available():
+            pytest.skip("OS IPv6 loopback (::1) is unavailable in this environment.")
+
+        import socket
+
+        (tmp_path / "pkg").mkdir()
+        (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "buttress.toml").write_text('source_roots = ["pkg"]\n', encoding="utf-8")
+        project = Project.open(tmp_path)
+
+        server_v6 = ButtressServer(project=project, host="::1", port=0)
+        server_v4 = ButtressServer(project=project, host="127.0.0.1", port=0)
+        try:
+            url_v6 = server_v6.start()
+            assert server_v6.actual_port > 0
+            assert url_v6 == f"http://[::1]:{server_v6.actual_port}/"
+            assert server_v6._server is not None
+            assert server_v6._server.address_family == socket.AF_INET6
+
+            # Instance-level address_family must not mutate class attribute or affect IPv4 instances
+            url_v4 = server_v4.start()
+            assert url_v4 == f"http://127.0.0.1:{server_v4.actual_port}/"
+            assert server_v4._server is not None
+            assert server_v4._server.address_family == socket.AF_INET
+        finally:
+            server_v6.stop()
+            server_v4.stop()
+
+
 

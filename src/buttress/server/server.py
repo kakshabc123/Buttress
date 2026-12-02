@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import mimetypes
 import os
+import socket
 import threading
 import urllib.parse
 import webbrowser
@@ -197,6 +199,26 @@ class ButtressRequestHandler(BaseHTTPRequestHandler):
             super().log_message(format, *args)
 
 
+def _resolve_address_family(host: str) -> socket.AddressFamily:
+    """Return AF_INET6 for IPv6 literals and AF_INET otherwise."""
+    try:
+        ip = ipaddress.ip_address(host.strip())
+        return socket.AF_INET6 if ip.version == 6 else socket.AF_INET
+    except ValueError:
+        return socket.AF_INET
+
+
+def _format_url_host(host: str) -> str:
+    """Bracket IPv6 literal hosts for HTTP URL formatting."""
+    cleaned = host.strip()
+    try:
+        if ipaddress.ip_address(cleaned).version == 6:
+            return f"[{cleaned}]"
+    except ValueError:
+        pass
+    return cleaned
+
+
 class ButtressThreadingServer(ThreadingHTTPServer):
     """Extended ThreadingHTTPServer holding router and project state."""
 
@@ -210,6 +232,7 @@ class ButtressThreadingServer(ThreadingHTTPServer):
         project: Project,
         static_dir: Path,
     ) -> None:
+        self.address_family = _resolve_address_family(server_address[0])
         super().__init__(server_address, RequestHandlerClass)
         self.host = server_address[0]
         self.port = self.server_address[1]
@@ -268,7 +291,7 @@ class ButtressServer:
                 else:
                     raise OSError(f"Failed to bind Buttress server to {self.host}:{port}: {exc}") from exc
 
-        url = f"http://{self.host}:{self.actual_port}/"
+        url = f"http://{_format_url_host(self.host)}:{self.actual_port}/"
         return url
 
     def serve_forever(self) -> None:
