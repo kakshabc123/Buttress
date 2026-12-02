@@ -27,11 +27,82 @@ else:
 # Per-canonical-path thread locks to serialize in-process concurrent writers
 _PATH_LOCKS: dict[str, threading.RLock] = {}
 _REGISTRY_LOCK = threading.Lock()
+_HELD_LOCK_DEPTHS = threading.local()
+_ACTIVE_LOCK_FDS: set[int] = set()
+
+
+def _open_and_register_lock_fd(lock_file: Path, flags: int) -> int:
+    """Open a lock descriptor and register it atomically with respect to fork()."""
+    with _REGISTRY_LOCK:
+        fd = os.open(str(lock_file), flags)
+        _ACTIVE_LOCK_FDS.add(fd)
+        return fd
+
+
+def _close_and_unregister_lock_fd(fd: int) -> None:
+    """Unregister and close a lock descriptor atomically with respect to fork()."""
+    with _REGISTRY_LOCK:
+        _ACTIVE_LOCK_FDS.discard(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _before_fork() -> None:
+    """Acquire registry lock before fork so lock state is consistent."""
+    _REGISTRY_LOCK.acquire()
+
+
+def _after_fork_parent() -> None:
+    """Release registry lock in parent after fork."""
+    _REGISTRY_LOCK.release()
+
+
+def _after_fork_child() -> None:
+    """Reset inherited lock state and close inherited lock fds in forked child.
+
+    Closing inherited lock fds without calling flock(LOCK_UN) prevents
+    descriptor leaks in the child while keeping the parent's OS lock intact.
+    """
+    global _REGISTRY_LOCK, _HELD_LOCK_DEPTHS
+    for inherited_fd in list(_ACTIVE_LOCK_FDS):
+        try:
+            os.close(inherited_fd)
+        except OSError:
+            pass
+    _ACTIVE_LOCK_FDS.clear()
+    _PATH_LOCKS.clear()
+    _HELD_LOCK_DEPTHS = threading.local()
+    _REGISTRY_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=_before_fork,
+        after_in_parent=_after_fork_parent,
+        after_in_child=_after_fork_child,
+    )
+
+
+def _canonical_lock_key(path: Path) -> str:
+    """Return a canonical filesystem key for lock tracking."""
+    resolved = path.resolve()
+    return str(resolved).lower() if os.name == "nt" else str(resolved)
+
+
+def _get_thread_held_locks() -> dict[str, int]:
+    """Return per-thread lock re-entrancy depth map keyed by canonical path."""
+    depths: dict[str, int] | None = getattr(_HELD_LOCK_DEPTHS, "depths", None)
+    if depths is None:
+        depths = {}
+        _HELD_LOCK_DEPTHS.depths = depths
+    return depths
 
 
 def _get_path_lock(path: Path) -> threading.RLock:
     """Obtain or create a re-entrant thread lock for a canonical file path."""
-    canonical_key = str(path.resolve()).lower() if os.name == "nt" else str(path.resolve())
+    canonical_key = _canonical_lock_key(path)
     with _REGISTRY_LOCK:
         if canonical_key not in _PATH_LOCKS:
             _PATH_LOCKS[canonical_key] = threading.RLock()
@@ -52,6 +123,7 @@ def interprocess_file_lock(
     lock_file = lock_path.resolve()
     lock_file.parent.mkdir(parents=True, exist_ok=True)
     start_time = time.monotonic()
+    owner_pid = os.getpid()
     locked = False
     fd = None
 
@@ -63,7 +135,7 @@ def interprocess_file_lock(
         while not locked:
             try:
                 if fd is None:
-                    fd = os.open(str(lock_file), flags)
+                    fd = _open_and_register_lock_fd(lock_file, flags)
 
                 if sys.platform == "win32":
                     import msvcrt
@@ -75,10 +147,7 @@ def interprocess_file_lock(
                     locked = True
             except (BlockingIOError, OSError, PermissionError) as exc:
                 if fd is not None:
-                    try:
-                        os.close(fd)
-                    except OSError:
-                        pass
+                    _close_and_unregister_lock_fd(fd)
                     fd = None
 
                 if time.monotonic() - start_time > timeout:
@@ -87,21 +156,19 @@ def interprocess_file_lock(
 
         yield
     finally:
-        if locked and fd is not None:
-            try:
-                if sys.platform == "win32":
-                    import msvcrt
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-        if fd is not None:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+        if os.getpid() == owner_pid:
+            if locked and fd is not None:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            if fd is not None:
+                _close_and_unregister_lock_fd(fd)
 
 
 @contextmanager
@@ -110,12 +177,39 @@ def locked_file_transaction(
     *,
     timeout: float = 15.0,
 ) -> Generator[None, None, None]:
-    """Acquire both in-process thread lock and OS-level interprocess lock for a file."""
+    """Acquire both in-process thread lock and OS-level interprocess lock for a file.
+
+    Re-entrant on the same thread and canonical path: nested acquisitions reuse the
+    active OS-level interprocess lock rather than opening a second file descriptor.
+    """
     target = file_path.resolve()
+    canonical_key = _canonical_lock_key(target)
     lock_path = target.with_suffix(target.suffix + ".lock")
     with _get_path_lock(target):
+        held = _get_thread_held_locks()
+        depth = held.get(canonical_key, 0)
+        if depth > 0:
+            held[canonical_key] = depth + 1
+            try:
+                yield
+            finally:
+                remaining = held.get(canonical_key, 0) - 1
+                if remaining <= 0:
+                    held.pop(canonical_key, None)
+                else:
+                    held[canonical_key] = remaining
+            return
+
         with interprocess_file_lock(lock_path, timeout=timeout):
-            yield
+            held[canonical_key] = 1
+            try:
+                yield
+            finally:
+                remaining = held.get(canonical_key, 0) - 1
+                if remaining <= 0:
+                    held.pop(canonical_key, None)
+                else:
+                    held[canonical_key] = remaining
 
 
 def update_toml_transaction(

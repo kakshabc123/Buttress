@@ -12,6 +12,7 @@ from buttress.remediation.models import (
     RemediationPlan,
     RemediationProposal,
     RemediationScope,
+    TransactionRecord,
 )
 
 
@@ -219,3 +220,54 @@ def test_conflict_detector_find_conflicting_proposals_mapping():
     assert "p2" in conflicts_by_id
     assert any("p2" in msg for msg in conflicts_by_id["p1"])
     assert any("p1" in msg for msg in conflicts_by_id["p2"])
+
+
+def test_transaction_record_from_dict_rejects_missing_hash_entry() -> None:
+    record = TransactionRecord(
+        tx_id="tx_1",
+        timestamp=1.0,
+        scope="project",
+        applied_proposals=[],
+        modified_files=["a.py", "b.py"],
+        file_hashes_before={"a.py": "ha0", "b.py": "hb0"},
+        file_hashes_after={"a.py": "ha1", "b.py": "hb1"},
+    )
+    payload = record.to_dict()
+    payload["file_hashes_after"].pop("b.py")
+
+    with pytest.raises(ValueError, match="path-set mismatch.*missing_hashes=\\['b\\.py'\\]"):
+        TransactionRecord.from_dict(payload)
+
+
+def test_transaction_record_from_dict_rejects_extra_hash_entry() -> None:
+    record = TransactionRecord(
+        tx_id="tx_2",
+        timestamp=1.0,
+        scope="project",
+        applied_proposals=[],
+        modified_files=["a.py"],
+        file_hashes_before={"a.py": "ha0"},
+        file_hashes_after={"a.py": "ha1"},
+    )
+    payload = record.to_dict()
+    payload["file_hashes_after"]["extra.py"] = "hextra"
+
+    with pytest.raises(ValueError, match="path-set mismatch.*extra_hashes=\\['extra\\.py'\\]"):
+        TransactionRecord.from_dict(payload)
+
+
+def test_transaction_record_from_dict_rejects_malformed_types() -> None:
+    base = {
+        "tx_id": "tx_3",
+        "timestamp": 1.0,
+        "scope": "project",
+        "modified_files": ["a.py"],
+        "file_hashes_after": {"a.py": "ha1"},
+    }
+    bad_files = dict(base, modified_files="a.py")
+    with pytest.raises(ValueError, match="modified_files"):
+        TransactionRecord.from_dict(bad_files)
+
+    bad_hashes = dict(base, file_hashes_after=["a.py"])
+    with pytest.raises(ValueError, match="file_hashes_after"):
+        TransactionRecord.from_dict(bad_hashes)
