@@ -16,17 +16,34 @@ class ConflictDetector:
     """Analyzes remediation proposals for line-range overlaps, contradictory edits, and dependencies."""
 
     @staticmethod
-    def _normalize_path(file_path: str | Path) -> str:
+    def normalize_path(file_path: str | Path) -> str:
         """Lexically normalize a file path for cross-platform conflict grouping without filesystem access."""
         raw = os.fspath(file_path)
         if not raw or not raw.strip():
             return raw
         slashed = raw.replace("\\", "/")
-        drive, rest = ntpath.splitdrive(slashed)
-        if not rest:
-            return drive
-        norm_rest = posixpath.normpath(rest)
-        return f"{drive}{norm_rest}"
+
+        # Distinguish Windows drive-rooted ("C:/...") / bare drive ("C:") and UNC ("//server/share/...")
+        # from POSIX relative paths that happen to contain colons (e.g., "a:dir/../b.py").
+        is_win_drive = (
+            len(slashed) >= 2
+            and slashed[0].isalpha()
+            and slashed[1] == ":"
+            and (len(slashed) == 2 or slashed[2] == "/")
+        )
+        is_unc = slashed.startswith("//")
+        if is_win_drive or is_unc:
+            drive, rest = ntpath.splitdrive(slashed)
+            if not rest:
+                return drive
+            return f"{drive}{posixpath.normpath(rest)}"
+
+        return posixpath.normpath(slashed)
+
+    @staticmethod
+    def _normalize_path(file_path: str | Path) -> str:
+        """Backward-compatible alias for ``normalize_path()``."""
+        return ConflictDetector.normalize_path(file_path)
 
     @staticmethod
     def _group_proposals_by_file(
@@ -36,7 +53,7 @@ class ConflictDetector:
         by_file: dict[str, list[RemediationProposal]] = defaultdict(list)
         for proposal in proposals:
             if proposal.file_path and proposal.edits:
-                norm_path = ConflictDetector._normalize_path(proposal.file_path)
+                norm_path = ConflictDetector.normalize_path(proposal.file_path)
                 by_file[norm_path].append(proposal)
         return by_file
 

@@ -362,11 +362,44 @@ def test_conflict_detector_path_normalization_equivalence() -> None:
 
     assert ConflictDetector._normalize_path(r"C:\repo\sub\..\a.py") == "C:/repo/a.py"
     assert ConflictDetector._normalize_path("C:/repo/a.py") == "C:/repo/a.py"
+    assert ConflictDetector._normalize_path(r"\\server\share\sub\..\a.py") == "//server/share/a.py"
     assert ConflictDetector._normalize_path("/repo/sub/../a.py") == "/repo/a.py"
+
+    # POSIX relative paths containing colons must not be treated as Windows drive paths
+    assert ConflictDetector.normalize_path("a:dir/../b.py") == "b.py"
+    assert ConflictDetector.normalize_path("a:b.py") == "a:b.py"
+    assert ConflictDetector.normalize_path("a:dir/../b.py") != ConflictDetector.normalize_path("a:b.py")
+    assert ConflictDetector.normalize_path("a:dir/sub/../b.py") == "a:dir/b.py"
 
     # Distinct files and case-sensitive POSIX paths remain distinct
     assert ConflictDetector._normalize_path("a.py") != ConflictDetector._normalize_path("b.py")
     assert ConflictDetector._normalize_path("Src/A.py") != ConflictDetector._normalize_path("src/a.py")
+
+
+def test_conflict_detector_posix_colon_paths_do_not_collide() -> None:
+    p_colon_parent = RemediationProposal(
+        proposal_id="p_colon_parent",
+        finding_id="f_colon_1",
+        rule_id="r1",
+        rule_name="Rule 1",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Edit a:dir/../b.py",
+        file_path="a:dir/../b.py",
+        edits=(FileEdit(Path("a:dir/../b.py"), 1, 0, 2, 0, ""),),
+    )
+    p_colon_direct = RemediationProposal(
+        proposal_id="p_colon_direct",
+        finding_id="f_colon_2",
+        rule_id="r2",
+        rule_name="Rule 2",
+        fixability=FixabilityStatus.AUTOMATIC,
+        explanation="Edit a:b.py",
+        file_path="a:b.py",
+        edits=(FileEdit(Path("a:b.py"), 1, 0, 2, 0, ""),),
+    )
+
+    assert ConflictDetector.detect_conflicts([p_colon_parent, p_colon_direct]) == []
+    assert ConflictDetector.find_conflicting_proposals([p_colon_parent, p_colon_direct]) == {}
 
 
 def test_conflict_detector_both_apis_detect_conflicts_across_equivalent_paths() -> None:
