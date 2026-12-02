@@ -51,6 +51,8 @@ class ProtectedContract(BaseContract):
         """Evaluate protected package rules against the dependency graph."""
         start_time = time.time()
         findings: list[Finding] = []
+        for rule in self.ignore_rules:
+            rule.matched = False
         all_nodes = set(graph.nodes)
 
         protected_nodes = expand_module_patterns(self.packages, all_nodes)
@@ -76,8 +78,12 @@ class ProtectedContract(BaseContract):
                 if importer in allowed_nodes:
                     continue
 
-                # Check if ignored
-                if any(rule.matches_edge(importer, target) for rule in self.ignore_rules):
+                # Check if ignored (evaluate all rules so overlapping rules record matches)
+                is_ignored = False
+                for rule in self.ignore_rules:
+                    if rule.matches_edge(importer, target):
+                        is_ignored = True
+                if is_ignored:
                     continue
 
                 edge = graph.get_edge(importer, target)

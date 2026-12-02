@@ -53,6 +53,8 @@ class AcyclicSiblingsContract(BaseContract):
         """Detect and report circular dependencies between sibling packages recursively."""
         start_time = time.time()
         findings: list[Finding] = []
+        for rule in self.ignore_rules:
+            rule.matched = False
         all_nodes = set(graph.nodes)
 
         # 1. Discover all parent packages to inspect
@@ -109,10 +111,14 @@ class AcyclicSiblingsContract(BaseContract):
                     tgt_sibling = f"{parent}.{tgt_node[len(prefix):].split('.')[0]}"
 
                     if src_sibling != tgt_sibling:
-                        # Check ignore rules
-                        if any(rule.matches_edge(src_node, tgt_node) for rule in self.ignore_rules):
-                            continue
-                        if any(rule.matches_edge(src_sibling, tgt_sibling) for rule in self.ignore_rules):
+                        # Check ignore rules across both concrete and sibling edges without short-circuiting
+                        is_ignored = False
+                        for rule in self.ignore_rules:
+                            if rule.matches_edge(src_node, tgt_node):
+                                is_ignored = True
+                            if rule.matches_edge(src_sibling, tgt_sibling):
+                                is_ignored = True
+                        if is_ignored:
                             continue
 
                         edge = graph.get_edge(src_node, tgt_node)
