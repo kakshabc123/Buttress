@@ -250,3 +250,68 @@ def test_custom_rule_build_proposal_roundtrips_through_apply_edits() -> None:
         applied = SourceCodeTransformer.apply_edits(orig, proposal.edits)
         assert applied == mod
 
+
+def _make_containment_finding(file_path: Path) -> Finding:
+    return Finding(
+        id="f_containment",
+        rule_name="custom",
+        contract_type="custom",
+        severity=Severity.ERROR,
+        message="msg",
+        location=SourceLocation(file_path=file_path, line=1, column=0),
+        import_chain=("app", "mod"),
+    )
+
+
+def test_custom_rule_get_file_and_source_allows_in_root_paths(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    (proj / "app").mkdir(parents=True)
+    in_file = proj / "app" / "mod.py"
+    in_file.write_text("VALUE = 42\n", encoding="utf-8")
+
+    rule = MockCustomRule()
+    ctx = MagicMock(root=proj, project_root=proj)
+
+    rel_path, rel_src = rule._get_file_and_source(_make_containment_finding(Path("app/mod.py")), ctx)
+    assert rel_path is not None and rel_path.resolve() == in_file.resolve()
+    assert rel_src == "VALUE = 42\n"
+
+    abs_path, abs_src = rule._get_file_and_source(_make_containment_finding(in_file.resolve()), ctx)
+    assert abs_path is not None and abs_path.resolve() == in_file.resolve()
+    assert abs_src == "VALUE = 42\n"
+
+
+def test_custom_rule_get_file_and_source_rejects_outside_paths(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET_SENTINEL\n", encoding="utf-8")
+
+    rule = MockCustomRule()
+    ctx = MagicMock(root=proj, project_root=proj)
+
+    rel_result = rule._get_file_and_source(_make_containment_finding(Path("../secret.txt")), ctx)
+    assert rel_result == (None, None)
+
+    abs_result = rule._get_file_and_source(_make_containment_finding(secret.resolve()), ctx)
+    assert abs_result == (None, None)
+
+
+def test_custom_rule_get_file_and_source_rejects_escaping_symlink(tmp_path: Path) -> None:
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET_SENTINEL\n", encoding="utf-8")
+    link = proj / "escape.py"
+
+    try:
+        link.symlink_to(secret)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"Symlink creation unavailable on this platform/environment: {exc}")
+
+    rule = MockCustomRule()
+    ctx = MagicMock(root=proj, project_root=proj)
+
+    assert rule._get_file_and_source(_make_containment_finding(Path("escape.py")), ctx) == (None, None)
+    assert rule._get_file_and_source(_make_containment_finding(link), ctx) == (None, None)
+

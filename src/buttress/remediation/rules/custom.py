@@ -8,6 +8,7 @@ import hashlib
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from buttress.domain.exceptions import SecurityTraversalError
 from buttress.domain.finding import Finding
 from buttress.remediation.diff import DiffGenerator
 from buttress.remediation.models import (
@@ -17,6 +18,7 @@ from buttress.remediation.models import (
     SafetyClassification,
 )
 from buttress.remediation.rules.base import BaseRemediationRule
+from buttress.utils.path_utils import validate_safe_path
 
 
 class CustomRemediationRule(BaseRemediationRule):
@@ -48,12 +50,21 @@ class CustomRemediationRule(BaseRemediationRule):
         return errors
 
     def _get_file_and_source(self, finding: Finding, context: Any = None) -> tuple[Optional[Path], Optional[str]]:
-        """Helper to resolve the physical source file and read its contents safely."""
+        """Helper to resolve the physical source file within project root and read its contents safely."""
         if not finding.location or not finding.location.file_path:
             return None, None
-        root = getattr(context, "root", getattr(context, "project_root", Path("."))) if context else Path(".")
+        root_val = (
+            getattr(context, "root", None) or getattr(context, "project_root", None) or Path(".")
+            if context
+            else Path(".")
+        )
+        root = Path(root_val).resolve()
         raw_path = Path(finding.location.file_path)
-        full_path = raw_path if raw_path.is_absolute() else (Path(root) / raw_path).resolve()
+        candidate = raw_path if raw_path.is_absolute() else (root / raw_path)
+        try:
+            full_path = validate_safe_path(candidate, root)
+        except SecurityTraversalError:
+            return None, None
         if not full_path.is_file():
             return None, None
         try:
