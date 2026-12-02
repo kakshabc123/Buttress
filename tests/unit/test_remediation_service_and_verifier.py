@@ -176,3 +176,163 @@ def test_service_create_plan_blocks_conflicting_proposals(test_repo: Path):
 
     # Eligible proposals for Fix All must be empty because all were conflicting!
     assert len(plan.eligible_proposals) == 0
+
+
+def test_service_create_plan_deduplicates_identical_automatic_edits_across_equivalent_paths(
+    test_repo: Path,
+) -> None:
+    """Distinct findings with identical edits on equivalent paths dedup cleanly without blocking."""
+    from buttress.domain.finding import Finding, Severity
+    from buttress.domain.module import SourceLocation
+    from buttress.remediation.models import FileEdit, RemediationProposal, RemediationScope
+    from buttress.remediation.rules.base import BaseRemediationRule
+    from buttress.remediation.service import RemediationService
+
+    f1 = Finding(
+        id="f_dedup_1",
+        rule_name="rule1",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Violation 1",
+        location=SourceLocation(file_path=Path("a.py"), line=1, column=0),
+    )
+    f2 = Finding(
+        id="f_dedup_2",
+        rule_name="rule2",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Violation 2",
+        location=SourceLocation(file_path=Path("sub/../a.py"), line=1, column=0),
+    )
+
+    class RulePlainPath(BaseRemediationRule):
+        rule_id = "rule_plain"
+        name = "Rule Plain"
+
+        def can_remediate(self, f, ctx):
+            return f.id == "f_dedup_1"
+
+        def evaluate(self, f, ctx):
+            return RemediationProposal(
+                proposal_id="prop_plain",
+                finding_id=f.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove import",
+                file_path="a.py",
+                edits=(FileEdit(Path("a.py"), 1, 0, 2, 0, ""),),
+            )
+
+    class RuleEquivalentPath(BaseRemediationRule):
+        rule_id = "rule_equiv"
+        name = "Rule Equivalent"
+
+        def can_remediate(self, f, ctx):
+            return f.id == "f_dedup_2"
+
+        def evaluate(self, f, ctx):
+            return RemediationProposal(
+                proposal_id="prop_equiv",
+                finding_id=f.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Remove import",
+                file_path="sub/../a.py",
+                edits=(FileEdit(Path("sub/../a.py"), 1, 0, 2, 0, ""),),
+            )
+
+    service = RemediationService()
+    service.registry.register(RulePlainPath())
+    service.registry.register(RuleEquivalentPath())
+
+    class DummyProject:
+        project_root = test_repo
+
+    plan = service.create_plan(findings=[f1, f2], project=DummyProject(), scope=RemediationScope.PROJECT)
+    assert not plan.has_conflicts
+    assert plan.conflicts == ()
+    assert len(plan.proposals) == 1
+    assert plan.proposals[0].fixability == FixabilityStatus.AUTOMATIC
+    assert len(plan.eligible_proposals) == 1
+
+
+def test_service_create_plan_blocks_different_overlapping_edits_across_equivalent_paths(
+    test_repo: Path,
+) -> None:
+    """Control test: distinct overlapping edits on equivalent paths are NOT deduplicated and are BLOCKED."""
+    from buttress.domain.finding import Finding, Severity
+    from buttress.domain.module import SourceLocation
+    from buttress.remediation.models import FileEdit, RemediationProposal, RemediationScope
+    from buttress.remediation.rules.base import BaseRemediationRule
+    from buttress.remediation.service import RemediationService
+
+    f1 = Finding(
+        id="f_ctrl_1",
+        rule_name="rule1",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Violation 1",
+        location=SourceLocation(file_path=Path("a.py"), line=1, column=0),
+    )
+    f2 = Finding(
+        id="f_ctrl_2",
+        rule_name="rule2",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Violation 2",
+        location=SourceLocation(file_path=Path("sub/../a.py"), line=1, column=0),
+    )
+
+    class RuleInsertHeader(BaseRemediationRule):
+        rule_id = "rule_header"
+        name = "Rule Header"
+
+        def can_remediate(self, f, ctx):
+            return f.id == "f_ctrl_1"
+
+        def evaluate(self, f, ctx):
+            return RemediationProposal(
+                proposal_id="prop_header",
+                finding_id=f.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Insert header",
+                file_path="a.py",
+                edits=(FileEdit(Path("a.py"), 1, 0, 1, 0, "# header\n"),),
+            )
+
+    class RuleDeleteSpan(BaseRemediationRule):
+        rule_id = "rule_delete"
+        name = "Rule Delete"
+
+        def can_remediate(self, f, ctx):
+            return f.id == "f_ctrl_2"
+
+        def evaluate(self, f, ctx):
+            return RemediationProposal(
+                proposal_id="prop_delete",
+                finding_id=f.id,
+                rule_id=self.rule_id,
+                rule_name=self.name,
+                fixability=FixabilityStatus.AUTOMATIC,
+                explanation="Delete lines 1-2",
+                file_path="sub/../a.py",
+                edits=(FileEdit(Path("sub/../a.py"), 1, 0, 2, 0, ""),),
+            )
+
+    service = RemediationService()
+    service.registry.register(RuleInsertHeader())
+    service.registry.register(RuleDeleteSpan())
+
+    class DummyProject:
+        project_root = test_repo
+
+    plan = service.create_plan(findings=[f1, f2], project=DummyProject(), scope=RemediationScope.PROJECT)
+    assert plan.has_conflicts
+    assert len(plan.conflicts) == 1
+    assert len(plan.proposals) == 2
+    assert all(p.fixability == FixabilityStatus.BLOCKED for p in plan.proposals)
+    assert len(plan.eligible_proposals) == 0

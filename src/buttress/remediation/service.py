@@ -158,7 +158,7 @@ class RemediationService:
             if prop.finding_id in seen_finding_ids:
                 continue
             if prop.fixability == FixabilityStatus.AUTOMATIC and prop.file_path and prop.edits:
-                norm_file = str(prop.file_path).replace("\\", "/")
+                norm_file = ConflictDetector.normalize_path(prop.file_path)
                 edit_sig = tuple(
                     (e.start_line, e.start_col, e.end_line, e.end_col, e.replacement)
                     for e in prop.edits

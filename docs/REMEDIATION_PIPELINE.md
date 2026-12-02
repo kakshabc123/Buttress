@@ -57,16 +57,17 @@ sequenceDiagram
 
    `RemediationRuleRegistry` can also discover plugin rules from the `buttress.remediations` entry-point group. Plugins share the registry and a plugin with a matching ID takes precedence over that built-in.
    When no candidate rule matches, `RemediationService.evaluate_finding()` emits a `MANUAL` guidance proposal (`manual_architectural_redesign`).
-3. **Deduplication:** Removes duplicate proposals for the same `finding_id` and converges identical `AUTOMATIC` edit signatures (`(file, edits)`) produced when multiple contracts flag the same offending import.
+3. **Deduplication:** Removes duplicate proposals for the same `finding_id` and converges identical `AUTOMATIC` edit signatures (`(ConflictDetector.normalize_path(file), edits)`) produced when multiple contracts flag the same offending import, even across equivalent path spellings.
 
 ---
 
 ## 3. Stage 2 — Conflict Detection (`ConflictDetector`)
 
-`ConflictDetector` (`src/buttress/remediation/conflicts.py`) inspects all `FileEdit` spans (`start_line`, `start_col`, `end_line`, `end_col`) grouped by file:
+`ConflictDetector` (`src/buttress/remediation/conflicts.py`) inspects all `FileEdit` spans (`start_line`, `start_col`, `end_line`, `end_col`) grouped by lexically normalized file path:
 
-- `_edits_overlap()` detects overlapping line/column ranges between any two proposals targeting the same file.
-- Conflicting proposals are marked `FixabilityStatus.BLOCKED` with `blocked_reason` so `TransactionManager` never applies colliding AST edits in the same transaction.
+- `normalize_path()` and `_group_proposals_by_file()` normalize separators (`\` -> `/`) and collapse `.` and `..` segments lexically without filesystem access (distinguishing Windows drive-rooted/UNC paths from POSIX relative paths containing colons, while preserving case), so equivalent path spellings (e.g., `a.py` and `sub/../a.py`) are deduplicated cleanly in `RemediationService.create_plan()` and grouped together in `detect_conflicts()` and `find_conflicting_proposals()`.
+- `_edits_overlap()` evaluates half-open `[start, end)` ranges and zero-width insertions symmetrically (`_edits_overlap(a, b) == _edits_overlap(b, a)`): zero-width insertions collide at the same point or when `start <= pos < end` inside a non-empty edit, while remaining disjoint at the exclusive `end` boundary.
+- Conflicting proposals are marked `FixabilityStatus.BLOCKED` with `blocked_reason` so `TransactionManager` never applies colliding AST edits in the same transaction or treats overlapping/equivalent-path edits as independent.
 
 ---
 
