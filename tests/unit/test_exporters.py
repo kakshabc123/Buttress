@@ -168,5 +168,39 @@ class TestExporters:
             if idx == 0:
                 assert tfl["location"]["physicalLocation"]["artifactLocation"]["uri"] == "src/app/ui.py"
                 assert tfl["location"]["physicalLocation"]["region"]["startLine"] == 10
-                assert tfl["location"]["physicalLocation"]["region"]["endColumn"] == 18
+                assert tfl["location"]["physicalLocation"]["region"]["startColumn"] == 1
+                assert tfl["location"]["physicalLocation"]["region"]["endColumn"] == 19
+
+    def test_sarif_converts_zero_based_columns_to_one_based_coordinates(self) -> None:
+        f_zero = Finding(
+            id="viol_col0",
+            rule_name="LayerCheck",
+            contract_type="layers",
+            severity=Severity.ERROR,
+            message="Col 0 violation",
+            location=SourceLocation(Path("src/a.py"), 3, 0),
+            import_chain=("app.a", "app.b"),
+        )
+        f_offset = Finding(
+            id="viol_col4",
+            rule_name="LayerCheck",
+            contract_type="layers",
+            severity=Severity.ERROR,
+            message="Col 4 violation",
+            location=SourceLocation(Path("src/b.py"), 2, 4, end_line=2, end_column=12),
+            import_chain=("app.b", "app.c"),
+        )
+
+        data = json.loads(export_sarif([f_zero, f_offset]))
+        results = data["runs"][0]["results"]
+        assert len(results) == 2
+
+        region_zero = results[0]["locations"][0]["physicalLocation"]["region"]
+        assert region_zero == {"startLine": 3, "startColumn": 1, "endLine": 3}
+        assert "endColumn" not in region_zero
+
+        region_offset = results[1]["locations"][0]["physicalLocation"]["region"]
+        assert region_offset == {"startLine": 2, "startColumn": 5, "endLine": 2, "endColumn": 13}
+        flow_region = results[1]["codeFlows"][0]["threadFlows"][0]["locations"][0]["location"]["physicalLocation"]["region"]
+        assert flow_region == {"startLine": 2, "startColumn": 5, "endLine": 2, "endColumn": 13}
 
