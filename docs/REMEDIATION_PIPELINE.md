@@ -79,7 +79,7 @@ sequenceDiagram
 - **Safety Guards:**
   - Respects `from __future__ import ...` placement when inserting `if TYPE_CHECKING:` blocks.
   - Handles multi-alias `import a, b` splits, semicolon-separated statements, and multiline `def` indentation.
-  - Converts UTF-8 byte offsets from LibCST/AST to character columns (`_byte_col_to_char_col`).
+  - Converts UTF-8 byte offsets from LibCST/AST to character columns (`_byte_col_to_char_col()`) in both `SourceCodeTransformer.build_import_extraction_edit()` and `SemanticImportTransformer.find_attribute_chains()` / `transform()` before constructing `FileEdit` spans.
   - When a project root is available, `verify_replacement()` attempts to check whether the proposed replacement module and optional symbol exist; it does not validate the transformed source syntax.
 - **Edit Ordering:** `SourceCodeTransformer.apply_edits()` sorts non-overlapping `FileEdit` spans in reverse source order (bottom-up) so earlier offsets remain valid.
 - **Syntax Validation:** When edits are present, `apply_edits()` parses the transformed text with `ast.parse()` before it is returned to the transaction manager, which writes only after all target files have been transformed. `PostFixVerifier.verify()` parses modified files again after the writes.
