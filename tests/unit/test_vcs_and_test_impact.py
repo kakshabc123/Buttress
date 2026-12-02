@@ -143,6 +143,81 @@ class TestGitAdapter:
         unrelated = adapter.map_files_to_modules([tmp_path / "README.md"], project)
         assert unrelated == set()
 
+    def test_get_changed_file_changes_resolves_nested_repo_dir_against_git_root(
+        self, tmp_path: Path
+    ) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "config", "user.name", "Buttress tests"], cwd=tmp_path, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "buttress-tests@example.invalid"],
+            cwd=tmp_path,
+            check=True,
+        )
+        subprocess.run(["git", "config", "commit.gpgsign", "false"], cwd=tmp_path, check=True)
+
+        subproj = tmp_path / "subproj"
+        mod_file = subproj / "src" / "pkg" / "a.py"
+        mod_file.parent.mkdir(parents=True, exist_ok=True)
+        mod_file.write_text("VALUE = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "commit", "-m", "initial"], cwd=tmp_path, check=True)
+
+        mod_file.write_text("VALUE = 2\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "commit", "-m", "update a.py"], cwd=tmp_path, check=True)
+
+        adapter = GitAdapter()
+        changes = adapter.get_changed_file_changes(subproj, base_ref="HEAD~1", head_ref="HEAD")
+        assert changes == [GitFileChange("M", None, mod_file.resolve())]
+        assert changes[0].new_path is not None and changes[0].new_path.exists()
+
+    def test_get_uncommitted_file_changes_resolves_nested_repo_dir_against_git_root(
+        self, tmp_path: Path
+    ) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "config", "user.name", "Buttress tests"], cwd=tmp_path, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "buttress-tests@example.invalid"],
+            cwd=tmp_path,
+            check=True,
+        )
+        subprocess.run(["git", "config", "commit.gpgsign", "false"], cwd=tmp_path, check=True)
+
+        subproj = tmp_path / "subproj"
+        mod_file = subproj / "src" / "pkg" / "a.py"
+        mod_file.parent.mkdir(parents=True, exist_ok=True)
+        mod_file.write_text("VALUE = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "commit", "-m", "initial"], cwd=tmp_path, check=True)
+
+        mod_file.write_text("VALUE = 2\n", encoding="utf-8")
+        untracked = subproj / "src" / "pkg" / "b.py"
+        untracked.write_text("OTHER = 1\n", encoding="utf-8")
+
+        adapter = GitAdapter()
+        changes = adapter.get_uncommitted_file_changes(subproj)
+        assert changes == [
+            GitFileChange("M", None, mod_file.resolve()),
+            GitFileChange("A", None, untracked.resolve()),
+        ]
+        assert all(c.new_path is not None and c.new_path.exists() for c in changes)
+
+        s_file = SourceFile(
+            path=mod_file.resolve(),
+            relative_path=Path("pkg/a.py"),
+            module_id=ModuleId("pkg.a"),
+            source_root=(subproj / "src").resolve(),
+            is_package_init=False,
+        )
+        project = Project(
+            root_path=subproj.resolve(),
+            source_roots=((subproj / "src").resolve(),),
+            modules={"pkg.a": Module(id=ModuleId("pkg.a"), source_files=(s_file,))},
+        )
+        assert adapter.map_files_to_modules(adapter.get_uncommitted_changes(subproj), project) == {
+            "pkg.a"
+        }
+
 
 class TestTestImpactService:
     def test_non_git_repo_fallback(self, tmp_path: Path) -> None:
