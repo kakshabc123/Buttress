@@ -760,6 +760,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 include_stale_suppressions=include_stale,
             )
             return json_response(plan.to_dict())
+        except UnresolvedModuleError as exc:
+            return error_response(f"Analysis incomplete: {exc}", status_code=422, code="ANALYSIS_INCOMPLETE")
         except Exception as exc:
             return error_response(f"Failed to compute remediation plan: {exc}", status_code=500)
 
@@ -772,6 +774,8 @@ def register_api_routes(router: Router, project: Project) -> None:
             if not proposal:
                 return error_response(f"Violation '{finding_id}' not found or has no proposal", status_code=404, code="NOT_FOUND")
             return json_response(proposal.to_dict())
+        except UnresolvedModuleError as exc:
+            return error_response(f"Analysis incomplete: {exc}", status_code=422, code="ANALYSIS_INCOMPLETE")
         except Exception as exc:
             return error_response(f"Failed to generate preview: {exc}", status_code=500)
 
@@ -822,6 +826,8 @@ def register_api_routes(router: Router, project: Project) -> None:
                 "transaction": record.to_dict(),
                 "verification": verification.to_dict(),
             })
+        except UnresolvedModuleError as exc:
+            return error_response(f"Analysis incomplete: {exc}", status_code=422, code="ANALYSIS_INCOMPLETE")
         except SecurityTraversalError as exc:
             return error_response(exc.message, status_code=403, code=exc.error_code)
         except StaleFileError as exc:

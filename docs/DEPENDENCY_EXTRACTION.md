@@ -91,7 +91,7 @@ When `CacheManager` is enabled:
 3. **Strict Unresolved Handling:**
    - Unresolved internal imports are collected in `ScanResult.unresolved_imports`.
    - Under `strict = true` (the `ButtressConfig` default), `buttress check` blocks non-conditional unresolved imports through `AnalysisService.find_blocking_unresolved_imports()` and exits with code `4`. In a `--workspace` check, unresolved imports rooted in sibling workspace packages are also exempted.
-   - The Python API calls `AnalysisService.enforce_strict_analysis()` for checks; REST handlers map `UnresolvedModuleError` to HTTP `422`.
+   - The Python API calls `AnalysisService.enforce_strict_analysis()` for checks; REST handlers (including `/api/v1/check`, `/api/v1/violations/{finding_id}`, `/api/v1/baseline*`, and `/api/v1/remediations/{plan,preview,apply}`) map `UnresolvedModuleError` to HTTP `422` (`ANALYSIS_INCOMPLETE`).
 
 ---
 

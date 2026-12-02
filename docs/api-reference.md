@@ -98,9 +98,9 @@ The local server enforces loopback `Host` validation, loopback `Origin` CSRF val
 | `GET /api/v1/dependencies/external` | `?include_optional=&include_dev=&strict_conditional=&manifest=` | Third-party dependency audit (`manifest` restricted to `project_root`; returns `403` on traversal, `400` on invalid/missing manifests) |
 | `GET /api/v1/dependencies/path` | `?source=&target=` | Shortest dependency chain between two modules |
 | `GET /api/v1/remediations/rules` | None | List registered built-in and entry-point remediation rules |
-| `GET /api/v1/remediations/plan` | `?scope=project|file|contract|violation&file=&contract=&rule=&include_stale=true|false` | Compute proposals, AST diffs, `safe_eligible_proposals_count`, and conflict reports (`400` on invalid scope) |
-| `GET /api/v1/remediations/preview/{finding_id}` | Path: `finding_id` | Preview unified diff and line-change counts for one finding |
-| `POST /api/v1/remediations/apply` | JSON `{ "scope": ..., "selected_proposal_ids": [...], "safe_only": bool, "include_stale": bool }` | Execute transactional patch batch + verification (`200` / `400` / `409`) |
+| `GET /api/v1/remediations/plan` | `?scope=project|file|contract|violation&file=&contract=&rule=&include_stale=true|false` | Compute proposals, AST diffs, `safe_eligible_proposals_count`, and conflict reports (`400` on invalid scope, `422` `ANALYSIS_INCOMPLETE` on strict unresolved imports) |
+| `GET /api/v1/remediations/preview/{finding_id}` | Path: `finding_id` | Preview unified diff and line-change counts for one finding (`404` when missing, `422` `ANALYSIS_INCOMPLETE` on strict unresolved imports) |
+| `POST /api/v1/remediations/apply` | JSON `{ "scope": ..., "selected_proposal_ids": [...], "safe_only": bool, "include_stale": bool }` | Execute transactional patch batch + verification (`200` / `400` / `403` / `409` / `422` `ANALYSIS_INCOMPLETE`) |
 | `GET /api/v1/remediations/history` | None | Return `TransactionRecord` list sorted newest first |
 | `POST /api/v1/remediations/undo` | JSON `{ "tx_id": "..." }` | Restore pre-fix backups atomically and mark transaction rolled back |
 | `GET /api/v1/baseline` | None | Read current `buttress.baseline.json` metadata and entry counts |
