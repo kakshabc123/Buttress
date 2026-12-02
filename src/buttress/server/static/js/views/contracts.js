@@ -500,16 +500,39 @@ export async function renderContracts(container, { isStale, onCleanup }) {
     auditPanel.innerHTML = `<div class="panel panel-body text-muted">Auditing contract consistency…</div>`;
     try {
       const audit = await API.auditContracts();
+      const evaluationErrors = Array.isArray(audit.evaluation_errors) ? audit.evaluation_errors : [];
+      const isHealthy = Boolean(audit.healthy) && evaluationErrors.length === 0;
+      const evaluationErrorsHtml = evaluationErrors.length
+        ? `
+          <div id="contracts-audit-evaluation-errors" style="margin-top:8px;">
+            <div class="text-err" style="font-weight:600; margin-bottom:4px;">Contract Evaluation Errors (${evaluationErrors.length})</div>
+            ${evaluationErrors
+              .map((item) => {
+                const contractName = escapeHtml(item?.contract || "Unknown contract");
+                const contractType = escapeHtml(item?.contract_type || "unknown");
+                const errorMsg = escapeHtml(item?.error || "Unknown evaluation error");
+                return `
+                  <div class="audit-evaluation-error" style="margin-bottom:6px;">
+                    <div class="text-err"><strong>${contractName}</strong> <span class="text-secondary">Type: ${contractType}</span></div>
+                    <div class="mono text-secondary" style="white-space:pre-wrap; word-break:break-word;">${errorMsg}</div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+        : "";
       auditPanel.innerHTML = `
         <div class="panel panel-body">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <span class="panel-title">Contract Consistency Audit (${audit.total_contracts} active)</span>
-            <span class="status-indicator ${audit.healthy ? "pass" : "warn"}"><span class="status-dot"></span>${audit.healthy ? "Healthy" : "Attention Needed"}</span>
+            <span class="status-indicator ${isHealthy ? "pass" : "warn"}"><span class="status-dot"></span>${isHealthy ? "Healthy" : "Attention Needed"}</span>
           </div>
           ${audit.conflicts?.length ? `<div class="text-err">Conflicts: ${audit.conflicts.map(escapeHtml).join(" | ")}</div>` : ""}
           ${audit.ineffective?.length ? `<div class="text-warn">Ineffective: ${audit.ineffective.map(escapeHtml).join(" | ")}</div>` : ""}
           ${(audit.stale_suppressions || []).length ? `<div class="text-warn">Stale inline suppressions (${audit.stale_suppressions.length}): ${audit.stale_suppressions.map((s) => `<span class="mono">${escapeHtml(s.rule_name || "ignore")} @ ${escapeHtml(s.file || s.source_module || "")}:${escapeHtml(String(s.line ?? ""))}</span>`).join(", ")}</div>` : ""}
-          ${audit.healthy ? `<div class="text-secondary">No contradicting rules, ineffective declarations, or stale suppressions found.</div>` : ""}
+          ${evaluationErrorsHtml}
+          ${isHealthy ? `<div class="text-secondary">No contradicting rules, ineffective declarations, or stale suppressions found.</div>` : ""}
         </div>
       `;
     } catch (err) {
