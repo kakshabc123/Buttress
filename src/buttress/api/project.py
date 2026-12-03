@@ -312,32 +312,36 @@ class Project:
         except (TypeError, ValueError) as exc:
             raise ConfigurationError(f"Invalid contract configuration '{contract_name}': {exc}") from exc
 
-        if self._profile and cfg_file.is_file():
-            from buttress.configuration.loader import _load_merged_toml_dict
-
-            merged_data = _load_merged_toml_dict(cfg_file.resolve(), set())
-            profiles = merged_data.get("profiles", {})
-            profile_override = profiles.get(self._profile) if isinstance(profiles, dict) else None
-            if isinstance(profile_override, dict):
-                profile_contracts = self._normalize_contracts_raw(profile_override.get("contracts", []))
-                profile_contract_names = {
-                    c["name"] for c in profile_contracts if isinstance(c.get("name"), str)
-                }
-                if contract_name in profile_contract_names or old_key in profile_contract_names:
-                    colliding = old_key if old_key in profile_contract_names else contract_name
-                    raise ConfigurationError(
-                        f"Contract '{colliding}' is defined or overridden by active profile "
-                        f"'{self._profile}' and cannot be modified through root-only contract CRUD. "
-                        f"Edit [profiles.{self._profile}] in the profile configuration instead.",
-                        resource=str(cfg_file),
-                    )
-
         if not cfg_file.is_file():
             cfg_file.parent.mkdir(parents=True, exist_ok=True)
             cfg_file.write_text("", encoding="utf-8")
 
         def _modify(raw: dict[str, Any]) -> None:
             is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
+            if self._profile and (cfg_file.name != "pyproject.toml" or is_pyproject):
+                from buttress.configuration.loader import _load_merged_toml_dict
+
+                merged_data = _load_merged_toml_dict(
+                    cfg_file.resolve(),
+                    set(),
+                    raw_override=raw,
+                )
+                profiles = merged_data.get("profiles", {})
+                profile_override = profiles.get(self._profile) if isinstance(profiles, dict) else None
+                if isinstance(profile_override, dict):
+                    profile_contracts = self._normalize_contracts_raw(profile_override.get("contracts", []))
+                    profile_contract_names = {
+                        c["name"] for c in profile_contracts if isinstance(c.get("name"), str)
+                    }
+                    if contract_name in profile_contract_names or old_key in profile_contract_names:
+                        colliding = old_key if old_key in profile_contract_names else contract_name
+                        raise ConfigurationError(
+                            f"Contract '{colliding}' is defined or overridden by active profile "
+                            f"'{self._profile}' and cannot be modified through root-only contract CRUD. "
+                            f"Edit [profiles.{self._profile}] in the profile configuration instead.",
+                            resource=str(cfg_file),
+                        )
+
             target_dict = raw["tool"]["buttress"] if is_pyproject else raw
             contracts_raw = target_dict.setdefault("contracts", [])
             contracts_list = self._normalize_contracts_raw(contracts_raw)

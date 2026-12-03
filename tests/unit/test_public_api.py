@@ -1,6 +1,8 @@
 """Unit tests for Buttress Public Python API."""
 
+import threading
 from pathlib import Path
+from typing import Any, Callable
 
 import pytest
 
@@ -654,5 +656,193 @@ forbidden_modules = ["b"]
         proj2 = Project.open(tmp_path, config=pyproj)
         assert proj2.delete_contract("IncludedRule") is False
         assert pyproj.read_bytes() == before_pyproj_bytes
+
+    def test_add_or_update_contract_detects_profile_collision_from_stale_project_instance(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.utils.atomic_write import update_toml_transaction
+
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            '# Keep this comment and formatting\n'
+            'source_roots = ["."]\n'
+            'project_packages = ["myapp"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n',
+            encoding="utf-8",
+        )
+
+        # Open Project before another writer adds RaceRule to [profiles.ci]
+        proj = Project.open(tmp_path, profile="ci")
+
+        def _add_profile_rule(raw: dict[str, object]) -> None:
+            profiles = raw.setdefault("profiles", {})
+            assert isinstance(profiles, dict)
+            ci = profiles.setdefault("ci", {})
+            assert isinstance(ci, dict)
+            ci["contracts"] = [
+                {
+                    "name": "RaceRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.a"],
+                    "forbidden_modules": ["myapp.b"],
+                }
+            ]
+
+        update_toml_transaction(cfg, _add_profile_rule)
+        before_bytes = cfg.read_bytes()
+
+        with pytest.raises(ConfigurationError, match="active profile 'ci'"):
+            proj.add_or_update_contract(
+                {
+                    "name": "RaceRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.a"],
+                    "forbidden_modules": ["myapp.c"],
+                }
+            )
+        assert cfg.read_bytes() == before_bytes
+
+        # A non-colliding root contract still succeeds
+        proj.add_or_update_contract(
+            {
+                "name": "SafeRootRule",
+                "type": "forbidden",
+                "source_modules": ["myapp.x"],
+                "forbidden_modules": ["myapp.y"],
+            }
+        )
+        assert {c["name"] for c in proj.contracts} == {"RaceRule", "SafeRootRule"}
+
+    def test_add_or_update_contract_serializes_profile_collision_check_under_transaction_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import buttress.utils.atomic_write as atomic_write_module
+        from buttress.configuration.loader import load_raw_toml
+
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["."]\n'
+            'project_packages = ["myapp"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path, profile="ci")
+        original_update_toml_transaction = atomic_write_module.update_toml_transaction
+
+        lock_acquired = threading.Event()
+        allow_commit = threading.Event()
+        caller_reached_tx = threading.Event()
+        caller_done = threading.Event()
+        writer_errors: list[BaseException] = []
+        caller_errors: list[BaseException] = []
+
+        def _contending_writer(raw: dict[str, Any]) -> None:
+            lock_acquired.set()
+            assert allow_commit.wait(timeout=5.0), "Timed out waiting for permission to commit"
+            profiles = raw.setdefault("profiles", {})
+            assert isinstance(profiles, dict)
+            ci = profiles.setdefault("ci", {})
+            assert isinstance(ci, dict)
+            ci["contracts"] = [
+                {
+                    "name": "ContendedRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.a"],
+                    "forbidden_modules": ["myapp.b"],
+                }
+            ]
+
+        def _run_writer() -> None:
+            try:
+                original_update_toml_transaction(cfg, _contending_writer)
+            except BaseException as exc:
+                writer_errors.append(exc)
+
+        def _run_add_contract() -> None:
+            try:
+                proj.add_or_update_contract(
+                    {
+                        "name": "ContendedRule",
+                        "type": "forbidden",
+                        "source_modules": ["myapp.a"],
+                        "forbidden_modules": ["myapp.c"],
+                    }
+                )
+            except BaseException as exc:
+                caller_errors.append(exc)
+            finally:
+                caller_done.set()
+
+        writer_thread = threading.Thread(target=_run_writer, name="contending-writer")
+        caller_thread = threading.Thread(target=_run_add_contract, name="contract-mutation")
+
+        def _wrapped_transaction(
+            config_path: Path,
+            modifier: Callable[[dict[str, Any]], None],
+            *,
+            timeout: float = 15.0,
+            skip_if_unchanged: bool = False,
+        ) -> dict[str, Any]:
+            if threading.current_thread() is caller_thread:
+                caller_reached_tx.set()
+            return original_update_toml_transaction(
+                config_path,
+                modifier,
+                timeout=timeout,
+                skip_if_unchanged=skip_if_unchanged,
+            )
+
+        monkeypatch.setattr(atomic_write_module, "update_toml_transaction", _wrapped_transaction)
+
+        try:
+            writer_thread.start()
+            assert lock_acquired.wait(timeout=5.0), (
+                "Timed out waiting for competing writer to acquire transaction lock"
+            )
+
+            caller_thread.start()
+            assert caller_reached_tx.wait(timeout=5.0), (
+                "Timed out waiting for add_or_update_contract() to reach update_toml_transaction()"
+            )
+            assert not caller_done.is_set(), (
+                "add_or_update_contract() finished before acquiring the transaction lock"
+            )
+
+            # Release the competing writer only after add_or_update_contract() has reached
+            # update_toml_transaction(). An unlocked pre-check would already have passed
+            # before this point and missed ContendedRule.
+            allow_commit.set()
+
+            writer_thread.join(timeout=5.0)
+            caller_thread.join(timeout=5.0)
+            assert not writer_thread.is_alive(), "Competing writer thread did not terminate"
+            assert not caller_thread.is_alive(), "Contract mutation thread did not terminate"
+        finally:
+            allow_commit.set()
+            if writer_thread.is_alive():
+                writer_thread.join(timeout=5.0)
+            if caller_thread.is_alive():
+                caller_thread.join(timeout=5.0)
+
+        assert not writer_errors, f"Competing writer raised unexpected error: {writer_errors}"
+        assert caller_done.is_set()
+        assert len(caller_errors) == 1, f"Expected ConfigurationError, got: {caller_errors}"
+        assert isinstance(caller_errors[0], ConfigurationError)
+        assert "active profile 'ci'" in str(caller_errors[0])
+
+        raw_after = load_raw_toml(cfg)
+        assert "contracts" not in raw_after
+        assert [c["name"] for c in raw_after["profiles"]["ci"]["contracts"]] == ["ContendedRule"]
 
 
