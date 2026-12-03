@@ -1,5 +1,6 @@
 """Unit tests for Buttress Public Python API."""
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -654,5 +655,153 @@ forbidden_modules = ["b"]
         proj2 = Project.open(tmp_path, config=pyproj)
         assert proj2.delete_contract("IncludedRule") is False
         assert pyproj.read_bytes() == before_pyproj_bytes
+
+    def test_add_or_update_contract_detects_profile_collision_from_stale_project_instance(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.utils.atomic_write import update_toml_transaction
+
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            '# Keep this comment and formatting\n'
+            'source_roots = ["."]\n'
+            'project_packages = ["myapp"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n',
+            encoding="utf-8",
+        )
+
+        # Open Project before another writer adds RaceRule to [profiles.ci]
+        proj = Project.open(tmp_path, profile="ci")
+
+        def _add_profile_rule(raw: dict[str, object]) -> None:
+            profiles = raw.setdefault("profiles", {})
+            assert isinstance(profiles, dict)
+            ci = profiles.setdefault("ci", {})
+            assert isinstance(ci, dict)
+            ci["contracts"] = [
+                {
+                    "name": "RaceRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.a"],
+                    "forbidden_modules": ["myapp.b"],
+                }
+            ]
+
+        update_toml_transaction(cfg, _add_profile_rule)
+        before_bytes = cfg.read_bytes()
+
+        with pytest.raises(ConfigurationError, match="active profile 'ci'"):
+            proj.add_or_update_contract(
+                {
+                    "name": "RaceRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.a"],
+                    "forbidden_modules": ["myapp.c"],
+                }
+            )
+        assert cfg.read_bytes() == before_bytes
+
+        # A non-colliding root contract still succeeds
+        proj.add_or_update_contract(
+            {
+                "name": "SafeRootRule",
+                "type": "forbidden",
+                "source_modules": ["myapp.x"],
+                "forbidden_modules": ["myapp.y"],
+            }
+        )
+        assert {c["name"] for c in proj.contracts} == {"RaceRule", "SafeRootRule"}
+
+    def test_add_or_update_contract_serializes_profile_collision_check_under_transaction_lock(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.configuration.loader import load_raw_toml
+        from buttress.utils.atomic_write import update_toml_transaction
+
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["."]\n'
+            'project_packages = ["myapp"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path, profile="ci")
+
+        lock_acquired = threading.Event()
+        allow_commit = threading.Event()
+        caller_started = threading.Event()
+        caller_done = threading.Event()
+        caller_errors: list[BaseException] = []
+
+        def _contending_writer(raw: dict[str, object]) -> None:
+            lock_acquired.set()
+            assert allow_commit.wait(timeout=5.0)
+            profiles = raw.setdefault("profiles", {})
+            assert isinstance(profiles, dict)
+            ci = profiles.setdefault("ci", {})
+            assert isinstance(ci, dict)
+            ci["contracts"] = [
+                {
+                    "name": "ContendedRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.a"],
+                    "forbidden_modules": ["myapp.b"],
+                }
+            ]
+
+        def _run_writer() -> None:
+            update_toml_transaction(cfg, _contending_writer)
+
+        def _run_add_contract() -> None:
+            caller_started.set()
+            try:
+                proj.add_or_update_contract(
+                    {
+                        "name": "ContendedRule",
+                        "type": "forbidden",
+                        "source_modules": ["myapp.a"],
+                        "forbidden_modules": ["myapp.c"],
+                    }
+                )
+            except BaseException as exc:
+                caller_errors.append(exc)
+            finally:
+                caller_done.set()
+
+        writer_thread = threading.Thread(target=_run_writer)
+        caller_thread = threading.Thread(target=_run_add_contract)
+
+        writer_thread.start()
+        assert lock_acquired.wait(timeout=5.0)
+
+        caller_thread.start()
+        assert caller_started.wait(timeout=5.0)
+        # Release writer after caller has started; if collision check were unlocked,
+        # caller could have checked before writer committed. Holding the transaction lock
+        # forces caller to observe writer's committed profile contract.
+        allow_commit.set()
+
+        writer_thread.join(timeout=5.0)
+        caller_thread.join(timeout=5.0)
+
+        assert caller_done.is_set()
+        assert len(caller_errors) == 1
+        assert isinstance(caller_errors[0], ConfigurationError)
+        assert "active profile 'ci'" in str(caller_errors[0])
+
+        raw_after = load_raw_toml(cfg)
+        assert "contracts" not in raw_after
+        assert [c["name"] for c in raw_after["profiles"]["ci"]["contracts"]] == ["ContendedRule"]
 
 
