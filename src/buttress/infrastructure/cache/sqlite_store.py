@@ -67,14 +67,36 @@ class SqliteCacheStore:
     def _session_cache(self, cache: Optional[dict[tuple[str, str, str], CachedFileAnalysis]]) -> None:
         self._local.session_cache = cache
 
-    @contextmanager
-    def session(self) -> Generator[None, None, None]:
-        """Hold a per-thread SQLite connection, batch cache, and transaction across scan ops."""
+    def reserve_session(self) -> bool:
+        """Reserve an outer session slot before entering session(); returns True if newly reserved."""
         if self._session_conn is not None:
-            yield
-            return
+            return False
         with self._session_lock:
             self._active_sessions += 1
+        return True
+
+    def _release_active_session(self) -> None:
+        """Decrement outer session count and invoke drain callback if zero remain."""
+        drain_callback: Optional[Callable[[SqliteCacheStore], None]] = None
+        with self._session_lock:
+            self._active_sessions = max(0, self._active_sessions - 1)
+            if self._active_sessions == 0 and self._on_drained is not None:
+                drain_callback = self._on_drained
+                self._on_drained = None
+        if drain_callback is not None:
+            drain_callback(self)
+
+    @contextmanager
+    def session(self, *, reserved: bool = False) -> Generator[None, None, None]:
+        """Hold a per-thread SQLite connection, batch cache, and transaction across scan ops."""
+        if self._session_conn is not None:
+            if reserved:
+                self._release_active_session()
+            yield
+            return
+        if not reserved:
+            with self._session_lock:
+                self._active_sessions += 1
         conn: Optional[sqlite3.Connection] = None
         try:
             self.initialize()
@@ -119,14 +141,7 @@ class SqliteCacheStore:
             self._session_conn = None
             if conn is not None:
                 conn.close()
-            drain_callback: Optional[Callable[[SqliteCacheStore], None]] = None
-            with self._session_lock:
-                self._active_sessions = max(0, self._active_sessions - 1)
-                if self._active_sessions == 0 and self._on_drained is not None:
-                    drain_callback = self._on_drained
-                    self._on_drained = None
-            if drain_callback is not None:
-                drain_callback(self)
+            self._release_active_session()
 
     def _get_connection(self) -> sqlite3.Connection:
         """Create a connection with WAL mode and robust timeout settings."""

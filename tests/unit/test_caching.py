@@ -2,7 +2,9 @@
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, Generator
 
 import pytest
 
@@ -537,3 +539,227 @@ class TestCacheCorruptionRecovery:
             with mgr.session():
                 mgr._recover_corrupt_cache()
         assert db_path.exists()
+
+    def test_session_acquisition_race_with_recovery_defers_deletion(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mgr = CacheManager(cache_dir=tmp_path, enabled=True)
+        assert mgr.verify() is True
+        db_path = tmp_path / "metadata.sqlite3"
+        store = mgr.store
+        original_store_session = store.session
+
+        entered_store_session_call = threading.Event()
+        allow_store_session_enter = threading.Event()
+        session_body_entered = threading.Event()
+        allow_session_exit = threading.Event()
+        recovery_done = threading.Event()
+        worker_errors: list[BaseException] = []
+
+        @contextmanager
+        def _wrapped_store_session(*, reserved: bool = False) -> Generator[None, None, None]:
+            entered_store_session_call.set()
+            assert allow_store_session_enter.wait(timeout=5.0), (
+                "Timed out waiting to enter store.session()"
+            )
+            with original_store_session(reserved=reserved):
+                yield
+
+        monkeypatch.setattr(store, "session", _wrapped_store_session)
+
+        def _session_worker() -> None:
+            try:
+                with mgr.session():
+                    session_body_entered.set()
+                    assert mgr._store is store
+                    assert db_path.exists()
+                    assert allow_session_exit.wait(timeout=5.0), (
+                        "Timed out waiting to exit manager.session()"
+                    )
+            except BaseException as exc:
+                worker_errors.append(exc)
+
+        def _recovery_worker() -> None:
+            try:
+                mgr._recover_corrupt_cache()
+            except BaseException as exc:
+                worker_errors.append(exc)
+            finally:
+                recovery_done.set()
+
+        t_session = threading.Thread(target=_session_worker, name="session-acquirer")
+        t_recover = threading.Thread(target=_recovery_worker, name="concurrent-recovery")
+
+        try:
+            t_session.start()
+            # Pause right after CacheManager.session() selected `store` and before
+            # `store.session()` opens the SQLite connection.
+            assert entered_store_session_call.wait(timeout=5.0), (
+                "Timed out waiting for manager.session() to reach store.session()"
+            )
+
+            # Competing recovery must observe the reserved active session and defer cleanup.
+            t_recover.start()
+            assert recovery_done.wait(timeout=5.0), "Timed out waiting for recovery thread"
+            t_recover.join(timeout=5.0)
+            assert not t_recover.is_alive()
+
+            assert mgr._store is store
+            assert mgr._is_recovery_pending() is True
+            assert db_path.exists()
+
+            # Let the acquired session finish entering and then exit cleanly.
+            allow_store_session_enter.set()
+            assert session_body_entered.wait(timeout=5.0), (
+                "Timed out waiting for session body to enter"
+            )
+            allow_session_exit.set()
+            t_session.join(timeout=5.0)
+            assert not t_session.is_alive()
+        finally:
+            allow_store_session_enter.set()
+            allow_session_exit.set()
+            if t_recover.is_alive():
+                t_recover.join(timeout=5.0)
+            if t_session.is_alive():
+                t_session.join(timeout=5.0)
+
+        assert not worker_errors, f"Unexpected worker errors: {worker_errors}"
+        assert mgr._is_recovery_pending() is False
+        assert mgr._store is None
+        assert not db_path.exists()
+
+        # Subsequent fresh cache operations succeed
+        mgr.put_cached_file(Path("src/after_race.py"), "hrace", 1.0, 20, [], [])
+        hit = mgr.get_cached_file(Path("src/after_race.py"), "hrace")
+        assert hit is not None
+        assert hit.content_hash == "hrace"
+
+    def test_clear_during_pending_recovery_is_noop_and_preserves_active_session(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mgr = CacheManager(cache_dir=tmp_path, enabled=True)
+        assert mgr.verify() is True
+        db_path = tmp_path / "metadata.sqlite3"
+        store = mgr.store
+
+        def _fail_clear() -> None:
+            raise AssertionError("store.clear() must not be called while recovery is pending")
+
+        monkeypatch.setattr(store, "clear", _fail_clear)
+
+        with mgr.session():
+            mgr._recover_corrupt_cache()
+            assert mgr._is_recovery_pending() is True
+            assert store._session_conn is not None
+
+            # clear() must be a safe no-op without touching the old store
+            mgr.clear()
+            assert store._session_conn is not None
+            assert db_path.exists()
+
+        assert mgr._is_recovery_pending() is False
+        assert not db_path.exists()
+        assert mgr.verify() is True
+
+    def test_get_stats_during_pending_recovery_returns_empty_without_touching_store(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mgr = CacheManager(cache_dir=tmp_path, enabled=True)
+        mgr.put_cached_file(Path("src/stats.py"), "hstats", 1.0, 12, [], [])
+        db_path = tmp_path / "metadata.sqlite3"
+        store = mgr.store
+
+        def _fail_get_stats() -> dict[str, Any]:
+            raise AssertionError("store.get_stats() must not be called while recovery is pending")
+
+        monkeypatch.setattr(store, "get_stats", _fail_get_stats)
+
+        with mgr.session():
+            mgr._recover_corrupt_cache()
+            assert mgr._is_recovery_pending() is True
+            stats = mgr.get_stats()
+            assert stats == {
+                "enabled": True,
+                "file_count": 0,
+                "graph_snapshot_count": 0,
+                "db_size_bytes": 0,
+                "db_path": str(db_path),
+            }
+            assert store._session_conn is not None
+            assert db_path.exists()
+
+        assert mgr._is_recovery_pending() is False
+        assert not db_path.exists()
+        assert mgr.verify() is True
+
+    def test_get_stats_serializes_with_concurrent_recovery(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mgr = CacheManager(cache_dir=tmp_path, enabled=True)
+        mgr.put_cached_file(Path("src/ser.py"), "hser", 1.0, 15, [], [])
+        db_path = tmp_path / "metadata.sqlite3"
+        store = mgr.store
+        original_get_stats = store.get_stats
+
+        in_get_stats = threading.Event()
+        allow_get_stats_finish = threading.Event()
+        recovery_started = threading.Event()
+        recovery_done = threading.Event()
+        stats_results: list[dict[str, Any]] = []
+        errors: list[BaseException] = []
+
+        def _blocked_get_stats() -> dict[str, Any]:
+            in_get_stats.set()
+            assert allow_get_stats_finish.wait(timeout=5.0), (
+                "Timed out waiting to finish get_stats()"
+            )
+            return original_get_stats()
+
+        monkeypatch.setattr(store, "get_stats", _blocked_get_stats)
+
+        def _stats_worker() -> None:
+            try:
+                stats_results.append(mgr.get_stats())
+            except BaseException as exc:
+                errors.append(exc)
+
+        def _recovery_worker() -> None:
+            recovery_started.set()
+            try:
+                mgr._recover_corrupt_cache()
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                recovery_done.set()
+
+        t_stats = threading.Thread(target=_stats_worker, name="stats-reader")
+        t_recover = threading.Thread(target=_recovery_worker, name="concurrent-recovery")
+
+        try:
+            t_stats.start()
+            assert in_get_stats.wait(timeout=5.0), "Timed out waiting for get_stats()"
+
+            t_recover.start()
+            assert recovery_started.wait(timeout=5.0)
+            # Recovery cannot delete the DB while get_stats() holds the manager lock
+            assert not recovery_done.is_set()
+            assert db_path.exists()
+
+            allow_get_stats_finish.set()
+            t_stats.join(timeout=5.0)
+            t_recover.join(timeout=5.0)
+            assert not t_stats.is_alive()
+            assert not t_recover.is_alive()
+        finally:
+            allow_get_stats_finish.set()
+            if t_stats.is_alive():
+                t_stats.join(timeout=5.0)
+            if t_recover.is_alive():
+                t_recover.join(timeout=5.0)
+
+        assert not errors, f"Unexpected errors: {errors}"
+        assert len(stats_results) == 1
+        assert stats_results[0]["enabled"] is True
+        assert stats_results[0]["file_count"] == 1
+        assert not db_path.exists()
