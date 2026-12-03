@@ -332,35 +332,28 @@ forbidden_modules = ["b"]
         assert proj.config.baseline_file == "ci.baseline.json"
         assert [c["name"] for c in proj.contracts] == ["BaseRule"]
 
-        # Profile-level invalid semantic state is caught before persisting
-        bad_inc = tmp_path / "dup.toml"
-        bad_inc.write_text(
-            '[[contracts]]\n'
-            'name = "ProfileRule"\n'
-            'type = "forbidden"\n'
-            'source_modules = ["myapp.a"]\n'
-            'forbidden_modules = ["myapp.b"]\n',
-            encoding="utf-8",
-        )
-        cfg_with_profile_contract = tmp_path / "buttress.toml"
-        cfg_with_profile_contract.write_text(
+        # Make the active profile semantically invalid while keeping TOML syntactically valid
+        cfg.write_text(
             'source_roots = ["."]\n'
             'includes = ["base.toml"]\n\n'
             '[profiles.ci]\n'
-            'treat_warnings_as_errors = true\n\n'
-            '[[profiles.ci.contracts]]\n'
-            'name = "ProfileRule"\n'
-            'type = "forbidden"\n'
-            'source_modules = ["myapp.c"]\n'
-            'forbidden_modules = ["myapp.d"]\n',
+            'treat_warnings_as_errors = true\n'
+            'baseline_file = "ci.baseline.json"\n\n'
+            '[[profiles.ci.modules]]\n'
+            'path = "myapp.a"\n'
+            'depends_on = ["myapp.b"]\n'
+            'cannot_depend_on = ["myapp.b"]\n',
             encoding="utf-8",
         )
-        proj_profile = Project.open(tmp_path, profile="ci")
-        before_text = cfg_with_profile_contract.read_text(encoding="utf-8")
-        # Updating includes to an invalid path fails cleanly without writing
+        before_semantic_fail = cfg.read_bytes()
+        with pytest.raises(ConflictingConfigurationError, match="conflicting declarations"):
+            proj.update_settings({"strict": True})
+        assert cfg.read_bytes() == before_semantic_fail
+
+        # Updating includes to a missing path also fails cleanly without writing
         with pytest.raises(ConfigurationError):
-            proj_profile.update_settings({"includes": ["missing.toml"]})
-        assert cfg_with_profile_contract.read_text(encoding="utf-8") == before_text
+            proj.update_settings({"includes": ["missing.toml"]})
+        assert cfg.read_bytes() == before_semantic_fail
 
     def test_contract_crud_preserves_includes_and_profiles_and_matches_fresh_open(
         self, tmp_path: Path
@@ -444,13 +437,222 @@ forbidden_modules = ["b"]
         restored_inc = next(c for c in proj.contracts if c["name"] == "IncludedRule")
         assert restored_inc["forbidden_modules"] == ["myapp.db"]
 
+        before_noop_inc = cfg.read_bytes()
         assert proj.delete_contract("IncludedRule") is False
+        assert cfg.read_bytes() == before_noop_inc
         assert any(c["name"] == "IncludedRule" for c in proj.contracts)
         assert inc.read_text(encoding="utf-8") == inc_original
 
         # 5. Deleting a contract defined only in the active profile returns False and keeps it
+        before_noop_prof = cfg.read_bytes()
         assert proj.delete_contract("ProfileRule") is False
+        assert cfg.read_bytes() == before_noop_prof
         assert any(c["name"] == "ProfileRule" for c in proj.contracts)
         assert proj.contracts == Project.open(tmp_path, profile="strict_ci").contracts
+
+    def test_add_or_update_contract_rejects_active_profile_collisions(
+        self, tmp_path: Path
+    ) -> None:
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        inc = tmp_path / "included.toml"
+        inc_original = (
+            'project_packages = ["myapp"]\n\n'
+            '[[contracts]]\n'
+            'name = "IncludedOnly"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.a"]\n'
+            'forbidden_modules = ["myapp.b"]\n\n'
+            '[[profiles.ci.contracts]]\n'
+            'name = "InheritedProfileRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.x"]\n'
+            'forbidden_modules = ["myapp.y"]\n\n'
+            '[profiles.grouped_ci.contracts.forbidden]\n'
+            'name = "GroupedProfileRule"\n'
+            'source_modules = ["myapp.g1"]\n'
+            'forbidden_modules = ["myapp.g2"]\n'
+        )
+        inc.write_text(inc_original, encoding="utf-8")
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["."]\n'
+            'includes = ["included.toml"]\n\n'
+            '[[contracts]]\n'
+            'name = "RootAndProfile"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.r1"]\n'
+            'forbidden_modules = ["myapp.r2"]\n\n'
+            '[[contracts]]\n'
+            'name = "RootOnly"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.r3"]\n'
+            'forbidden_modules = ["myapp.r4"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n\n'
+            '[[profiles.ci.contracts]]\n'
+            'name = "ProfileOnly"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.p1"]\n'
+            'forbidden_modules = ["myapp.p2"]\n\n'
+            '[[profiles.ci.contracts]]\n'
+            'name = "RootAndProfile"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.p3"]\n'
+            'forbidden_modules = ["myapp.p4"]\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path, profile="ci")
+        before_cfg = cfg.read_bytes()
+
+        # 1. Updating a contract defined only in the active profile fails
+        with pytest.raises(ConfigurationError, match="active profile 'ci'"):
+            proj.add_or_update_contract(
+                {
+                    "name": "ProfileOnly",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.p1"],
+                    "forbidden_modules": ["myapp.other"],
+                }
+            )
+        assert cfg.read_bytes() == before_cfg
+
+        # 2. Updating a contract defined in an included profile fails
+        with pytest.raises(ConfigurationError, match="active profile 'ci'"):
+            proj.add_or_update_contract(
+                {
+                    "name": "InheritedProfileRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.x"],
+                    "forbidden_modules": ["myapp.z"],
+                }
+            )
+        assert cfg.read_bytes() == before_cfg
+
+        # 3. Updating a root contract that is overridden by the active profile fails
+        with pytest.raises(ConfigurationError, match="active profile 'ci'"):
+            proj.add_or_update_contract(
+                {
+                    "name": "RootAndProfile",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.r1"],
+                    "forbidden_modules": ["myapp.other"],
+                }
+            )
+        assert cfg.read_bytes() == before_cfg
+
+        # 4. replace_name where old name collides with active profile fails
+        with pytest.raises(ConfigurationError, match="active profile 'ci'"):
+            proj.add_or_update_contract(
+                {
+                    "name": "RenamedRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.p1"],
+                    "forbidden_modules": ["myapp.p2"],
+                },
+                replace_name="ProfileOnly",
+            )
+        assert cfg.read_bytes() == before_cfg
+
+        # 5. replace_name where new name collides with active profile fails
+        with pytest.raises(ConfigurationError, match="active profile 'ci'"):
+            proj.add_or_update_contract(
+                {
+                    "name": "ProfileOnly",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.r3"],
+                    "forbidden_modules": ["myapp.r4"],
+                },
+                replace_name="RootOnly",
+            )
+        assert cfg.read_bytes() == before_cfg
+
+        # 6. Normal root update & overriding an included-only contract still succeeds
+        proj.add_or_update_contract(
+            {
+                "name": "IncludedOnly",
+                "type": "forbidden",
+                "source_modules": ["myapp.a"],
+                "forbidden_modules": ["myapp.c"],
+            }
+        )
+        updated_inc = next(c for c in proj.contracts if c["name"] == "IncludedOnly")
+        assert updated_inc["forbidden_modules"] == ["myapp.c"]
+        assert inc.read_text(encoding="utf-8") == inc_original
+
+        # 7. Grouped-dict profile contracts inherited via includes are also protected
+        proj_grouped = Project.open(tmp_path, profile="grouped_ci")
+        before_grouped_cfg = cfg.read_bytes()
+        with pytest.raises(ConfigurationError, match="active profile 'grouped_ci'"):
+            proj_grouped.add_or_update_contract(
+                {
+                    "name": "GroupedProfileRule",
+                    "type": "forbidden",
+                    "source_modules": ["myapp.g1"],
+                    "forbidden_modules": ["myapp.g3"],
+                }
+            )
+        assert cfg.read_bytes() == before_grouped_cfg
+
+    def test_delete_contract_noop_preserves_root_toml_bytes_and_comments(
+        self, tmp_path: Path
+    ) -> None:
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        inc = tmp_path / "base.toml"
+        inc.write_text(
+            'project_packages = ["myapp"]\n\n'
+            '[[contracts]]\n'
+            'name = "IncludedRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.a"]\n'
+            'forbidden_modules = ["myapp.b"]\n',
+            encoding="utf-8",
+        )
+
+        # Case A: buttress.toml with comments and no [[contracts]] key
+        cfg = tmp_path / "buttress.toml"
+        cfg_text = (
+            '# Preserve this top comment\n'
+            'source_roots = ["."]\n'
+            'includes = ["base.toml"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n'
+        )
+        cfg.write_text(cfg_text, encoding="utf-8")
+        before_cfg_bytes = cfg.read_bytes()
+
+        proj = Project.open(tmp_path, profile="ci")
+        assert proj.delete_contract("IncludedRule") is False
+        assert cfg.read_bytes() == before_cfg_bytes
+
+        # Case B: pyproject.toml with [tool.buttress] and grouped contract dict
+        cfg.unlink()
+        pyproj = tmp_path / "pyproject.toml"
+        pyproj_text = (
+            '[project]\n'
+            'name = "myapp"\n'
+            'version = "0.1.0"\n\n'
+            '# Keep this pyproject comment\n'
+            '[tool.buttress]\n'
+            'source_roots = ["."]\n'
+            'includes = ["base.toml"]\n\n'
+            '[tool.buttress.contracts.forbidden]\n'
+            'name = "RootGrouped"\n'
+            'source_modules = ["myapp.c"]\n'
+            'forbidden_modules = ["myapp.d"]\n'
+        )
+        pyproj.write_text(pyproj_text, encoding="utf-8")
+        before_pyproj_bytes = pyproj.read_bytes()
+
+        proj2 = Project.open(tmp_path, config=pyproj)
+        assert proj2.delete_contract("IncludedRule") is False
+        assert pyproj.read_bytes() == before_pyproj_bytes
 
 

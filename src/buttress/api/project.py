@@ -249,6 +249,27 @@ class Project:
             active, _, summary = self.check()
             return self._report_service.format_json(active, summary)
 
+    @staticmethod
+    def _normalize_contracts_raw(contracts_raw: Any) -> list[dict[str, Any]]:
+        """Normalize list or grouped-dict TOML contract declarations into a list of dicts."""
+        if isinstance(contracts_raw, dict):
+            contracts_list: list[dict[str, Any]] = []
+            for c_type, entries in contracts_raw.items():
+                if isinstance(entries, list):
+                    for entry in entries:
+                        if isinstance(entry, dict):
+                            item = dict(entry)
+                            item.setdefault("type", c_type)
+                            contracts_list.append(item)
+                elif isinstance(entries, dict):
+                    item = dict(entries)
+                    item.setdefault("type", c_type)
+                    contracts_list.append(item)
+            return contracts_list
+        if isinstance(contracts_raw, list):
+            return [c for c in contracts_raw if isinstance(c, dict)]
+        return []
+
     def add_or_update_contract(
         self,
         contract: dict[str, Any],
@@ -291,6 +312,26 @@ class Project:
         except (TypeError, ValueError) as exc:
             raise ConfigurationError(f"Invalid contract configuration '{contract_name}': {exc}") from exc
 
+        if self._profile and cfg_file.is_file():
+            from buttress.configuration.loader import _load_merged_toml_dict
+
+            merged_data = _load_merged_toml_dict(cfg_file.resolve(), set())
+            profiles = merged_data.get("profiles", {})
+            profile_override = profiles.get(self._profile) if isinstance(profiles, dict) else None
+            if isinstance(profile_override, dict):
+                profile_contracts = self._normalize_contracts_raw(profile_override.get("contracts", []))
+                profile_contract_names = {
+                    c["name"] for c in profile_contracts if isinstance(c.get("name"), str)
+                }
+                if contract_name in profile_contract_names or old_key in profile_contract_names:
+                    colliding = old_key if old_key in profile_contract_names else contract_name
+                    raise ConfigurationError(
+                        f"Contract '{colliding}' is defined or overridden by active profile "
+                        f"'{self._profile}' and cannot be modified through root-only contract CRUD. "
+                        f"Edit [profiles.{self._profile}] in the profile configuration instead.",
+                        resource=str(cfg_file),
+                    )
+
         if not cfg_file.is_file():
             cfg_file.parent.mkdir(parents=True, exist_ok=True)
             cfg_file.write_text("", encoding="utf-8")
@@ -299,27 +340,11 @@ class Project:
             is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
             target_dict = raw["tool"]["buttress"] if is_pyproject else raw
             contracts_raw = target_dict.setdefault("contracts", [])
-            if isinstance(contracts_raw, dict):
-                contracts_list = []
-                for c_type, entries in contracts_raw.items():
-                    if isinstance(entries, list):
-                        for entry in entries:
-                            if isinstance(entry, dict):
-                                item = dict(entry)
-                                item.setdefault("type", c_type)
-                                contracts_list.append(item)
-                    elif isinstance(entries, dict):
-                        item = dict(entries)
-                        item.setdefault("type", c_type)
-                        contracts_list.append(item)
-            elif isinstance(contracts_raw, list):
-                contracts_list = contracts_raw
-            else:
-                contracts_list = []
+            contracts_list = self._normalize_contracts_raw(contracts_raw)
 
             new_list = [
                 c for c in contracts_list
-                if isinstance(c, dict) and c.get("name") not in (contract_name, old_key)
+                if c.get("name") not in (contract_name, old_key)
             ]
             new_list.append(dict(contract))
             target_dict["contracts"] = new_list
@@ -347,31 +372,15 @@ class Project:
             is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
             target_dict = raw["tool"]["buttress"] if is_pyproject else raw
             contracts_raw = target_dict.get("contracts", [])
-            if isinstance(contracts_raw, dict):
-                contracts_list = []
-                for c_type, entries in contracts_raw.items():
-                    if isinstance(entries, list):
-                        for entry in entries:
-                            if isinstance(entry, dict):
-                                item = dict(entry)
-                                item.setdefault("type", c_type)
-                                contracts_list.append(item)
-                    elif isinstance(entries, dict):
-                        item = dict(entries)
-                        item.setdefault("type", c_type)
-                        contracts_list.append(item)
-            elif isinstance(contracts_raw, list):
-                contracts_list = contracts_raw
-            else:
-                contracts_list = []
+            contracts_list = self._normalize_contracts_raw(contracts_raw)
 
             initial_len = len(contracts_list)
-            new_list = [c for c in contracts_list if isinstance(c, dict) and c.get("name") != contract_name]
+            new_list = [c for c in contracts_list if c.get("name") != contract_name]
             if len(new_list) < initial_len:
                 found[0] = True
-            target_dict["contracts"] = new_list
+                target_dict["contracts"] = new_list
 
-        update_toml_transaction(cfg_file, _modify)
+        update_toml_transaction(cfg_file, _modify, skip_if_unchanged=True)
         reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
         reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
             reload_ctx,
