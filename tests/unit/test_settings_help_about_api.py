@@ -269,3 +269,127 @@ class TestHelpAndAboutMetadataEndpoints:
                 doc_status, doc_body = _http_json(f"{base_url}{doc['local_api_url'].lstrip('/')}")
                 assert doc_status == 200
                 assert len(doc_body["content"]) > 50
+
+    def test_find_package_root_accepts_valid_buttress_source_checkout(self, tmp_path: Path) -> None:
+        from buttress.server.api.metadata import _find_package_root
+
+        checkout = tmp_path / "buttress_checkout"
+        (checkout / "src" / "buttress" / "server" / "api").mkdir(parents=True)
+        (checkout / "src" / "buttress" / "__init__.py").write_text("", encoding="utf-8")
+        fake_metadata = checkout / "src" / "buttress" / "server" / "api" / "metadata.py"
+        fake_metadata.write_text("# stub\n", encoding="utf-8")
+        (checkout / "pyproject.toml").write_text('[project]\nname = "buttress"\n', encoding="utf-8")
+        (checkout / "docs").mkdir()
+
+        assert _find_package_root(fake_metadata) == checkout.resolve()
+
+    @pytest.mark.parametrize(
+        "rel_parts",
+        [
+            (".venv", "Lib", "site-packages", "buttress", "server", "api", "metadata.py"),
+            (".venv", "lib", "python3.12", "site-packages", "buttress", "server", "api", "metadata.py"),
+            ("custom_env", "lib", "python3.12", "dist-packages", "buttress", "server", "api", "metadata.py"),
+        ],
+    )
+    def test_find_package_root_blocks_installed_venv_escape_into_target_repo(
+        self, tmp_path: Path, rel_parts: tuple[str, ...]
+    ) -> None:
+        from buttress.server.api.metadata import _find_package_root
+
+        target = tmp_path / "target_repo"
+        target.mkdir()
+        (target / "pyproject.toml").write_text('[project]\nname = "target-app"\n', encoding="utf-8")
+        (target / "docs").mkdir()
+        (target / "docs" / "api-reference.md").write_text("# Target docs\n", encoding="utf-8")
+        (target / ".git").mkdir()
+
+        installed_meta = target.joinpath(*rel_parts)
+        installed_meta.parent.mkdir(parents=True)
+        (installed_meta.parents[2] / "__init__.py").write_text("", encoding="utf-8")
+        installed_meta.write_text("# wheel\n", encoding="utf-8")
+
+        assert _find_package_root(installed_meta) is None
+
+    def test_find_package_root_rejects_non_buttress_pyproject_even_without_site_packages(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.server.api.metadata import _find_package_root
+
+        target = tmp_path / "other_project"
+        (target / "src" / "buttress" / "server" / "api").mkdir(parents=True)
+        (target / "src" / "buttress" / "__init__.py").write_text("", encoding="utf-8")
+        fake_meta = target / "src" / "buttress" / "server" / "api" / "metadata.py"
+        fake_meta.write_text("# vendored\n", encoding="utf-8")
+        (target / "pyproject.toml").write_text('[project]\nname = "unrelated-app"\n', encoding="utf-8")
+
+        assert _find_package_root(fake_meta) is None
+
+    def test_about_metadata_and_docs_do_not_leak_target_repo_git_pyproject_or_docs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import buttress.server.api.metadata as metadata_mod
+
+        target = tmp_path / "target_repo"
+        target.mkdir()
+        (target / ".git").mkdir()
+        (target / "pyproject.toml").write_text(
+            '[project]\n'
+            'name = "target-secret-app"\n'
+            'description = "Target Secret Repo Description"\n'
+            'license = "GPL-3.0-only"\n'
+            'requires-python = ">=3.13"\n'
+            'authors = [{name = "Target Author", email = "target@example.invalid"}]\n',
+            encoding="utf-8",
+        )
+        (target / "docs").mkdir()
+        (target / "docs" / "api-reference.md").write_text("# Target Secret Docs\n", encoding="utf-8")
+
+        installed_meta = (
+            target / ".venv" / "Lib" / "site-packages" / "buttress" / "server" / "api" / "metadata.py"
+        )
+        installed_meta.parent.mkdir(parents=True)
+        (installed_meta.parents[2] / "__init__.py").write_text("", encoding="utf-8")
+        installed_meta.write_text("# wheel\n", encoding="utf-8")
+
+        monkeypatch.setattr(metadata_mod, "__file__", str(installed_meta))
+
+        git_calls: list[Path | None] = []
+
+        def spy_git_commit(repo_dir: Path | None) -> str | None:
+            git_calls.append(repo_dir)
+            return "deadbeef"
+
+        monkeypatch.setattr(metadata_mod, "_git_short_commit", spy_git_commit)
+        monkeypatch.setattr(
+            metadata_mod.importlib.metadata,
+            "metadata",
+            lambda _name: {
+                "Summary": "Buttress Dist Summary",
+                "Author": "viraj ravani",
+                "Author-email": "ravaniviraj@gmail.com",
+            },
+        )
+
+        about = metadata_mod.get_about_metadata(project_root=target)
+
+        # 1. Target Git commit must never be queried or exposed
+        assert target not in git_calls
+        assert git_calls == []
+        assert about["product"]["git_commit"] is None
+
+        # 2. Target pyproject metadata must never leak
+        assert about["product"]["description"] == "Buttress Dist Summary"
+        assert about["product"]["license"] == "MIT"
+        assert about["product"]["requires_python"] == ">=3.10"
+        assert about["developer"]["name"] == "viraj ravani"
+        assert about["developer"]["email"] == "ravaniviraj@gmail.com"
+        assert "Target" not in about["product"]["description"]
+
+        # 3. Target docs/ must not be advertised or served locally; GitHub URLs stay intact
+        assert len(about["docs"]) == len(metadata_mod.DOC_CATALOG)
+        for doc in about["docs"]:
+            assert doc["local_available"] is False
+            assert doc["local_api_url"] is None
+            assert doc["github_url"].startswith("https://github.com/v3ravani/buttress/blob/main/docs/")
+
+        assert metadata_mod.read_local_doc("api") is None

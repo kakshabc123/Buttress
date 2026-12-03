@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -269,11 +270,46 @@ def get_cli_reference() -> dict[str, Any]:
     }
 
 
-def _find_package_root() -> Optional[Path]:
-    """Return workspace/package root containing pyproject.toml and docs/ when present."""
-    here = Path(__file__).resolve()
+def _is_buttress_checkout_root(candidate: Path, module_file: Path) -> bool:
+    """Verify that ``candidate`` is a Buttress source checkout owning ``module_file``."""
+    pyproject = candidate / "pyproject.toml"
+    if not pyproject.is_file():
+        return False
+
+    package_dirs = [candidate / "src" / "buttress", candidate / "buttress"]
+    owns_module = False
+    for pkg_dir in package_dirs:
+        if (pkg_dir / "__init__.py").is_file():
+            try:
+                module_file.relative_to(pkg_dir.resolve())
+                owns_module = True
+                break
+            except ValueError:
+                continue
+    if not owns_module:
+        return False
+
+    try:
+        raw = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+
+    project_meta = raw.get("project")
+    if not isinstance(project_meta, dict):
+        return False
+    name = project_meta.get("name")
+    if not isinstance(name, str):
+        return False
+    return re.sub(r"[-_.]+", "-", name).lower() == "buttress"
+
+
+def _find_package_root(module_file: Optional[Path] = None) -> Optional[Path]:
+    """Return the verified Buttress source checkout root, or None for installed wheels."""
+    here = (module_file or Path(__file__)).resolve()
+    if any(part.lower() in {"site-packages", "dist-packages"} for part in here.parts):
+        return None
     for parent in here.parents:
-        if (parent / "pyproject.toml").is_file():
+        if _is_buttress_checkout_root(parent, here):
             return parent
     return None
 
@@ -358,7 +394,7 @@ def get_about_metadata(project_root: Optional[Path] = None) -> dict[str, Any]:
             "description": description,
             "license": license_name,
             "requires_python": requires_python,
-            "git_commit": _git_short_commit(pkg_root or project_root),
+            "git_commit": _git_short_commit(pkg_root) if pkg_root else None,
             "repository_url": REPO_URL,
         },
         "developer": {
