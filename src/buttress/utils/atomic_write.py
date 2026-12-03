@@ -7,6 +7,7 @@ Windows file-sharing collisions.
 
 from __future__ import annotations
 
+import copy
 import os
 import stat
 import sys
@@ -217,6 +218,7 @@ def update_toml_transaction(
     modifier: Callable[[dict[str, Any]], None],
     *,
     timeout: float = 15.0,
+    skip_if_unchanged: bool = False,
 ) -> dict[str, Any]:
     """Execute a read-modify-write operation under both in-process and inter-process locks.
 
@@ -240,7 +242,10 @@ def update_toml_transaction(
                 raw_data = {}
 
             # 2. Apply modifications in place
+            before_data = copy.deepcopy(raw_data) if skip_if_unchanged else None
             modifier(raw_data)
+            if skip_if_unchanged and raw_data == before_data:
+                return raw_data
 
             # 3. Atomically persist with verification
             atomic_write_toml(target, raw_data)

@@ -47,6 +47,8 @@ plan = project.evaluate_remediations(scope="project", include_stale_suppressions
 sarif_json = project.export_report(format="sarif")
 ```
 
+> **Configuration Mutations & Precedence:** `Project.update_settings()`, `Project.add_or_update_contract()`, and `Project.delete_contract()` persist changes only to the root configuration file (`buttress.toml` or `[tool.buttress]`) while validating and reloading the effective configuration across `includes`, the active `profile`, and environment overrides. `Project.add_or_update_contract()` raises `ConfigurationError` before any disk write if the contract name (or `replace_name`) collides with a contract defined or overridden by the active `profile` (edit `[profiles.<name>]` directly instead). `Project.delete_contract()` returns `True` only when a contract entry is removed from the root configuration file; contracts defined solely in included files or `[profiles.<name>]` overlays return `False` without rewriting the root file.
+
 ### Functional Helpers Summary
 
 | Function | Primary Arguments | Returns |
@@ -87,7 +89,7 @@ The local server enforces loopback `Host` validation, loopback `Origin` CSRF val
 | `GET /api/v1/contracts/{contract_name}` | Path: `contract_name` | Fetch one contract by exact name (`404` if absent) |
 | `POST /api/v1/contracts` | JSON contract body | Create/update contract and persist cleanly to `buttress.toml` (`201`) |
 | `PUT /api/v1/contracts/{contract_name}` | JSON contract body | Update contract fields and validate schema/severity (`200` / `400`) |
-| `DELETE /api/v1/contracts/{contract_name}` | Path: `contract_name` | Remove contract (`200` or `404`) |
+| `DELETE /api/v1/contracts/{contract_name}` | Path: `contract_name` | Remove root-defined contract (`200` or `404`; contracts defined only in `includes` or active profiles are not deleted) |
 | `POST /api/v1/check` | Optional `{ "apply_baseline": bool }` | Evaluate contracts and return `passed`, `active_count`, `suppressed_count`, `violations` |
 | `GET /api/v1/violations/{finding_id}` | Path: `finding_id` | Diagnostic view (`rule_name`, `severity`, `importer`, `imported`, `import_chain`, `message`, `location`) |
 
@@ -111,7 +113,7 @@ The local server enforces loopback `Host` validation, loopback `Origin` CSRF val
 | `GET /api/v1/test-impact` | None | List modified files, impacted modules, and targeted pytest file paths |
 | `GET /api/v1/reports/export` | `?format=json|sarif|dot|mermaid|plain` | Return rendered compliance artifact with download-ready MIME type |
 | `GET /api/v1/settings` | None | Editable schema, current values, active `env_overrides`, and readonly runtime info |
-| `PUT /api/v1/settings` | JSON `{ ...settings... }` | Validate editable keys and persist comment-preserving TOML updates |
+| `PUT /api/v1/settings` | JSON `{ ...settings... }` | Validate editable keys against effective config (`includes`, active `profile`, env overrides) and persist comment-preserving TOML updates |
 | `GET /api/v1/help/cli` | None | Live introspected Click CLI commands, flags, examples, and troubleshooting catalog |
 | `GET /api/v1/about` | None | Verified package metadata (`version`, `license`, `git_commit`, developer links, GitHub docs URLs) |
 | `GET /api/v1/docs/{doc_id}` | Path: `doc_id` | Read cataloged repository documentation markdown content (`DOC_CATALOG` allowlist) |
