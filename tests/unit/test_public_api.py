@@ -17,6 +17,7 @@ from buttress.api import (
     synchronize_dependencies,
 )
 from buttress.contracts.forbidden import ForbiddenContract
+from buttress.domain.exceptions import ConfigurationError, ConflictingConfigurationError
 
 
 @pytest.fixture
@@ -243,5 +244,213 @@ forbidden_modules = ["b"]
 
         proj.sync(dry_run=False)
         assert proj.config.treat_warnings_as_errors is True
+
+    def test_update_settings_resolves_includes_and_rejects_invalid_effective_config(
+        self, tmp_path: Path
+    ) -> None:
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        inc = tmp_path / "base.toml"
+        inc.write_text(
+            'project_packages = ["myapp"]\n'
+            'treat_warnings_as_errors = true\n\n'
+            '[[contracts]]\n'
+            'name = "IncludedForbidden"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.a"]\n'
+            'forbidden_modules = ["myapp.b"]\n',
+            encoding="utf-8",
+        )
+
+        cfg = tmp_path / "buttress.toml"
+        original_cfg = (
+            'source_roots = ["."]\n'
+            'includes = ["base.toml"]\n'
+        )
+        cfg.write_text(original_cfg, encoding="utf-8")
+
+        proj = Project.open(tmp_path)
+        assert proj.config.treat_warnings_as_errors is True
+        assert [c["name"] for c in proj.contracts] == ["IncludedForbidden"]
+
+        # Valid update preserves included settings and contracts
+        proj.update_settings({"strict": False})
+        assert proj.config.strict is False
+        assert proj.config.treat_warnings_as_errors is True
+        assert [c["name"] for c in proj.contracts] == ["IncludedForbidden"]
+
+        # Removing includes or pointing to a conflicting include fails validation and leaves disk untouched
+        before_bad = cfg.read_text(encoding="utf-8")
+        bad_inc = tmp_path / "bad.toml"
+        bad_inc.write_text(
+            '[[modules]]\n'
+            'path = "myapp.a"\n'
+            'depends_on = ["myapp.b"]\n'
+            'cannot_depend_on = ["myapp.b"]\n',
+            encoding="utf-8",
+        )
+        with pytest.raises(ConflictingConfigurationError, match="conflicting declarations"):
+            proj.update_settings({"includes": ["base.toml", "bad.toml"]})
+        assert cfg.read_text(encoding="utf-8") == before_bad
+
+    def test_update_settings_resolves_active_profile_with_includes(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        inc = tmp_path / "base.toml"
+        inc.write_text(
+            'project_packages = ["myapp"]\n'
+            'treat_warnings_as_errors = false\n\n'
+            '[[contracts]]\n'
+            'name = "BaseRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.a"]\n'
+            'forbidden_modules = ["myapp.b"]\n',
+            encoding="utf-8",
+        )
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["."]\n'
+            'includes = ["base.toml"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n'
+            'baseline_file = "ci.baseline.json"\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path, profile="ci")
+        assert proj.config.treat_warnings_as_errors is True
+        assert proj.config.baseline_file == "ci.baseline.json"
+
+        proj.update_settings({"strict": False})
+        assert proj.config.strict is False
+        assert proj.config.treat_warnings_as_errors is True
+        assert proj.config.baseline_file == "ci.baseline.json"
+        assert [c["name"] for c in proj.contracts] == ["BaseRule"]
+
+        # Profile-level invalid semantic state is caught before persisting
+        bad_inc = tmp_path / "dup.toml"
+        bad_inc.write_text(
+            '[[contracts]]\n'
+            'name = "ProfileRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.a"]\n'
+            'forbidden_modules = ["myapp.b"]\n',
+            encoding="utf-8",
+        )
+        cfg_with_profile_contract = tmp_path / "buttress.toml"
+        cfg_with_profile_contract.write_text(
+            'source_roots = ["."]\n'
+            'includes = ["base.toml"]\n\n'
+            '[profiles.ci]\n'
+            'treat_warnings_as_errors = true\n\n'
+            '[[profiles.ci.contracts]]\n'
+            'name = "ProfileRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.c"]\n'
+            'forbidden_modules = ["myapp.d"]\n',
+            encoding="utf-8",
+        )
+        proj_profile = Project.open(tmp_path, profile="ci")
+        before_text = cfg_with_profile_contract.read_text(encoding="utf-8")
+        # Updating includes to an invalid path fails cleanly without writing
+        with pytest.raises(ConfigurationError):
+            proj_profile.update_settings({"includes": ["missing.toml"]})
+        assert cfg_with_profile_contract.read_text(encoding="utf-8") == before_text
+
+    def test_contract_crud_preserves_includes_and_profiles_and_matches_fresh_open(
+        self, tmp_path: Path
+    ) -> None:
+        pkg = tmp_path / "myapp"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+
+        inc = tmp_path / "included.toml"
+        inc_original = (
+            'project_packages = ["myapp"]\n\n'
+            '[[contracts]]\n'
+            'name = "IncludedRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.api"]\n'
+            'forbidden_modules = ["myapp.db"]\n'
+        )
+        inc.write_text(inc_original, encoding="utf-8")
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["."]\n'
+            'includes = ["included.toml"]\n\n'
+            '[[contracts]]\n'
+            'name = "RootRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.cli"]\n'
+            'forbidden_modules = ["myapp.internal"]\n\n'
+            '[profiles.strict_ci]\n'
+            'treat_warnings_as_errors = true\n\n'
+            '[[profiles.strict_ci.contracts]]\n'
+            'name = "ProfileRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["myapp.web"]\n'
+            'forbidden_modules = ["myapp.infra"]\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path, profile="strict_ci")
+        assert {c["name"] for c in proj.contracts} == {"IncludedRule", "RootRule", "ProfileRule"}
+
+        # 1. Adding a new root contract preserves included and profile contracts
+        proj.add_or_update_contract(
+            {
+                "name": "AddedRootRule",
+                "type": "forbidden",
+                "source_modules": ["myapp.jobs"],
+                "forbidden_modules": ["myapp.ui"],
+            }
+        )
+        assert {c["name"] for c in proj.contracts} == {
+            "IncludedRule",
+            "RootRule",
+            "ProfileRule",
+            "AddedRootRule",
+        }
+        assert proj.contracts == Project.open(tmp_path, profile="strict_ci").contracts
+        # 2. Updating an inherited contract in root overrides it in effective config
+        proj.add_or_update_contract(
+            {
+                "name": "IncludedRule",
+                "type": "forbidden",
+                "source_modules": ["myapp.api"],
+                "forbidden_modules": ["myapp.legacy"],
+            }
+        )
+        effective_inc = next(c for c in proj.contracts if c["name"] == "IncludedRule")
+        assert effective_inc["forbidden_modules"] == ["myapp.legacy"]
+        assert proj.contracts == Project.open(tmp_path, profile="strict_ci").contracts
+        # 3. Deleting a root-defined contract removes it while preserving included & profile contracts
+        assert proj.delete_contract("RootRule") is True
+        assert {c["name"] for c in proj.contracts} == {
+            "IncludedRule",
+            "ProfileRule",
+            "AddedRootRule",
+        }
+        assert proj.contracts == Project.open(tmp_path, profile="strict_ci").contracts
+        # 4. Deleting the root override of IncludedRule restores the included contract;
+        #    a subsequent delete of IncludedRule returns False and leaves included.toml untouched
+        assert proj.delete_contract("IncludedRule") is True
+        restored_inc = next(c for c in proj.contracts if c["name"] == "IncludedRule")
+        assert restored_inc["forbidden_modules"] == ["myapp.db"]
+
+        assert proj.delete_contract("IncludedRule") is False
+        assert any(c["name"] == "IncludedRule" for c in proj.contracts)
+        assert inc.read_text(encoding="utf-8") == inc_original
+
+        # 5. Deleting a contract defined only in the active profile returns False and keeps it
+        assert proj.delete_contract("ProfileRule") is False
+        assert any(c["name"] == "ProfileRule" for c in proj.contracts)
+        assert proj.contracts == Project.open(tmp_path, profile="strict_ci").contracts
 
 

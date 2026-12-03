@@ -324,11 +324,14 @@ class Project:
             new_list.append(dict(contract))
             target_dict["contracts"] = new_list
 
-        updated = update_toml_transaction(cfg_file, _modify)
-        is_pyproject = "tool" in updated and isinstance(updated.get("tool"), dict) and "buttress" in updated["tool"]
-        target_dict = updated["tool"]["buttress"] if is_pyproject else updated
-        self.config.contracts = list(target_dict.get("contracts", []))
-        self.config_path = cfg_file
+        update_toml_transaction(cfg_file, _modify)
+        reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
+        reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
+            reload_ctx,
+            profile=self._profile,
+        )
+        self.config = reloaded_cfg
+        self.config_path = resolved_cfg_path
 
     def delete_contract(self, contract_name: str) -> bool:
         """Remove a contract by name atomically across processes without lost updates."""
@@ -368,10 +371,14 @@ class Project:
                 found[0] = True
             target_dict["contracts"] = new_list
 
-        updated = update_toml_transaction(cfg_file, _modify)
-        is_pyproject = "tool" in updated and isinstance(updated.get("tool"), dict) and "buttress" in updated["tool"]
-        target_dict = updated["tool"]["buttress"] if is_pyproject else updated
-        self.config.contracts = list(target_dict.get("contracts", []))
+        update_toml_transaction(cfg_file, _modify)
+        reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
+        reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
+            reload_ctx,
+            profile=self._profile,
+        )
+        self.config = reloaded_cfg
+        self.config_path = resolved_cfg_path
         return found[0]
 
     def save_contracts(self, contracts: list[dict[str, Any]]) -> None:
@@ -762,11 +769,7 @@ class Project:
 
     def update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
         """Validate and persist editable Buttress configuration settings cleanly to TOML."""
-        from buttress.configuration.loader import (
-            apply_env_overrides,
-            extract_buttress_section,
-            load_raw_toml,
-        )
+        from buttress.configuration.loader import load_config
         from buttress.configuration.validator import validate_configuration_semantics
         from buttress.configuration.writer import (
             atomic_update_toml_preserving_comments,
@@ -858,17 +861,12 @@ class Project:
                 is_pyproject=is_pyproject,
             )
             parsed_toml = cast(dict[str, Any], tomllib.loads(patched_text) if patched_text.strip() else {})
-            section_dict = extract_buttress_section(parsed_toml, cfg_file) if (is_pyproject and parsed_toml) else parsed_toml
-            # Simulate includes/profiles resolution cleanly
-            merged_sim = dict(section_dict)
-            if "includes" in normalized and cfg_file.parent.is_dir():
-                for inc_str in normalized["includes"]:
-                    inc_p = (cfg_file.parent / inc_str).resolve()
-                    if inc_p.resolve() == cfg_file.resolve():
-                        raise ConfigurationError(f"Configuration file cannot include itself: '{inc_str}'.")
-                    load_raw_toml(inc_p)
-            merged_sim = apply_env_overrides(merged_sim)
-            candidate_cfg = ButtressConfig(**merged_sim)
+            candidate_cfg = load_config(
+                cfg_file,
+                profile=self._profile,
+                raw_override=parsed_toml,
+                validate_semantics=False,
+            )
 
             test_registry = ContractRegistry(discover_entrypoints=True)
             if candidate_cfg.plugins:

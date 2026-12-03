@@ -6,7 +6,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -18,6 +18,9 @@ from pydantic import ValidationError
 from buttress.configuration.models import ButtressConfig
 from buttress.configuration.validator import validate_configuration_semantics
 from buttress.domain.exceptions import ConfigurationError
+
+if TYPE_CHECKING:
+    from buttress.contracts.registry import ContractRegistry
 
 
 def load_raw_toml(file_path: Path) -> dict[str, Any]:
@@ -131,6 +134,8 @@ def apply_env_overrides(config_dict: dict[str, Any]) -> dict[str, Any]:
 def _load_merged_toml_dict(
     file_path: Path,
     visited: set[Path],
+    *,
+    raw_override: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Recursively load and merge included TOML configuration dictionaries."""
     canonical_path = file_path.resolve()
@@ -141,7 +146,7 @@ def _load_merged_toml_dict(
         )
     next_visited = visited | {canonical_path}
 
-    raw_data = load_raw_toml(canonical_path)
+    raw_data = raw_override if raw_override is not None else load_raw_toml(canonical_path)
     buttress_dict = extract_buttress_section(raw_data, canonical_path)
 
     merged_data: dict[str, Any] = {}
@@ -176,11 +181,14 @@ def load_config(
     *,
     profile: Optional[str] = None,
     visited_files: Optional[set[Path]] = None,
+    raw_override: Optional[dict[str, Any]] = None,
+    registry: Optional[ContractRegistry] = None,
+    validate_semantics: bool = True,
 ) -> ButtressConfig:
     """Load, merge includes/profiles/env, validate, and return typed ButtressConfig."""
     visited = visited_files or set()
     canonical_path = file_path.resolve()
-    merged_data = _load_merged_toml_dict(canonical_path, visited)
+    merged_data = _load_merged_toml_dict(canonical_path, visited, raw_override=raw_override)
 
     # Apply profile if requested
     if profile:
@@ -225,7 +233,8 @@ def load_config(
         ) from exc
 
     # Run semantic validation (duplicate contract names, invalid layer structures, etc.)
-    validate_configuration_semantics(config, config_path=canonical_path)
+    if validate_semantics:
+        validate_configuration_semantics(config, config_path=canonical_path, registry=registry)
 
     return config
 
