@@ -2,6 +2,7 @@
 
 import threading
 from pathlib import Path
+from typing import Any, Callable
 
 import pytest
 
@@ -718,10 +719,10 @@ forbidden_modules = ["b"]
         assert {c["name"] for c in proj.contracts} == {"RaceRule", "SafeRootRule"}
 
     def test_add_or_update_contract_serializes_profile_collision_check_under_transaction_lock(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        import buttress.utils.atomic_write as atomic_write_module
         from buttress.configuration.loader import load_raw_toml
-        from buttress.utils.atomic_write import update_toml_transaction
 
         pkg = tmp_path / "myapp"
         pkg.mkdir()
@@ -737,16 +738,18 @@ forbidden_modules = ["b"]
         )
 
         proj = Project.open(tmp_path, profile="ci")
+        original_update_toml_transaction = atomic_write_module.update_toml_transaction
 
         lock_acquired = threading.Event()
         allow_commit = threading.Event()
-        caller_started = threading.Event()
+        caller_reached_tx = threading.Event()
         caller_done = threading.Event()
+        writer_errors: list[BaseException] = []
         caller_errors: list[BaseException] = []
 
-        def _contending_writer(raw: dict[str, object]) -> None:
+        def _contending_writer(raw: dict[str, Any]) -> None:
             lock_acquired.set()
-            assert allow_commit.wait(timeout=5.0)
+            assert allow_commit.wait(timeout=5.0), "Timed out waiting for permission to commit"
             profiles = raw.setdefault("profiles", {})
             assert isinstance(profiles, dict)
             ci = profiles.setdefault("ci", {})
@@ -761,10 +764,12 @@ forbidden_modules = ["b"]
             ]
 
         def _run_writer() -> None:
-            update_toml_transaction(cfg, _contending_writer)
+            try:
+                original_update_toml_transaction(cfg, _contending_writer)
+            except BaseException as exc:
+                writer_errors.append(exc)
 
         def _run_add_contract() -> None:
-            caller_started.set()
             try:
                 proj.add_or_update_contract(
                     {
@@ -779,24 +784,60 @@ forbidden_modules = ["b"]
             finally:
                 caller_done.set()
 
-        writer_thread = threading.Thread(target=_run_writer)
-        caller_thread = threading.Thread(target=_run_add_contract)
+        writer_thread = threading.Thread(target=_run_writer, name="contending-writer")
+        caller_thread = threading.Thread(target=_run_add_contract, name="contract-mutation")
 
-        writer_thread.start()
-        assert lock_acquired.wait(timeout=5.0)
+        def _wrapped_transaction(
+            config_path: Path,
+            modifier: Callable[[dict[str, Any]], None],
+            *,
+            timeout: float = 15.0,
+            skip_if_unchanged: bool = False,
+        ) -> dict[str, Any]:
+            if threading.current_thread() is caller_thread:
+                caller_reached_tx.set()
+            return original_update_toml_transaction(
+                config_path,
+                modifier,
+                timeout=timeout,
+                skip_if_unchanged=skip_if_unchanged,
+            )
 
-        caller_thread.start()
-        assert caller_started.wait(timeout=5.0)
-        # Release writer after caller has started; if collision check were unlocked,
-        # caller could have checked before writer committed. Holding the transaction lock
-        # forces caller to observe writer's committed profile contract.
-        allow_commit.set()
+        monkeypatch.setattr(atomic_write_module, "update_toml_transaction", _wrapped_transaction)
 
-        writer_thread.join(timeout=5.0)
-        caller_thread.join(timeout=5.0)
+        try:
+            writer_thread.start()
+            assert lock_acquired.wait(timeout=5.0), (
+                "Timed out waiting for competing writer to acquire transaction lock"
+            )
 
+            caller_thread.start()
+            assert caller_reached_tx.wait(timeout=5.0), (
+                "Timed out waiting for add_or_update_contract() to reach update_toml_transaction()"
+            )
+            assert not caller_done.is_set(), (
+                "add_or_update_contract() finished before acquiring the transaction lock"
+            )
+
+            # Release the competing writer only after add_or_update_contract() has reached
+            # update_toml_transaction(). An unlocked pre-check would already have passed
+            # before this point and missed ContendedRule.
+            allow_commit.set()
+
+            writer_thread.join(timeout=5.0)
+            caller_thread.join(timeout=5.0)
+            assert not writer_thread.is_alive(), "Competing writer thread did not terminate"
+            assert not caller_thread.is_alive(), "Contract mutation thread did not terminate"
+        finally:
+            allow_commit.set()
+            if writer_thread.is_alive():
+                writer_thread.join(timeout=5.0)
+            if caller_thread.is_alive():
+                caller_thread.join(timeout=5.0)
+
+        assert not writer_errors, f"Competing writer raised unexpected error: {writer_errors}"
         assert caller_done.is_set()
-        assert len(caller_errors) == 1
+        assert len(caller_errors) == 1, f"Expected ConfigurationError, got: {caller_errors}"
         assert isinstance(caller_errors[0], ConfigurationError)
         assert "active profile 'ci'" in str(caller_errors[0])
 
