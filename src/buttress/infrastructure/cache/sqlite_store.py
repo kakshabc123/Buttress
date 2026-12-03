@@ -8,7 +8,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Generator, Optional
+from typing import Any, Callable, Generator, Optional
 
 from buttress.domain.exceptions import CacheCorruptionError
 from buttress.infrastructure.cache.models import CachedFileAnalysis
@@ -23,7 +23,33 @@ class SqliteCacheStore:
         self.db_path = db_path
         self._initialized = False
         self._init_lock = threading.Lock()
+        self._session_lock = threading.RLock()
+        self._active_sessions = 0
+        self._corrupted = False
+        self._on_drained: Optional[Callable[[SqliteCacheStore], None]] = None
         self._local = threading.local()
+
+    @property
+    def has_active_sessions(self) -> bool:
+        """Return whether any thread currently holds an active outer session."""
+        with self._session_lock:
+            return self._active_sessions > 0
+
+    def mark_corrupted(self) -> None:
+        """Mark this store as corrupted so unwinding sessions roll back instead of committing."""
+        with self._session_lock:
+            self._corrupted = True
+
+    def set_on_drained(self, callback: Callable[[SqliteCacheStore], None]) -> None:
+        """Register a callback to run once all active sessions close, or run immediately if drained."""
+        run_now = False
+        with self._session_lock:
+            if self._active_sessions == 0:
+                run_now = True
+            else:
+                self._on_drained = callback
+        if run_now:
+            callback(self)
 
     @property
     def _session_conn(self) -> Optional[sqlite3.Connection]:
@@ -47,10 +73,13 @@ class SqliteCacheStore:
         if self._session_conn is not None:
             yield
             return
-        self.initialize()
-        conn = self._get_connection()
-        self._session_conn = conn
+        with self._session_lock:
+            self._active_sessions += 1
+        conn: Optional[sqlite3.Connection] = None
         try:
+            self.initialize()
+            conn = self._get_connection()
+            self._session_conn = conn
             # Batch-load cached file entries once per scan session to avoid N+1 SQLite round-trips
             preloaded: dict[tuple[str, str, str], CachedFileAnalysis] = {}
             cur = conn.execute(
@@ -77,15 +106,27 @@ class SqliteCacheStore:
 
             yield
             if conn.in_transaction:
-                conn.commit()
+                if self._corrupted:
+                    conn.rollback()
+                else:
+                    conn.commit()
         except Exception:
-            if conn.in_transaction:
+            if conn is not None and conn.in_transaction:
                 conn.rollback()
             raise
         finally:
             self._session_cache = None
             self._session_conn = None
-            conn.close()
+            if conn is not None:
+                conn.close()
+            drain_callback: Optional[Callable[[SqliteCacheStore], None]] = None
+            with self._session_lock:
+                self._active_sessions = max(0, self._active_sessions - 1)
+                if self._active_sessions == 0 and self._on_drained is not None:
+                    drain_callback = self._on_drained
+                    self._on_drained = None
+            if drain_callback is not None:
+                drain_callback(self)
 
     def _get_connection(self) -> sqlite3.Connection:
         """Create a connection with WAL mode and robust timeout settings."""
