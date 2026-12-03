@@ -6,6 +6,7 @@ Coordinates cache retrieval and storage during static analysis workflows.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Generator, Optional
@@ -24,26 +25,75 @@ class CacheManager:
         self.cache_dir = cache_dir
         self.enabled = enabled
         self.force_refresh = force_refresh
+        self._lock = threading.RLock()
         self._store: Optional[SqliteCacheStore] = None
+        self._recovery_pending_store: Optional[SqliteCacheStore] = None
 
     @property
     def store(self) -> SqliteCacheStore:
-        if self._store is None:
-            db_path = self.cache_dir / "metadata.sqlite3"
-            self._store = SqliteCacheStore(db_path)
-        return self._store
+        with self._lock:
+            if self._store is None:
+                db_path = self.cache_dir / "metadata.sqlite3"
+                self._store = SqliteCacheStore(db_path)
+            return self._store
+
+    def _is_recovery_pending(self) -> bool:
+        with self._lock:
+            return self._recovery_pending_store is not None
+
+    def _delete_cache_files(self) -> None:
+        """Delete the SQLite cache database and its WAL/SHM/journal sidecar files."""
+        db_path = self.cache_dir / "metadata.sqlite3"
+        targets = (
+            db_path,
+            db_path.with_name(f"{db_path.name}-wal"),
+            db_path.with_name(f"{db_path.name}-shm"),
+            db_path.with_name(f"{db_path.name}-journal"),
+        )
+        for target in targets:
+            try:
+                target.unlink(missing_ok=True)
+            except OSError as exc:
+                raise CacheError(
+                    f"Failed to remove corrupted cache file '{target}': {exc}",
+                    resource=str(target),
+                    remediation="Close any processes locking the cache database and run 'buttress cache clear'.",
+                ) from exc
+
+    def _finalize_pending_recovery(self, store: SqliteCacheStore) -> None:
+        """Clean up corrupted cache files once all active sessions on store have closed."""
+        with self._lock:
+            if self._recovery_pending_store is not store:
+                return
+            if store.has_active_sessions:
+                store.set_on_drained(self._finalize_pending_recovery)
+                return
+            self._delete_cache_files()
+            self._recovery_pending_store = None
+            if self._store is store:
+                self._store = None
 
     def _recover_corrupt_cache(self) -> None:
-        """Self-healing: unlink corrupted SQLite database and reset store."""
-        db_path = self.cache_dir / "metadata.sqlite3"
-        try:
-            if db_path.exists():
-                db_path.unlink(missing_ok=True)
-            for journal in self.cache_dir.glob("metadata.sqlite3*"):
-                journal.unlink(missing_ok=True)
-        except OSError:
-            pass
-        self._store = None
+        """Self-healing: defer or execute SQLite database cleanup after active sessions close."""
+        with self._lock:
+            store = self._store
+            if store is not None and store.has_active_sessions:
+                self._recovery_pending_store = store
+                store.mark_corrupted()
+                store.set_on_drained(self._finalize_pending_recovery)
+                return
+            self._delete_cache_files()
+            self._recovery_pending_store = None
+            self._store = None
+
+    def _acquire_session_store(self) -> Optional[tuple[SqliteCacheStore, bool]]:
+        """Atomically check pending recovery, select store, and reserve an active session."""
+        with self._lock:
+            if not self.enabled or self._recovery_pending_store is not None:
+                return None
+            store = self.store
+            reserved = store.reserve_session()
+            return store, reserved
 
     def get_cached_file(
         self,
@@ -54,18 +104,19 @@ class CacheManager:
         relative_path: Optional[Path] = None,
     ) -> Optional[CachedFileAnalysis]:
         """Query cache for previously extracted file AST metadata."""
-        if not self.enabled or self.force_refresh:
-            return None
-        try:
-            return self.store.get_file(
-                file_path.as_posix(),
-                content_hash,
-                source_module=source_module,
-                relative_path=relative_path.as_posix() if relative_path is not None else None,
-            )
-        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
-            self._recover_corrupt_cache()
-            return None
+        with self._lock:
+            if not self.enabled or self.force_refresh or self._recovery_pending_store is not None:
+                return None
+            try:
+                return self.store.get_file(
+                    file_path.as_posix(),
+                    content_hash,
+                    source_module=source_module,
+                    relative_path=relative_path.as_posix() if relative_path is not None else None,
+                )
+            except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+                self._recover_corrupt_cache()
+                return None
 
     def put_cached_file(
         self,
@@ -81,60 +132,70 @@ class CacheManager:
         relative_path: Optional[Path] = None,
     ) -> None:
         """Store extracted file metadata in SQLite cache."""
-        if not self.enabled:
-            return
-        try:
-            analysis = CachedFileAnalysis.from_analysis(
-                file_path=file_path,
-                content_hash=content_hash,
-                mtime=mtime,
-                size_bytes=size_bytes,
-                raw_imports=raw_imports,
-                suppressions=suppressions,
-                public_symbols=public_symbols,
-                source_module=source_module,
-                relative_path=relative_path,
-            )
-            self.store.put_file(analysis)
-        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
-            self._recover_corrupt_cache()
+        with self._lock:
+            if not self.enabled or self._recovery_pending_store is not None:
+                return
+            try:
+                analysis = CachedFileAnalysis.from_analysis(
+                    file_path=file_path,
+                    content_hash=content_hash,
+                    mtime=mtime,
+                    size_bytes=size_bytes,
+                    raw_imports=raw_imports,
+                    suppressions=suppressions,
+                    public_symbols=public_symbols,
+                    source_module=source_module,
+                    relative_path=relative_path,
+                )
+                self.store.put_file(analysis)
+            except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+                self._recover_corrupt_cache()
 
     def get_cached_graph(self, key: str) -> Optional[str]:
         """Retrieve serialized dependency graph JSON if valid."""
-        if not self.enabled or self.force_refresh:
-            return None
-        try:
-            return self.store.get_graph(key)
-        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
-            self._recover_corrupt_cache()
-            return None
+        with self._lock:
+            if not self.enabled or self.force_refresh or self._recovery_pending_store is not None:
+                return None
+            try:
+                return self.store.get_graph(key)
+            except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+                self._recover_corrupt_cache()
+                return None
 
     def put_cached_graph(self, key: str, graph_json: str, node_count: int, edge_count: int) -> None:
         """Cache serialized dependency graph JSON."""
-        if not self.enabled:
-            return
-        try:
-            self.store.put_graph(key, graph_json, node_count, edge_count)
-        except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
-            self._recover_corrupt_cache()
+        with self._lock:
+            if not self.enabled or self._recovery_pending_store is not None:
+                return
+            try:
+                self.store.put_graph(key, graph_json, node_count, edge_count)
+            except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+                self._recover_corrupt_cache()
 
     @contextmanager
     def session(self) -> Generator[None, None, None]:
         """Batch cache lookups and writes into a single SQLite session when enabled."""
-        if not self.enabled:
+        acquired = self._acquire_session_store()
+        if acquired is None:
             yield
             return
 
+        store, reserved = acquired
         stack = ExitStack()
         try:
-            stack.enter_context(self.store.session())
+            stack.enter_context(store.session(reserved=reserved))
         except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
             self._recover_corrupt_cache()
-            try:
-                stack.enter_context(self.store.session())
-            except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
-                # Allow scan to proceed uncached if SQLite session cannot initialize
+            retry_acquired = self._acquire_session_store()
+            if retry_acquired is None:
                 stack = ExitStack()
+            else:
+                retry_store, retry_reserved = retry_acquired
+                try:
+                    stack.enter_context(retry_store.session(reserved=retry_reserved))
+                except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
+                    # Allow scan to proceed uncached if SQLite session cannot initialize
+                    stack = ExitStack()
 
         with stack:
             try:
@@ -144,20 +205,34 @@ class CacheManager:
 
     def clear(self) -> None:
         """Purge all stored cache entries."""
-        if self.enabled:
+        with self._lock:
+            if not self.enabled or self._recovery_pending_store is not None:
+                return
             self.store.clear()
 
     def get_stats(self) -> dict[str, Any]:
         """Return cache volume metrics."""
-        if not self.enabled:
-            return {"enabled": False, "file_count": 0, "graph_snapshot_count": 0, "db_size_bytes": 0}
-        stats = self.store.get_stats()
-        stats["enabled"] = True
-        return stats
+        with self._lock:
+            if not self.enabled:
+                return {"enabled": False, "file_count": 0, "graph_snapshot_count": 0, "db_size_bytes": 0}
+            if self._recovery_pending_store is not None:
+                return {
+                    "enabled": True,
+                    "file_count": 0,
+                    "graph_snapshot_count": 0,
+                    "db_size_bytes": 0,
+                    "db_path": str(self.cache_dir / "metadata.sqlite3"),
+                }
+            stats = self.store.get_stats()
+            stats["enabled"] = True
+            return stats
 
     def verify(self) -> bool:
         """Verify cache integrity."""
-        if not self.enabled:
-            return True
-        return self.store.verify()
+        with self._lock:
+            if not self.enabled:
+                return True
+            if self._recovery_pending_store is not None:
+                return False
+            return self.store.verify()
 
