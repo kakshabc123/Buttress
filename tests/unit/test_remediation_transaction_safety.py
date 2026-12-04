@@ -1671,6 +1671,193 @@ def test_nested_locked_file_transaction_reuses_os_lock_and_releases_on_exception
     assert os_lock_acquisitions == 2
 
 
+def test_update_toml_transaction_nested_inside_locked_file_transaction_reuses_os_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #106: Nested update_toml_transaction() reuses held OS lock, tracks depth, and cleans up on error."""
+    import buttress.utils.atomic_write as aw_mod
+
+    cfg = tmp_path / "buttress.toml"
+    cfg.write_text("x = 1\n", encoding="utf-8")
+    canonical_key = aw_mod._canonical_lock_key(cfg)
+
+    os_lock_acquisitions = 0
+    fd_opens = 0
+    orig_interprocess_lock = aw_mod.interprocess_file_lock
+    orig_open_fd = aw_mod._open_and_register_lock_fd
+
+    def counting_interprocess_lock(lock_path: Path, timeout: float = 15.0, poll_interval: float = 0.02):
+        nonlocal os_lock_acquisitions
+        os_lock_acquisitions += 1
+        return orig_interprocess_lock(lock_path, timeout=timeout, poll_interval=poll_interval)
+
+    def counting_open_fd(lock_file: Path, flags: int) -> int:
+        nonlocal fd_opens
+        fd_opens += 1
+        return orig_open_fd(lock_file, flags)
+
+    monkeypatch.setattr(aw_mod, "interprocess_file_lock", counting_interprocess_lock)
+    monkeypatch.setattr(aw_mod, "_open_and_register_lock_fd", counting_open_fd)
+
+    # 1. Normal standalone update_toml_transaction() still works
+    res = aw_mod.update_toml_transaction(cfg, lambda d: d.update({"y": 2}), timeout=1.0)
+    assert res == {"x": 1, "y": 2}
+    assert os_lock_acquisitions == 1
+    assert fd_opens == 1
+    assert canonical_key not in aw_mod._get_thread_held_locks()
+
+    # 2-4. Multi-level nesting (locked_file_transaction -> locked_file_transaction -> update_toml_transaction -> nested update_toml_transaction)
+    observed_depths: list[int] = []
+    alias_cfg = cfg.parent / "." / cfg.name
+
+    with aw_mod.locked_file_transaction(cfg, timeout=1.0):
+        observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
+        with aw_mod.locked_file_transaction(alias_cfg, timeout=1.0):
+            observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
+
+            def _outer_mod(data: dict[str, Any]) -> None:
+                observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
+
+                def _inner_mod(inner_data: dict[str, Any]) -> None:
+                    observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
+                    inner_data["nested"] = True
+
+                aw_mod.update_toml_transaction(alias_cfg, _inner_mod, timeout=0.5)
+                observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
+                data["nested"] = True
+                data["z"] = 3
+
+            aw_mod.update_toml_transaction(alias_cfg, _outer_mod, timeout=0.5)
+            observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
+        observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
+
+    assert observed_depths == [1, 2, 3, 4, 3, 2, 1]
+    assert canonical_key not in aw_mod._get_thread_held_locks()
+    # Only 1 additional OS lock acquisition and fd open for the entire 4-level nested block
+    assert os_lock_acquisitions == 2
+    assert fd_opens == 2
+    disk_text = cfg.read_text(encoding="utf-8")
+    assert "nested = true" in disk_text
+    assert "z = 3" in disk_text
+
+    # 5-6. Modifier raising an exception restores depth and allows subsequent transactions
+    with pytest.raises(RuntimeError, match="modifier boom"):
+        with aw_mod.locked_file_transaction(cfg, timeout=1.0):
+            assert aw_mod._get_thread_held_locks()[canonical_key] == 1
+
+            def _failing_mod(_data: dict[str, Any]) -> None:
+                assert aw_mod._get_thread_held_locks()[canonical_key] == 2
+                raise RuntimeError("modifier boom")
+
+            aw_mod.update_toml_transaction(cfg, _failing_mod, timeout=0.5)
+
+    assert canonical_key not in aw_mod._get_thread_held_locks()
+    assert os_lock_acquisitions == 3
+    after_err = aw_mod.update_toml_transaction(cfg, lambda d: d.update({"recovered": True}), timeout=1.0)
+    assert after_err["recovered"] is True
+    assert canonical_key not in aw_mod._get_thread_held_locks()
+    assert os_lock_acquisitions == 4
+
+
+def test_update_toml_transaction_competing_thread_waits_and_respects_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #106: Competing thread waits for held transaction lock and respects timeout."""
+    import buttress.utils.atomic_write as aw_mod
+
+    cfg = tmp_path / "buttress.toml"
+    cfg.write_text("x = 1\n", encoding="utf-8")
+
+    competing_at_lock = threading.Event()
+    competing_entered = threading.Event()
+    orig_get_path_lock = aw_mod._get_path_lock
+
+    def instrumented_get_path_lock(path: Path) -> threading.RLock:
+        if threading.current_thread().name == "toml-competing-worker":
+            competing_at_lock.set()
+        return orig_get_path_lock(path)
+
+    monkeypatch.setattr(aw_mod, "_get_path_lock", instrumented_get_path_lock)
+
+    def _competing_worker() -> None:
+        aw_mod.update_toml_transaction(cfg, lambda d: d.update({"from_thread": True}), timeout=5.0)
+        competing_entered.set()
+
+    worker = threading.Thread(target=_competing_worker, name="toml-competing-worker")
+    with aw_mod.locked_file_transaction(cfg, timeout=5.0):
+        aw_mod.update_toml_transaction(cfg, lambda d: d.update({"from_outer": True}), timeout=1.0)
+        worker.start()
+        assert competing_at_lock.wait(timeout=5.0)
+        assert not competing_entered.wait(timeout=0.1)
+
+    worker.join(timeout=5.0)
+    assert not worker.is_alive()
+    assert competing_entered.is_set()
+    final_text = cfg.read_text(encoding="utf-8")
+    assert "from_outer = true" in final_text
+    assert "from_thread = true" in final_text
+
+
+def _mp_toml_contender(
+    cfg_path: Path,
+    about_to_acquire_event: Any,
+    timeout_error_event: Any,
+    entered_event: Any,
+) -> None:
+    import buttress.utils.atomic_write as aw_mod
+
+    orig_interprocess = aw_mod.interprocess_file_lock
+
+    def signaled_interprocess_lock(lock_path: Path, timeout: float = 15.0, poll_interval: float = 0.02):
+        about_to_acquire_event.set()
+        return orig_interprocess(lock_path, timeout=timeout, poll_interval=poll_interval)
+
+    aw_mod.interprocess_file_lock = signaled_interprocess_lock  # type: ignore[assignment]
+    try:
+        aw_mod.update_toml_transaction(cfg_path, lambda d: d.update({"p2": True}), timeout=0.15)
+        entered_event.set()
+    except TimeoutError:
+        timeout_error_event.set()
+
+
+def test_update_toml_transaction_retains_interprocess_exclusion(tmp_path: Path) -> None:
+    """Issue #106: Independent processes remain mutually excluded on update_toml_transaction()."""
+    from buttress.utils.atomic_write import locked_file_transaction, update_toml_transaction
+
+    cfg = tmp_path / "buttress.toml"
+    cfg.write_text("x = 1\n", encoding="utf-8")
+
+    ctx = multiprocessing.get_context("spawn")
+    p2_about_to_acquire = ctx.Event()
+    p2_timed_out = ctx.Event()
+    p2_entered = ctx.Event()
+
+    p2 = ctx.Process(
+        target=_mp_toml_contender,
+        args=(cfg, p2_about_to_acquire, p2_timed_out, p2_entered),
+    )
+
+    with locked_file_transaction(cfg, timeout=5.0):
+        # Same-thread nested update_toml_transaction succeeds while holding OS lock
+        update_toml_transaction(cfg, lambda d: d.update({"p1": True}), timeout=1.0)
+        p2.start()
+        try:
+            assert p2_about_to_acquire.wait(timeout=10.0)
+            p2.join(timeout=10.0)
+            assert p2.exitcode == 0
+            assert p2_timed_out.is_set()
+            assert not p2_entered.is_set()
+        finally:
+            if p2.is_alive():
+                p2.terminate()
+                p2.join(timeout=5.0)
+
+    # Now that outer lock is released, a fresh update_toml_transaction succeeds
+    res = update_toml_transaction(cfg, lambda d: d.update({"after": True}), timeout=2.0)
+    assert res["p1"] is True
+    assert res["after"] is True
+
+
 def _mp_lock_holder(
     target: Path,
     log_file: Path,

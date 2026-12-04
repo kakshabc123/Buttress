@@ -229,27 +229,24 @@ def update_toml_transaction(
     4. Safe lock file handling.
     """
     target = config_path.resolve()
-    lock_path = target.with_suffix(target.suffix + ".lock")
-    in_proc_lock = _get_path_lock(target)
 
-    with in_proc_lock:
-        with interprocess_file_lock(lock_path, timeout=timeout):
-            # 1. Read latest raw data from disk
-            if target.is_file() and target.stat().st_size > 0:
-                raw_bytes = target.read_bytes()
-                raw_data = tomllib.loads(raw_bytes.decode("utf-8")) if raw_bytes.strip() else {}
-            else:
-                raw_data = {}
+    with locked_file_transaction(target, timeout=timeout):
+        # 1. Read latest raw data from disk
+        if target.is_file() and target.stat().st_size > 0:
+            raw_bytes = target.read_bytes()
+            raw_data = tomllib.loads(raw_bytes.decode("utf-8")) if raw_bytes.strip() else {}
+        else:
+            raw_data = {}
 
-            # 2. Apply modifications in place
-            before_data = copy.deepcopy(raw_data) if skip_if_unchanged else None
-            modifier(raw_data)
-            if skip_if_unchanged and raw_data == before_data:
-                return raw_data
-
-            # 3. Atomically persist with verification
-            atomic_write_toml(target, raw_data)
+        # 2. Apply modifications in place
+        before_data = copy.deepcopy(raw_data) if skip_if_unchanged else None
+        modifier(raw_data)
+        if skip_if_unchanged and raw_data == before_data:
             return raw_data
+
+        # 3. Atomically persist with verification
+        atomic_write_toml(target, raw_data)
+        return raw_data
 
 
 def atomic_write_bytes(
