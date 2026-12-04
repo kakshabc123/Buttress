@@ -646,6 +646,75 @@ def test_resolve_import_target_semicolon_and_ambiguity_helpers() -> None:
     assert sym7 is None
 
 
+def test_resolve_import_target_import_from_package_precision(tmp_path: Path) -> None:
+    import ast
+    from types import SimpleNamespace
+
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    # Case 1: Wrong package, same symbol -> no matching target
+    tree1 = ast.parse("import os; from unrelated_package import forbidden_mod\n")
+    node1, sym1 = SourceCodeTransformer.resolve_import_target(
+        tree1, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node1 is None
+    assert sym1 is None
+
+    # Also verify affected rule fails closed (MANUAL, no edit) on Case 1
+    p1 = tmp_path / "wrong_pkg.py"
+    p1.write_text("import os; from unrelated_package import forbidden_mod\n", encoding="utf-8")
+    f1 = Finding(
+        id="f_wrong_pkg",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden dependency on pkg.forbidden_mod",
+        location=SourceLocation(file_path=Path("wrong_pkg.py"), line=1, column=0),
+        import_chain=("wrong_pkg", "pkg.forbidden_mod"),
+    )
+    ctx = SimpleNamespace(project_root=tmp_path)
+    rem_rule = RemoveUnusedForbiddenImportRule()
+    assert rem_rule.can_remediate(f1, ctx) is False
+    prop1 = rem_rule.evaluate(f1, ctx)
+    assert prop1.fixability == FixabilityStatus.MANUAL
+    assert not prop1.edits
+
+    # Case 2: Correct package, same symbol -> select the correct ImportFrom node
+    tree2 = ast.parse("import os; from pkg import forbidden_mod\n")
+    node2, sym2 = SourceCodeTransformer.resolve_import_target(
+        tree2, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node2, ast.ImportFrom)
+    assert node2.module == "pkg"
+    assert sym2 == "forbidden_mod"
+
+    # Case 3: Same symbol from two packages -> select only the pkg import
+    tree3 = ast.parse("from pkg import forbidden_mod; from unrelated_package import forbidden_mod\n")
+    node3, sym3 = SourceCodeTransformer.resolve_import_target(
+        tree3, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node3, ast.ImportFrom)
+    assert node3.module == "pkg"
+    assert sym3 == "forbidden_mod"
+
+    # Case 4: Aliased correct import -> select correct node and return local symbol fm
+    tree4 = ast.parse("import os; from pkg import forbidden_mod as fm\n")
+    node4, sym4 = SourceCodeTransformer.resolve_import_target(
+        tree4, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node4, ast.ImportFrom)
+    assert node4.module == "pkg"
+    assert sym4 == "fm"
+
+    # Genuinely ambiguous relative imports with same leaf fail closed
+    tree5 = ast.parse("from . import forbidden_mod; from .. import forbidden_mod\n")
+    node5, sym5 = SourceCodeTransformer.resolve_import_target(
+        tree5, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node5 is None
+    assert sym5 is None
+
+
 def test_remove_unused_forbidden_import_semicolon_line_cases(tmp_path: Path) -> None:
     import ast
     from types import SimpleNamespace

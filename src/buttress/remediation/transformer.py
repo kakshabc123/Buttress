@@ -735,7 +735,16 @@ class SourceCodeTransformer:
                     t1.append(bound)
                 elif target_module and (
                     (full_name is not None and full_name == target_module)
-                    or (leaf is not None and (alias.asname == leaf or alias.name == leaf))
+                    or (
+                        full_name is not None
+                        and node.level > 0
+                        and target_module.endswith("." + full_name)
+                    )
+                    or (
+                        node.module is None
+                        and leaf is not None
+                        and (alias.asname == leaf or alias.name == leaf)
+                    )
                 ):
                     t2.append(bound)
                 elif message and (f"'{bound}'" in message or f"'{alias.name}'" in message):
