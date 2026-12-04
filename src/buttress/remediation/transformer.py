@@ -17,6 +17,7 @@ from typing import Optional, Sequence
 from buttress.domain.exceptions import SourceAnalysisError
 from buttress.remediation.conflicts import ConflictDetector
 from buttress.remediation.models import FileEdit, FixabilityStatus, SafetyClassification
+from buttress.remediation.rules.ast_utils import extract_imported_symbol
 
 
 class SourceTransformationError(SourceAnalysisError):
@@ -675,18 +676,184 @@ class SourceCodeTransformer:
         )
 
     @staticmethod
-    def find_import_node_at_line(
+    def find_import_candidates_at_line(
         tree: ast.AST,
         target_line: int,
-        symbol: Optional[str] = None,
-    ) -> Optional[ast.Import | ast.ImportFrom]:
-        """Find the Import or ImportFrom AST node covering the specified line."""
+    ) -> list[ast.Import | ast.ImportFrom]:
+        """Return all Import or ImportFrom AST nodes covering target_line in source order."""
         candidates: list[ast.Import | ast.ImportFrom] = []
         for node in ast.walk(tree):
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 end_lineno = getattr(node, "end_lineno", node.lineno)
                 if node.lineno <= target_line <= end_lineno:
                     candidates.append(node)
+        candidates.sort(key=lambda n: (n.lineno, n.col_offset))
+        return candidates
+
+    @staticmethod
+    def _match_import_candidate_tiers(
+        node: ast.Import | ast.ImportFrom,
+        *,
+        target_module: Optional[str] = None,
+        target_symbol: Optional[str] = None,
+        message: Optional[str] = None,
+    ) -> tuple[int, list[str]] | None:
+        """Return `(priority_tier, matched_local_symbols)` for a candidate import node.
+
+        Lower tier numbers indicate higher specificity (1=explicit symbol,
+        2=exact module/imported-path match, 3=message quote match, 4=module prefix/owner match).
+        """
+        t1: list[str] = []
+        t2: list[str] = []
+        t3: list[str] = []
+        t4: list[str] = []
+
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                if target_symbol and (alias.asname == target_symbol or alias.name == target_symbol):
+                    t1.append(bound)
+                elif target_module and (
+                    alias.name == target_module or alias.name.endswith("." + target_module)
+                ):
+                    t2.append(bound)
+                elif message and (
+                    f"'{alias.name}'" in message or (alias.asname and f"'{alias.asname}'" in message)
+                ):
+                    t3.append(bound)
+                elif target_module and (
+                    target_module.startswith(alias.name + ".")
+                    or alias.name.startswith(target_module + ".")
+                ):
+                    t4.append(bound)
+        else:
+            leaf = target_module.split(".")[-1] if target_module else None
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                full_name = f"{node.module}.{alias.name}" if node.module else None
+                if target_symbol and (alias.asname == target_symbol or alias.name == target_symbol):
+                    t1.append(bound)
+                elif target_module and (
+                    (full_name is not None and full_name == target_module)
+                    or (
+                        full_name is not None
+                        and node.level > 0
+                        and target_module.endswith("." + full_name)
+                    )
+                    or (
+                        node.module is None
+                        and "." not in target_module
+                        and leaf is not None
+                        and (alias.asname == leaf or alias.name == leaf)
+                    )
+                ):
+                    t2.append(bound)
+                elif message and (f"'{bound}'" in message or f"'{alias.name}'" in message):
+                    t3.append(bound)
+            if (
+                not t1
+                and not t2
+                and not t3
+                and target_module
+                and node.module
+                and (node.module == target_module or target_module.endswith("." + node.module))
+                and len(node.names) == 1
+            ):
+                alias = node.names[0]
+                t4.append(alias.asname or alias.name)
+
+        for tier, syms in ((1, t1), (2, t2), (3, t3), (4, t4)):
+            if syms:
+                return tier, syms
+        return None
+
+    @staticmethod
+    def _is_import_from_compatible_with_target(
+        node: ast.ImportFrom,
+        target_module: str,
+    ) -> bool:
+        """Return True if an ImportFrom node's module path is compatible with `target_module`."""
+        if node.module is None:
+            return "." not in target_module
+        if node.module == target_module:
+            return True
+        if any(f"{node.module}.{a.name}" == target_module for a in node.names):
+            return True
+        if node.level > 0 and (
+            target_module.endswith("." + node.module)
+            or any(target_module.endswith(f".{node.module}.{a.name}") for a in node.names)
+        ):
+            return True
+        return False
+
+    @staticmethod
+    def resolve_import_target(
+        tree: ast.AST,
+        target_line: int,
+        target_module: Optional[str] = None,
+        target_symbol: Optional[str] = None,
+        message: Optional[str] = None,
+    ) -> tuple[Optional[ast.Import | ast.ImportFrom], Optional[str]]:
+        """Resolve the unique `(import_node, local_symbol)` matching a finding on `target_line`.
+
+        When a single import node exists on `target_line`, validates `ImportFrom` package paths
+        against qualified `target_module` values before preserving `extract_imported_symbol()`
+        resolution. When multiple import statements share `target_line` (e.g. semicolon-separated),
+        selects the node and symbol only if they uniquely match the target; returns `(None, None)`
+        when no candidate matches or when the match is ambiguous.
+        """
+        candidates = SourceCodeTransformer.find_import_candidates_at_line(tree, target_line)
+        if not candidates:
+            return None, None
+        if len(candidates) == 1:
+            node = candidates[0]
+            if (
+                isinstance(node, ast.ImportFrom)
+                and target_module
+                and not SourceCodeTransformer._is_import_from_compatible_with_target(
+                    node, target_module
+                )
+            ):
+                return None, None
+            sym = extract_imported_symbol(
+                node,
+                target_line,
+                target_module=target_module,
+                target_symbol=target_symbol,
+                message=message,
+            )
+            return node, sym
+
+        best_tier: Optional[int] = None
+        best_matches: list[tuple[ast.Import | ast.ImportFrom, str]] = []
+        for cand in candidates:
+            matched = SourceCodeTransformer._match_import_candidate_tiers(
+                cand,
+                target_module=target_module,
+                target_symbol=target_symbol,
+                message=message,
+            )
+            if matched is None:
+                continue
+            tier, syms = matched
+            if best_tier is None or tier < best_tier:
+                best_tier = tier
+                best_matches = [(cand, s) for s in syms]
+            elif tier == best_tier:
+                best_matches.extend((cand, s) for s in syms)
+
+        if len(best_matches) == 1:
+            return best_matches[0]
+        return None, None
+
+    @staticmethod
+    def find_import_node_at_line(
+        tree: ast.AST,
+        target_line: int,
+        symbol: Optional[str] = None,
+    ) -> Optional[ast.Import | ast.ImportFrom]:
+        """Find the Import or ImportFrom AST node covering the specified line."""
+        candidates = SourceCodeTransformer.find_import_candidates_at_line(tree, target_line)
         if not candidates:
             return None
         if symbol and len(candidates) > 1:
@@ -835,13 +1002,26 @@ class SourceCodeTransformer:
         source: str,
         target_line: int,
         symbol: Optional[str] = None,
+        *,
+        target_module: Optional[str] = None,
+        message: Optional[str] = None,
     ) -> tuple[str, list[FileEdit]]:
         """Remove an import statement or a specific imported symbol from an import statement."""
         tree = ast.parse(source)
-        node = SourceCodeTransformer.find_import_node_at_line(tree, target_line, symbol=symbol)
+        if target_module is not None or message is not None:
+            node, resolved_sym = SourceCodeTransformer.resolve_import_target(
+                tree,
+                target_line,
+                target_module=target_module,
+                target_symbol=symbol,
+                message=message,
+            )
+            symbol = resolved_sym or symbol
+        else:
+            node = SourceCodeTransformer.find_import_node_at_line(tree, target_line, symbol=symbol)
         if not node:
             raise SourceTransformationError(
-                f"No import statement found at line {target_line}",
+                f"No matching import statement found at line {target_line}",
                 file_path=str(file_path),
                 line=target_line,
             )
@@ -862,13 +1042,26 @@ class SourceCodeTransformer:
         source: str,
         target_line: int,
         symbol: Optional[str] = None,
+        *,
+        target_module: Optional[str] = None,
+        message: Optional[str] = None,
     ) -> tuple[str, list[FileEdit]]:
         """Wrap an import statement into an `if TYPE_CHECKING:` guard block."""
         tree = ast.parse(source)
-        node = SourceCodeTransformer.find_import_node_at_line(tree, target_line, symbol=symbol)
+        if target_module is not None or message is not None:
+            node, resolved_sym = SourceCodeTransformer.resolve_import_target(
+                tree,
+                target_line,
+                target_module=target_module,
+                target_symbol=symbol,
+                message=message,
+            )
+            symbol = resolved_sym or symbol
+        else:
+            node = SourceCodeTransformer.find_import_node_at_line(tree, target_line, symbol=symbol)
         if not node:
             raise SourceTransformationError(
-                f"No import statement found at line {target_line}",
+                f"No matching import statement found at line {target_line}",
                 file_path=str(file_path),
                 line=target_line,
             )

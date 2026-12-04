@@ -582,3 +582,535 @@ def test_lazy_import_wrapper_supports_class_methods(tmp_path: Path, mock_context
     assert proposal.fixability == FixabilityStatus.AUTOMATIC
     assert proposal.diff is not None
     assert "        from sibling_mod import compute" in proposal.diff.modified_content
+
+
+def test_resolve_import_target_semicolon_and_ambiguity_helpers() -> None:
+    import ast
+
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    # Second on line
+    tree1 = ast.parse("import os; import forbidden_mod\n")
+    node1, sym1 = SourceCodeTransformer.resolve_import_target(
+        tree1, 1, target_module="forbidden_mod"
+    )
+    assert isinstance(node1, ast.Import)
+    assert sym1 == "forbidden_mod"
+
+    # First on line among 3 imports
+    tree2 = ast.parse("import forbidden_mod; import os; import sys\n")
+    node2, sym2 = SourceCodeTransformer.resolve_import_target(
+        tree2, 1, target_module="forbidden_mod"
+    )
+    assert isinstance(node2, ast.Import)
+    assert node2.col_offset == 0
+    assert sym2 == "forbidden_mod"
+
+    # Aliased import
+    tree3 = ast.parse("import os; import target_mod as tm\n")
+    node3, sym3 = SourceCodeTransformer.resolve_import_target(
+        tree3, 1, target_module="target_mod"
+    )
+    assert isinstance(node3, ast.Import)
+    assert sym3 == "tm"
+
+    # ImportFrom with alias
+    tree4 = ast.parse("import os; from pkg import bad_sym as bs\n")
+    node4, sym4 = SourceCodeTransformer.resolve_import_target(
+        tree4, 1, target_module="pkg.bad_sym"
+    )
+    assert isinstance(node4, ast.ImportFrom)
+    assert sym4 == "bs"
+
+    # Submodule disambiguation on same line
+    tree5 = ast.parse("import a.x; import a.y\n")
+    node5, sym5 = SourceCodeTransformer.resolve_import_target(tree5, 1, target_module="a.y")
+    assert isinstance(node5, ast.Import)
+    assert node5.names[0].name == "a.y"
+    assert sym5 == "a"
+
+    # Ambiguous target fails closed
+    tree6 = ast.parse("from pkg import a; from pkg import b\n")
+    node6, sym6 = SourceCodeTransformer.resolve_import_target(
+        tree6, 1, target_module="pkg", message="Forbidden import from pkg"
+    )
+    assert node6 is None
+    assert sym6 is None
+
+    # Unmatched target fails closed
+    tree7 = ast.parse("import os; import sys\n")
+    node7, sym7 = SourceCodeTransformer.resolve_import_target(
+        tree7, 1, target_module="forbidden_mod", message="Forbidden import"
+    )
+    assert node7 is None
+    assert sym7 is None
+
+
+def test_resolve_import_target_import_from_package_precision(tmp_path: Path) -> None:
+    import ast
+    from types import SimpleNamespace
+
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    # Case 1: Wrong package, same symbol -> no matching target
+    tree1 = ast.parse("import os; from unrelated_package import forbidden_mod\n")
+    node1, sym1 = SourceCodeTransformer.resolve_import_target(
+        tree1, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node1 is None
+    assert sym1 is None
+
+    # Also verify affected rule fails closed (MANUAL, no edit) on Case 1
+    p1 = tmp_path / "wrong_pkg.py"
+    p1.write_text("import os; from unrelated_package import forbidden_mod\n", encoding="utf-8")
+    f1 = Finding(
+        id="f_wrong_pkg",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden dependency on pkg.forbidden_mod",
+        location=SourceLocation(file_path=Path("wrong_pkg.py"), line=1, column=0),
+        import_chain=("wrong_pkg", "pkg.forbidden_mod"),
+    )
+    ctx = SimpleNamespace(project_root=tmp_path)
+    rem_rule = RemoveUnusedForbiddenImportRule()
+    assert rem_rule.can_remediate(f1, ctx) is False
+    prop1 = rem_rule.evaluate(f1, ctx)
+    assert prop1.fixability == FixabilityStatus.MANUAL
+    assert not prop1.edits
+
+    # Case 2: Correct package, same symbol -> select the correct ImportFrom node
+    tree2 = ast.parse("import os; from pkg import forbidden_mod\n")
+    node2, sym2 = SourceCodeTransformer.resolve_import_target(
+        tree2, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node2, ast.ImportFrom)
+    assert node2.module == "pkg"
+    assert sym2 == "forbidden_mod"
+
+    # Case 3: Same symbol from two packages -> select only the pkg import
+    tree3 = ast.parse("from pkg import forbidden_mod; from unrelated_package import forbidden_mod\n")
+    node3, sym3 = SourceCodeTransformer.resolve_import_target(
+        tree3, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node3, ast.ImportFrom)
+    assert node3.module == "pkg"
+    assert sym3 == "forbidden_mod"
+
+    # Case 4: Aliased correct import -> select correct node and return local symbol fm
+    tree4 = ast.parse("import os; from pkg import forbidden_mod as fm\n")
+    node4, sym4 = SourceCodeTransformer.resolve_import_target(
+        tree4, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node4, ast.ImportFrom)
+    assert node4.module == "pkg"
+    assert sym4 == "fm"
+
+    # Genuinely ambiguous relative imports with same leaf fail closed
+    tree5 = ast.parse("from . import forbidden_mod; from .. import forbidden_mod\n")
+    node5, sym5 = SourceCodeTransformer.resolve_import_target(
+        tree5, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node5 is None
+    assert sym5 is None
+
+
+def test_resolve_import_target_single_import_from_package_precision(tmp_path: Path) -> None:
+    import ast
+    from types import SimpleNamespace
+
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    # 1. Single ImportFrom from wrong package targeting pkg.forbidden_mod -> fails safely
+    tree_wrong = ast.parse("from unrelated_package import forbidden_mod\n")
+    node_wrong, sym_wrong = SourceCodeTransformer.resolve_import_target(
+        tree_wrong, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node_wrong is None
+    assert sym_wrong is None
+
+    # All three affected rules must return MANUAL with no edits and agree in can_remediate()
+    p_wrong = tmp_path / "single_wrong_pkg.py"
+    p_wrong.write_text(
+        "from unrelated_package import forbidden_mod\n\n"
+        "def run(x: 'forbidden_mod.T'):\n"
+        "    return forbidden_mod.val\n",
+        encoding="utf-8",
+    )
+    f_wrong = Finding(
+        id="f_single_wrong",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of pkg.forbidden_mod",
+        location=SourceLocation(file_path=Path("single_wrong_pkg.py"), line=1, column=0),
+        import_chain=("single_wrong_pkg", "pkg.forbidden_mod"),
+    )
+    ctx = SimpleNamespace(project_root=tmp_path)
+    for rule in (
+        RemoveUnusedForbiddenImportRule(),
+        WrapTypeCheckingGuardRule(),
+        LazyImportWrapperRule(),
+    ):
+        assert rule.can_remediate(f_wrong, ctx) is False
+        proposal = rule.evaluate(f_wrong, ctx)
+        assert proposal.fixability == FixabilityStatus.MANUAL
+        assert not proposal.edits
+
+    # 2. Single ImportFrom from matching package -> matches
+    tree_ok = ast.parse("from pkg import forbidden_mod\n")
+    node_ok, sym_ok = SourceCodeTransformer.resolve_import_target(
+        tree_ok, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node_ok, ast.ImportFrom)
+    assert node_ok.module == "pkg"
+    assert sym_ok == "forbidden_mod"
+
+    # 3. Single ImportFrom aliased from matching package -> returns fm
+    tree_alias = ast.parse("from pkg import forbidden_mod as fm\n")
+    node_alias, sym_alias = SourceCodeTransformer.resolve_import_target(
+        tree_alias, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node_alias, ast.ImportFrom)
+    assert node_alias.module == "pkg"
+    assert sym_alias == "fm"
+
+    # 4. Single ImportFrom without qualified package info & unqualified relative import continue working
+    tree_unqualified = ast.parse("from custom_pkg import helper\n")
+    node_unq, sym_unq = SourceCodeTransformer.resolve_import_target(tree_unqualified, 1)
+    assert isinstance(node_unq, ast.ImportFrom)
+    assert sym_unq == "helper"
+
+    tree_rel_unqualified = ast.parse("from . import forbidden_mod as fm\n")
+    node_rel_unq, sym_rel_unq = SourceCodeTransformer.resolve_import_target(
+        tree_rel_unqualified, 1, target_module="forbidden_mod"
+    )
+    assert isinstance(node_rel_unq, ast.ImportFrom)
+    assert sym_rel_unq == "fm"
+
+    # 5. Unresolvable relative ImportFrom (node.module is None) against qualified target fails safely
+    tree_rel_qual = ast.parse("from . import forbidden_mod\n")
+    node_rel_qual, sym_rel_qual = SourceCodeTransformer.resolve_import_target(
+        tree_rel_qual, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node_rel_qual is None
+    assert sym_rel_qual is None
+
+    tree_rel_multi = ast.parse("import os; from . import forbidden_mod\n")
+    node_rel_multi, sym_rel_multi = SourceCodeTransformer.resolve_import_target(
+        tree_rel_multi, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node_rel_multi is None
+    assert sym_rel_multi is None
+
+    p_rel = tmp_path / "relative_unresolvable.py"
+    p_rel.write_text(
+        "from . import forbidden_mod\n\n"
+        "def run(x: 'forbidden_mod.T'):\n"
+        "    return forbidden_mod.val\n",
+        encoding="utf-8",
+    )
+    f_rel = Finding(
+        id="f_rel_unresolvable",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of pkg.forbidden_mod",
+        location=SourceLocation(file_path=Path("relative_unresolvable.py"), line=1, column=0),
+        import_chain=("relative_unresolvable", "pkg.forbidden_mod"),
+    )
+    for rule in (
+        RemoveUnusedForbiddenImportRule(),
+        WrapTypeCheckingGuardRule(),
+        LazyImportWrapperRule(),
+    ):
+        assert rule.can_remediate(f_rel, ctx) is False
+        proposal = rule.evaluate(f_rel, ctx)
+        assert proposal.fixability == FixabilityStatus.MANUAL
+        assert not proposal.edits
+
+
+def test_remove_unused_forbidden_import_semicolon_line_cases(tmp_path: Path) -> None:
+    import ast
+    from types import SimpleNamespace
+
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    ctx = SimpleNamespace(project_root=tmp_path)
+    rule = RemoveUnusedForbiddenImportRule()
+
+    # 1. Target second on line with runtime usage -> MANUAL, never deletes os
+    p1 = tmp_path / "case_runtime.py"
+    p1.write_text("import os; import forbidden_mod\nx = forbidden_mod.val\n", encoding="utf-8")
+    f1 = Finding(
+        id="f_rem_1",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of forbidden_mod",
+        location=SourceLocation(file_path=Path("case_runtime.py"), line=1, column=0),
+        import_chain=("case_runtime", "forbidden_mod"),
+    )
+    assert rule.can_remediate(f1, ctx) is False
+    prop1 = rule.evaluate(f1, ctx)
+    assert prop1.fixability == FixabilityStatus.MANUAL
+    assert not prop1.edits
+    assert "forbidden_mod" in prop1.explanation
+
+    # 2. Target second on line and unused -> AUTOMATIC, removes only forbidden_mod
+    p2 = tmp_path / "case_unused_second.py"
+    src2 = "import os; import forbidden_mod\nprint(os.getcwd())\n"
+    p2.write_text(src2, encoding="utf-8")
+    f2 = Finding(
+        id="f_rem_2",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of forbidden_mod",
+        location=SourceLocation(file_path=Path("case_unused_second.py"), line=1, column=0),
+        import_chain=("case_unused_second", "forbidden_mod"),
+    )
+    assert rule.can_remediate(f2, ctx) is True
+    prop2 = rule.evaluate(f2, ctx)
+    assert prop2.fixability == FixabilityStatus.AUTOMATIC
+    res2 = SourceCodeTransformer.apply_edits(src2, prop2.edits)
+    ast.parse(res2)
+    assert res2 == "import os\nprint(os.getcwd())\n"
+
+    # 3. Target first on line and unused -> AUTOMATIC, removes only forbidden_mod
+    p3 = tmp_path / "case_unused_first.py"
+    src3 = "import forbidden_mod; import os\nprint(os.getcwd())\n"
+    p3.write_text(src3, encoding="utf-8")
+    f3 = Finding(
+        id="f_rem_3",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of forbidden_mod",
+        location=SourceLocation(file_path=Path("case_unused_first.py"), line=1, column=0),
+        import_chain=("case_unused_first", "forbidden_mod"),
+    )
+    assert rule.can_remediate(f3, ctx) is True
+    prop3 = rule.evaluate(f3, ctx)
+    assert prop3.fixability == FixabilityStatus.AUTOMATIC
+    res3 = SourceCodeTransformer.apply_edits(src3, prop3.edits)
+    ast.parse(res3)
+    assert res3 == "import os\nprint(os.getcwd())\n"
+
+    # 4. Aliased and ImportFrom on semicolon line -> preserves unrelated import
+    p4 = tmp_path / "case_from_alias.py"
+    src4 = "import os; from pkg import bad_sym as bs\nprint(os.getcwd())\n"
+    p4.write_text(src4, encoding="utf-8")
+    f4 = Finding(
+        id="f_rem_4",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of pkg.bad_sym",
+        location=SourceLocation(file_path=Path("case_from_alias.py"), line=1, column=0),
+        import_chain=("case_from_alias", "pkg.bad_sym"),
+    )
+    assert rule.can_remediate(f4, ctx) is True
+    prop4 = rule.evaluate(f4, ctx)
+    assert prop4.fixability == FixabilityStatus.AUTOMATIC
+    res4 = SourceCodeTransformer.apply_edits(src4, prop4.edits)
+    ast.parse(res4)
+    assert res4 == "import os\nprint(os.getcwd())\n"
+
+    # 5. Ambiguous target on semicolon line -> MANUAL, no automatic edit
+    p5 = tmp_path / "case_ambiguous.py"
+    p5.write_text("from pkg import a; from pkg import b\n", encoding="utf-8")
+    f5 = Finding(
+        id="f_rem_5",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import from pkg",
+        location=SourceLocation(file_path=Path("case_ambiguous.py"), line=1, column=0),
+        import_chain=("case_ambiguous", "pkg"),
+    )
+    assert rule.can_remediate(f5, ctx) is False
+    prop5 = rule.evaluate(f5, ctx)
+    assert prop5.fixability == FixabilityStatus.MANUAL
+    assert not prop5.edits
+
+
+def test_wrap_type_checking_guard_semicolon_line_cases(tmp_path: Path) -> None:
+    import ast
+    from types import SimpleNamespace
+
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    ctx = SimpleNamespace(project_root=tmp_path)
+    rule = WrapTypeCheckingGuardRule()
+
+    # 1. Target second on line, os used at runtime, target_mod annotation-only
+    p1 = tmp_path / "tc_second.py"
+    src1 = (
+        "import os; import target_mod\n\n"
+        "print(os.getcwd())\n"
+        "def example(value: \"target_mod.T\"):\n"
+        "    pass\n"
+    )
+    p1.write_text(src1, encoding="utf-8")
+    f1 = Finding(
+        id="f_tc_1",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of target_mod",
+        location=SourceLocation(file_path=Path("tc_second.py"), line=1, column=0),
+        import_chain=("tc_second", "target_mod"),
+    )
+    assert rule.can_remediate(f1, ctx) is True
+    prop1 = rule.evaluate(f1, ctx)
+    assert prop1.fixability == FixabilityStatus.AUTOMATIC
+    res1 = SourceCodeTransformer.apply_edits(src1, prop1.edits)
+    ast.parse(res1)
+    assert "import os\n" in res1
+    assert "if TYPE_CHECKING:\n    import target_mod\n" in res1
+
+    # 2. Aliased import second on line
+    p2 = tmp_path / "tc_alias.py"
+    src2 = (
+        "import os; import target_mod as tm\n\n"
+        "print(os.getcwd())\n"
+        "def example(value: \"tm.T\"):\n"
+        "    pass\n"
+    )
+    p2.write_text(src2, encoding="utf-8")
+    f2 = Finding(
+        id="f_tc_2",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of target_mod",
+        location=SourceLocation(file_path=Path("tc_alias.py"), line=1, column=0),
+        import_chain=("tc_alias", "target_mod"),
+    )
+    assert rule.can_remediate(f2, ctx) is True
+    prop2 = rule.evaluate(f2, ctx)
+    assert prop2.fixability == FixabilityStatus.AUTOMATIC
+    res2 = SourceCodeTransformer.apply_edits(src2, prop2.edits)
+    ast.parse(res2)
+    assert "import os\n" in res2
+    assert "if TYPE_CHECKING:\n    import target_mod as tm\n" in res2
+
+    # 3. ImportFrom first on line
+    p3 = tmp_path / "tc_from_first.py"
+    src3 = (
+        "from pkg import TypeSym; import os\n\n"
+        "print(os.getcwd())\n"
+        "def example(value: \"TypeSym\"):\n"
+        "    pass\n"
+    )
+    p3.write_text(src3, encoding="utf-8")
+    f3 = Finding(
+        id="f_tc_3",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of pkg.TypeSym",
+        location=SourceLocation(file_path=Path("tc_from_first.py"), line=1, column=0),
+        import_chain=("tc_from_first", "pkg.TypeSym"),
+    )
+    assert rule.can_remediate(f3, ctx) is True
+    prop3 = rule.evaluate(f3, ctx)
+    assert prop3.fixability == FixabilityStatus.AUTOMATIC
+    res3 = SourceCodeTransformer.apply_edits(src3, prop3.edits)
+    ast.parse(res3)
+    assert "import os\n" in res3
+    assert "if TYPE_CHECKING:\n    from pkg import TypeSym\n" in res3
+
+
+def test_lazy_import_wrapper_semicolon_line_cases(tmp_path: Path) -> None:
+    import ast
+    from types import SimpleNamespace
+
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    ctx = SimpleNamespace(project_root=tmp_path)
+    rule = LazyImportWrapperRule()
+
+    # 1. Target second on line, used inside one function while os is used at module level
+    p1 = tmp_path / "lazy_second.py"
+    src1 = (
+        "import os; import cycle_mod\n\n"
+        "def example():\n"
+        "    return cycle_mod.make()\n\n"
+        "print(os.getcwd())\n"
+    )
+    p1.write_text(src1, encoding="utf-8")
+    f1 = Finding(
+        id="f_lazy_1",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular dependency on cycle_mod",
+        location=SourceLocation(file_path=Path("lazy_second.py"), line=1, column=0),
+        import_chain=("lazy_second", "cycle_mod"),
+    )
+    assert rule.can_remediate(f1, ctx) is True
+    prop1 = rule.evaluate(f1, ctx)
+    assert prop1.fixability == FixabilityStatus.AUTOMATIC
+    res1 = SourceCodeTransformer.apply_edits(src1, prop1.edits)
+    ast.parse(res1)
+    assert res1 == (
+        "import os\n\n"
+        "def example():\n"
+        "    import cycle_mod\n"
+        "    return cycle_mod.make()\n\n"
+        "print(os.getcwd())\n"
+    )
+
+    # 2. Aliased import second on line
+    p2 = tmp_path / "lazy_alias.py"
+    src2 = (
+        "import os; import cycle_mod as cm\n\n"
+        "def example():\n"
+        "    return cm.make()\n\n"
+        "print(os.getcwd())\n"
+    )
+    p2.write_text(src2, encoding="utf-8")
+    f2 = Finding(
+        id="f_lazy_2",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular dependency on cycle_mod",
+        location=SourceLocation(file_path=Path("lazy_alias.py"), line=1, column=0),
+        import_chain=("lazy_alias", "cycle_mod"),
+    )
+    assert rule.can_remediate(f2, ctx) is True
+    prop2 = rule.evaluate(f2, ctx)
+    assert prop2.fixability == FixabilityStatus.AUTOMATIC
+    res2 = SourceCodeTransformer.apply_edits(src2, prop2.edits)
+    ast.parse(res2)
+    assert "import os\n" in res2
+    assert "    import cycle_mod as cm\n" in res2
+
+    # 3. ImportFrom first on line
+    p3 = tmp_path / "lazy_from_first.py"
+    src3 = (
+        "from pkg import make_item; import os\n\n"
+        "def example():\n"
+        "    return make_item()\n\n"
+        "print(os.getcwd())\n"
+    )
+    p3.write_text(src3, encoding="utf-8")
+    f3 = Finding(
+        id="f_lazy_3",
+        rule_name="acyclic_siblings",
+        contract_type="acyclic_siblings",
+        severity=Severity.ERROR,
+        message="Circular dependency on pkg.make_item",
+        location=SourceLocation(file_path=Path("lazy_from_first.py"), line=1, column=0),
+        import_chain=("lazy_from_first", "pkg.make_item"),
+    )
+    assert rule.can_remediate(f3, ctx) is True
+    prop3 = rule.evaluate(f3, ctx)
+    assert prop3.fixability == FixabilityStatus.AUTOMATIC
+    res3 = SourceCodeTransformer.apply_edits(src3, prop3.edits)
+    ast.parse(res3)
+    assert "import os\n" in res3
+    assert "    from pkg import make_item\n" in res3
