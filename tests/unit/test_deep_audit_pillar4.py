@@ -13,12 +13,16 @@ Covers:
 
 from __future__ import annotations
 
+import shutil
+import statistics
 import time
 import tracemalloc
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+import buttress.analysis.scanner as scanner_module
 from buttress.api.project import Project
 from buttress.domain.exceptions import SecurityTraversalError
 from buttress.domain.graph import DependencyGraph
@@ -134,8 +138,10 @@ class TestPerformanceBenchmarksAcrossTiers:
         assert len(cycles) == 0
         assert t_cycle < 0.05, f"Cycle detection took too long: {t_cycle:.3f}s"
 
-    def test_tier_2_medium_service_100_modules(self, tmp_path: Path) -> None:
-        """Tier 2: 100 modules. Measure cold scan, warm incremental cache scan, and cycle detection."""
+    def test_tier_2_medium_service_100_modules(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Tier 2: 100 modules. Measure cold vs warm scan median timings, cache reuse, and invalidation."""
         src = tmp_path / "src" / "pkg100"
         src.mkdir(parents=True)
         (src / "__init__.py").write_text("", encoding="utf-8")
@@ -150,20 +156,68 @@ class TestPerformanceBenchmarksAcrossTiers:
 
         (tmp_path / "buttress.toml").write_text('source_roots = ["src"]\nproject_packages = ["pkg100"]\n', encoding="utf-8")
 
-        # Cold Scan
-        t0 = time.perf_counter()
-        project = Project.open(tmp_path)
-        project.scan()
-        t_cold = time.perf_counter() - t0
+        extract_calls = [0]
+        original_extract = scanner_module.extract_source_imports
 
-        # Warm Scan (incremental via cache)
-        t1 = time.perf_counter()
-        project2 = Project.open(tmp_path)
-        project2.scan()
-        t_warm = time.perf_counter() - t1
+        def _counting_extract(*args: Any, **kwargs: Any) -> Any:
+            extract_calls[0] += 1
+            return original_extract(*args, **kwargs)
 
-        assert t_cold < 20.0, f"Tier 2 cold scan exceeded 20.0s: {t_cold:.3f}s"
-        assert t_warm < t_cold, "Warm scan should be faster than cold scan"
+        monkeypatch.setattr(scanner_module, "extract_source_imports", _counting_extract)
+
+        # Measure cold scans separately from Project.open() setup
+        cold_times: list[float] = []
+        cold_result = None
+        for _ in range(3):
+            shutil.rmtree(tmp_path / ".buttress", ignore_errors=True)
+            project_cold = Project.open(tmp_path)
+            extract_calls[0] = 0
+            t0 = time.perf_counter()
+            cold_result = project_cold.scan()
+            cold_times.append(time.perf_counter() - t0)
+            assert extract_calls[0] == 101
+            cache_mgr = project_cold._analysis_service.scanner.cache_manager
+            assert cache_mgr is not None
+            assert cache_mgr.get_stats()["file_count"] == 101
+
+        assert cold_result is not None
+        assert cold_result.graph.node_count == 101
+        assert cold_result.graph.edge_count == 99
+        cold_edges = {(s.source_module, s.target_module) for s in cold_result.imports}
+
+        # Measure warm scans on fresh Project instances (full SQLite cache session, zero AST parses)
+        warm_projects = [Project.open(tmp_path) for _ in range(5)]
+        warm_times: list[float] = []
+        warm_result = None
+        for project_warm in warm_projects:
+            extract_calls[0] = 0
+            t1 = time.perf_counter()
+            warm_result = project_warm.scan()
+            warm_times.append(time.perf_counter() - t1)
+            assert extract_calls[0] == 0
+
+        assert warm_result is not None
+        assert warm_result.graph.node_count == cold_result.graph.node_count
+        assert warm_result.graph.edge_count == cold_result.graph.edge_count
+        assert {(s.source_module, s.target_module) for s in warm_result.imports} == cold_edges
+
+        median_cold = statistics.median(cold_times)
+        median_warm = statistics.median(warm_times)
+        assert median_cold < 20.0, f"Tier 2 median cold scan exceeded 20.0s: {median_cold:.3f}s"
+        assert median_warm < median_cold, (
+            f"Median warm scan ({median_warm:.4f}s) should be faster than median cold scan ({median_cold:.4f}s)"
+        )
+
+        # Verify cache invalidation re-parses only the modified module
+        (src / "mod_50.py").write_text(
+            f"import pkg100.mod_49\nimport pkg100.mod_0\ndata = 'updated_50'\n{body_template}",
+            encoding="utf-8",
+        )
+        project_invalidated = Project.open(tmp_path)
+        extract_calls[0] = 0
+        invalidated_result = project_invalidated.scan()
+        assert extract_calls[0] == 1
+        assert invalidated_result.graph.has_edge("pkg100.mod_50", "pkg100.mod_0")
 
     def test_tier_3_monolith_500_modules(self) -> None:
         """Tier 3: 500 modules graph algorithm benchmark."""
