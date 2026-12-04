@@ -13,7 +13,7 @@ from buttress.remediation.models import (
     RemediationProposal,
     SafetyClassification,
 )
-from buttress.remediation.rules.ast_utils import analyze_symbol_usage, extract_imported_symbol
+from buttress.remediation.rules.ast_utils import analyze_symbol_usage
 from buttress.remediation.rules.base import BaseRemediationRule
 from buttress.remediation.transformer import SourceCodeTransformer
 
@@ -49,14 +49,13 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
         except SyntaxError:
             return False
 
-        node = SourceCodeTransformer.find_import_node_at_line(tree, finding.location.line)
-        if not node or self._is_inside_type_checking(tree, node):
-            return False
-
-        target_sym = extract_imported_symbol(
-            node, finding.location.line, target_module=finding.target_module, message=finding.message
+        node, target_sym = SourceCodeTransformer.resolve_import_target(
+            tree,
+            finding.location.line,
+            target_module=finding.target_module,
+            message=finding.message,
         )
-        if not target_sym:
+        if not node or not target_sym or self._is_inside_type_checking(tree, node):
             return False
 
         usage = analyze_symbol_usage(tree, target_sym)
@@ -89,8 +88,7 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
                 blocked_reason=f"Python syntax error on line {exc.lineno}",
             )
 
-        node = SourceCodeTransformer.find_import_node_at_line(tree, finding.location.line)
-        if not node:
+        if not SourceCodeTransformer.find_import_candidates_at_line(tree, finding.location.line):
             return RemediationProposal(
                 proposal_id=f"prop_{finding.id}",
                 finding_id=finding.id,
@@ -101,17 +99,20 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
                 blocked_reason="AST node missing at coordinates.",
             )
 
-        target_sym = extract_imported_symbol(
-            node, finding.location.line, target_module=finding.target_module, message=finding.message
+        node, target_sym = SourceCodeTransformer.resolve_import_target(
+            tree,
+            finding.location.line,
+            target_module=finding.target_module,
+            message=finding.message,
         )
-        if not target_sym:
+        if not node or not target_sym:
             return RemediationProposal(
                 proposal_id=f"prop_{finding.id}",
                 finding_id=finding.id,
                 rule_id=self.rule_id,
                 rule_name=self.name,
                 fixability=FixabilityStatus.MANUAL,
-                explanation="Cannot determine imported symbol to guard.",
+                explanation="Cannot safely determine imported symbol to guard.",
             )
 
         usage = analyze_symbol_usage(tree, target_sym)
@@ -155,6 +156,8 @@ class WrapTypeCheckingGuardRule(BaseRemediationRule):
                 source=source,
                 target_line=finding.location.line,
                 symbol=target_sym,
+                target_module=finding.target_module,
+                message=finding.message,
             )
         except Exception as exc:
             return RemediationProposal(
