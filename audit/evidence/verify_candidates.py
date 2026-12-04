@@ -140,30 +140,75 @@ def main() -> None:
         txt = (t / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         record("pre_commit_force_duplicates", txt.count("id: buttress") > 1, {"count": txt.count("id: buttress")})
 
-    # 9. Remediation semicolon-separated import targeting (Issue #109)
+    # 9. Remediation semicolon-separated import targeting (Issue #109: all 3 rules)
     from types import SimpleNamespace
     from buttress.domain.finding import Finding, Severity
     from buttress.domain.module import SourceLocation
+    from buttress.remediation.rules.builtin.lazy_import_wrapper import LazyImportWrapperRule
     from buttress.remediation.rules.builtin.remove_unused_forbidden_import import RemoveUnusedForbiddenImportRule
+    from buttress.remediation.rules.builtin.type_checking_guard import WrapTypeCheckingGuardRule
 
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
-        (t / "a.py").write_text("import os; import forbidden_mod\nx = forbidden_mod.val\n", encoding="utf-8")
-        f_semi = Finding(
+        (t / "a1.py").write_text("import os; import forbidden_mod\nx = forbidden_mod.val\n", encoding="utf-8")
+        f1 = Finding(
             id="f1",
-            rule_name="R",
+            rule_name="R1",
             contract_type="forbidden",
             severity=Severity.ERROR,
             message="Forbidden import 'forbidden_mod'",
-            location=SourceLocation(Path("a.py"), 1, 11),
-            import_chain=("a", "forbidden_mod"),
+            location=SourceLocation(Path("a1.py"), 1, 11),
+            import_chain=("a1", "forbidden_mod"),
         )
-        prop = RemoveUnusedForbiddenImportRule().evaluate(f_semi, SimpleNamespace(project_root=t))
-        edits = [(e.start_line, e.start_col, e.end_col, e.replacement) for e in prop.edits] if prop else []
+        p1 = RemoveUnusedForbiddenImportRule().evaluate(f1, SimpleNamespace(project_root=t))
+        edits1 = [(e.start_line, e.start_col, e.end_col, e.replacement) for e in p1.edits] if p1 else []
+
+        (t / "a2.py").write_text(
+            "import os; import target_mod\np = os.getcwd()\ndef fn(x: 'target_mod.T') -> None: pass\n",
+            encoding="utf-8",
+        )
+        f2 = Finding(
+            id="f2",
+            rule_name="R2",
+            contract_type="layers",
+            severity=Severity.ERROR,
+            message="Layer violation importing 'target_mod'",
+            location=SourceLocation(Path("a2.py"), 1, 11),
+            import_chain=("a2", "target_mod"),
+        )
+        p2 = WrapTypeCheckingGuardRule().evaluate(f2, SimpleNamespace(project_root=t))
+
+        (t / "a3.py").write_text(
+            "import os; import cycle_mod\ndef fn() -> object:\n    return cycle_mod.make()\n",
+            encoding="utf-8",
+        )
+        f3 = Finding(
+            id="f3",
+            rule_name="R3",
+            contract_type="acyclic_siblings",
+            severity=Severity.ERROR,
+            message="Circular dependency importing 'cycle_mod'",
+            location=SourceLocation(Path("a3.py"), 1, 11),
+            import_chain=("a3", "cycle_mod"),
+        )
+        p3 = LazyImportWrapperRule().evaluate(f3, SimpleNamespace(project_root=t))
+
         record(
             "remediation_semicolon_wrong_import",
-            prop is not None and prop.fixability.value == "automatic" and edits == [(1, 0, 11, "")],
-            {"fixability": prop.fixability.value if prop else None, "edits": edits},
+            p1 is not None
+            and p1.fixability.value == "automatic"
+            and edits1 == [(1, 0, 11, "")]
+            and p2 is not None
+            and p2.fixability.value == "manual"
+            and "Symbol 'os'" in p2.explanation
+            and p3 is not None
+            and p3.fixability.value == "manual"
+            and "Symbol 'os'" in p3.explanation,
+            {
+                "remove_unused": {"fixability": p1.fixability.value, "edits": edits1, "explanation": p1.explanation},
+                "type_checking_guard": {"fixability": p2.fixability.value, "explanation": p2.explanation},
+                "lazy_import_wrapper": {"fixability": p3.fixability.value, "explanation": p3.explanation},
+            },
         )
 
     # 10. SemanticImportTransformer.transform deletes co-located statement
