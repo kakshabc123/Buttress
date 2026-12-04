@@ -7,6 +7,7 @@ external remote access, and arbitrary filesystem traversal.
 from __future__ import annotations
 
 import ipaddress
+import re
 import urllib.parse
 from pathlib import Path
 from typing import Optional
@@ -76,22 +77,82 @@ def validate_origin(origin_header: Optional[str], allowed_host: str, allowed_por
         return False
 
 
+_HOSTNAME_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+
+
+def _parse_valid_port(port_str: str) -> Optional[int]:
+    """Parse an ASCII decimal port string in the valid TCP/UDP range 1..65535."""
+    if not port_str or not port_str.isascii() or not port_str.isdigit():
+        return None
+    port = int(port_str)
+    if not 1 <= port <= 65535:
+        return None
+    return port
+
+
+def _is_valid_hostname(hostname: str) -> bool:
+    """Return True if hostname is a syntactically valid RFC 1123 hostname (<= 253 chars)."""
+    if not hostname or len(hostname) > 253:
+        return False
+    return all(_HOSTNAME_LABEL_RE.match(label) is not None for label in hostname.split("."))
+
+
 def validate_host(host_header: Optional[str], allowed_port: int) -> bool:
-    """Validate that HTTP Host header targets loopback authority, mitigating DNS rebinding."""
+    """Validate that HTTP Host header is a strict loopback authority, mitigating DNS rebinding."""
     if host_header is None:
         return True
-    if not host_header.strip():
+    if (
+        not host_header
+        or allowed_port < 0
+        or allowed_port > 65535
+        or any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in host_header)
+        or any(ch in host_header for ch in ("@", "/", "\\", "?", "#", ";", ","))
+    ):
         return False
-    try:
-        parsed = urllib.parse.urlparse(f"http://{host_header.strip()}")
-        hostname = parsed.hostname or ""
-        if not is_loopback_host(hostname):
+
+    port: Optional[int] = None
+    if host_header.startswith("["):
+        close_idx = host_header.find("]")
+        if close_idx == -1:
             return False
-        if allowed_port and parsed.port is not None and parsed.port != allowed_port:
+        host_part = host_header[1:close_idx]
+        rest = host_header[close_idx + 1 :]
+        if rest:
+            if not rest.startswith(":"):
+                return False
+            port = _parse_valid_port(rest[1:])
+            if port is None:
+                return False
+        try:
+            ipv6 = ipaddress.IPv6Address(host_part)
+        except ValueError:
             return False
-        return True
-    except Exception:
+        if ipv6.scope_id is not None or not ipv6.is_loopback:
+            return False
+    else:
+        if "]" in host_header or host_header.count(":") > 1:
+            return False
+        if ":" in host_header:
+            host_part, port_str = host_header.split(":", 1)
+            port = _parse_valid_port(port_str)
+            if port is None:
+                return False
+        else:
+            host_part = host_header
+
+        if not host_part:
+            return False
+        try:
+            ipv4 = ipaddress.IPv4Address(host_part)
+            if not ipv4.is_loopback:
+                return False
+        except ValueError:
+            if not _is_valid_hostname(host_part) or not is_loopback_host(host_part):
+                return False
+
+    if allowed_port and port is not None and port != allowed_port:
         return False
+    return True
 
 
 def verify_sandbox_path(target_path: Path, project_root: Path) -> Path:

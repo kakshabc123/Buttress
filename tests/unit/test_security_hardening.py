@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -39,13 +40,78 @@ class TestHostAndCorsSecurity:
     """Tests for DNS rebinding, CSRF Origin validation, CSP headers, and OPTIONS preflight."""
 
     def test_validate_host_unit(self) -> None:
+        assert validate_host(None, 8765) is True
         assert validate_host("127.0.0.1:8765", 8765) is True
+        assert validate_host("127.0.0.2:8765", 8765) is True
         assert validate_host("localhost:8765", 8765) is True
+        assert validate_host("LOCALHOST:8765", 8765) is True
+        assert validate_host("localhost.localdomain:8765", 8765) is True
         assert validate_host("[::1]:8765", 8765) is True
+        assert validate_host("[::1]", 8765) is True
+        assert validate_host("[0:0:0:0:0:0:0:1]:8765", 8765) is True
         assert validate_host("127.0.0.1", 8765) is True
+        assert validate_host("localhost", 8765) is True
+        assert validate_host("127.0.0.1:1", 1) is True
+        assert validate_host("127.0.0.1:65535", 65535) is True
         assert validate_host("evil-rebind.attacker.test:8765", 8765) is False
         assert validate_host("127.0.0.1:9999", 8765) is False
         assert validate_host("", 8765) is False
+
+    @pytest.mark.parametrize(
+        "malformed_host",
+        [
+            "evil.com@127.0.0.1:8765",
+            "user:pass@127.0.0.1:8765",
+            "evil@[::1]:8765",
+            "127.0.0.1:8765/evil",
+            "127.0.0.1:8765?evil=1",
+            "127.0.0.1:8765#evil",
+            "127.0.0.1:8765;foo=bar",
+            "127.0.0.1:8765\\evil",
+            "127.0.0.1:8765,evil.com",
+            " 127.0.0.1:8765",
+            "127.0.0.1:8765 ",
+            "127.0.0.1 :8765",
+            "127.0.0.1:8765\x00",
+            "127.0.0.1:8765\r\n",
+            "127.0.0.1:8765\x7f",
+            "   ",
+            ":8765",
+            "[]",
+            "[]:8765",
+            "localhost.",
+            ".localhost",
+            "-localhost",
+            "localhost-",
+            "local..host",
+            "127.0.0.1:",
+            "127.0.0.1:abc",
+            "127.0.0.1:+8765",
+            "127.0.0.1:-1",
+            "127.0.0.1:0",
+            "127.0.0.1:65536",
+            "127.0.0.1:8765:8765",
+            "[::1]:",
+            "[::1]:abc",
+            "[::1]:0",
+            "[::1]:65536",
+            "127.0.0.256:8765",
+            "127.0.0.01:8765",
+            "127.0.1:8765",
+            "8.8.8.8:8765",
+            "::1",
+            "[::1",
+            "::1]",
+            "[127.0.0.1]:8765",
+            "[localhost]:8765",
+            "[::1]extra",
+            "[::g]:8765",
+            "[::1%eth0]:8765",
+            "[2001:db8::1]:8765",
+        ],
+    )
+    def test_validate_host_rejects_malformed_authorities(self, malformed_host: str) -> None:
+        assert validate_host(malformed_host, 8765) is False
 
     def test_validate_origin_matches_configured_http_authority(self) -> None:
         assert validate_origin(None, "127.0.0.1", 8765) is True
@@ -175,6 +241,43 @@ class TestHostAndCorsSecurity:
                 urllib.request.urlopen(req_bad_options)
             assert exc_info.value.code == 403
             assert exc_info.value.headers.get("Access-Control-Allow-Origin") is None
+        finally:
+            server.stop()
+
+    def test_live_http_server_rejects_malformed_host_authorities(
+        self, isolated_project: Path
+    ) -> None:
+        project = Project.open(isolated_project)
+        server = ButtressServer(project, host="127.0.0.1", port=0)
+        url = server.start_background()
+        bound_port = urllib.parse.urlparse(url).port
+        assert bound_port is not None
+        try:
+            for malicious_host in (
+                f"evil.com@127.0.0.1:{bound_port}",
+                f"127.0.0.1:{bound_port}/evil",
+                f"127.0.0.1:{bound_port}?evil=1",
+                f"127.0.0.1:{bound_port}#evil",
+                "127.0.0.1:",
+            ):
+                conn = http.client.HTTPConnection("127.0.0.1", bound_port, timeout=5)
+                try:
+                    conn.request("GET", "/api/v1/project", headers={"Host": malicious_host})
+                    resp = conn.getresponse()
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    assert resp.status == 403, f"Expected 403 for Host={malicious_host!r}"
+                    assert payload["error"]["code"] == "FORBIDDEN"
+                finally:
+                    conn.close()
+
+            conn = http.client.HTTPConnection("127.0.0.1", bound_port, timeout=5)
+            try:
+                conn.request("GET", "/api/v1/project", headers={"Host": f"127.0.0.1:{bound_port}"})
+                resp = conn.getresponse()
+                resp.read()
+                assert resp.status == 200
+            finally:
+                conn.close()
         finally:
             server.stop()
 
