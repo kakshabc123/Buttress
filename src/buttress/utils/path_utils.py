@@ -13,16 +13,48 @@ from buttress.domain.exceptions import SecurityTraversalError
 from buttress.domain.module import ModuleId
 
 
+def _normalize_resolved_path(resolved: Path) -> Path:
+    """Normalize Windows drive letter casing on an already-resolved Path."""
+    if os.name == "nt" and resolved.drive:
+        drive = resolved.drive.upper()
+        return Path(f"{drive}{str(resolved)[len(drive):]}")
+    return resolved
+
+
+def _resolve_strict(path: Path | str) -> Path:
+    """Resolve a path strictly without falling back to an un-normalized path."""
+    return _normalize_resolved_path(Path(path).resolve())
+
+
+def _resolve_contained_paths(target_path: Path | str, base_dir: Path | str) -> tuple[Path, Path]:
+    """Resolve target_path and base_dir strictly and verify target resides within base_dir."""
+    try:
+        base = _resolve_strict(base_dir)
+        target = _resolve_strict(target_path)
+    except (RuntimeError, OSError) as exc:
+        raise SecurityTraversalError(
+            path=str(target_path),
+            base_dir=str(base_dir),
+            reason=f"Unable to resolve path safely: {exc}",
+        ) from exc
+
+    try:
+        target.relative_to(base)
+    except ValueError as exc:
+        raise SecurityTraversalError(
+            path=str(target),
+            base_dir=str(base),
+            reason=f"Path '{target}' escapes allowed base directory '{base}'",
+        ) from exc
+
+    return target, base
+
+
 def normalize_path(path: Path | str) -> Path:
     """Normalize path resolving redundant separators, relative segments, and Windows drive casing."""
     p = Path(path)
     try:
-        resolved = p.resolve()
-        # On Windows, normalize drive letter to lowercase or uppercase consistently
-        if os.name == "nt" and resolved.drive:
-            drive = resolved.drive.upper()
-            resolved = Path(f"{drive}{str(resolved)[len(drive):]}")
-        return resolved
+        return _resolve_strict(p)
     except (RuntimeError, OSError):
         # Fallback if path doesn't exist or permissions prevent full resolution
         return p
@@ -42,25 +74,16 @@ def to_posix_path(path: Path | str) -> str:
 
 def is_safe_subpath(target_path: Path | str, base_dir: Path | str) -> bool:
     """Check that target_path resides within base_dir and does not escape via traversal (..)."""
-    base = normalize_path(base_dir)
-    target = normalize_path(target_path)
     try:
-        target.relative_to(base)
+        _resolve_contained_paths(target_path, base_dir)
         return True
-    except ValueError:
+    except SecurityTraversalError:
         return False
 
 
 def validate_safe_path(target_path: Path | str, base_dir: Path | str) -> Path:
     """Validate that target_path does not escape base_dir, raising SecurityTraversalError if breached."""
-    base = normalize_path(base_dir)
-    target = normalize_path(target_path)
-    if not is_safe_subpath(target, base):
-        raise SecurityTraversalError(
-            path=str(target),
-            base_dir=str(base),
-            reason=f"Path '{target}' escapes allowed base directory '{base}'",
-        )
+    target, _ = _resolve_contained_paths(target_path, base_dir)
     return target
 
 

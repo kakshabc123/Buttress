@@ -264,3 +264,77 @@ x = 1
     assert suppressions[1].location.line == 2
     assert suppressions[1].location.column == 21
 
+
+def test_path_containment_fails_closed_on_resolve_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "base"
+    base.mkdir()
+    inside = base / "sub" / "mod.py"
+    inside.parent.mkdir()
+    inside.touch()
+    outside = tmp_path / "outside.py"
+    outside.touch()
+    escaping_traversal = base / ".." / "outside.py"
+
+    # 1-3. Normal inside, outside, and '..' escaping paths
+    assert is_safe_subpath(inside, base) is True
+    assert validate_safe_path(inside, base) == normalize_path(inside)
+    assert is_safe_subpath(outside, base) is False
+    with pytest.raises(SecurityTraversalError):
+        validate_safe_path(outside, base)
+    assert is_safe_subpath(escaping_traversal, base) is False
+    with pytest.raises(SecurityTraversalError):
+        validate_safe_path(escaping_traversal, base)
+
+    # Preserve existing normalize_path() behavior on valid paths and direct fallback
+    assert normalize_path(base / "sub" / ".." / "sub" / "mod.py") == normalize_path(inside)
+
+    orig_resolve = Path.resolve
+
+    # 4-5. Target Path.resolve() raising OSError or RuntimeError fails closed
+    for exc_factory in (lambda: OSError("ELOOP: too many symbolic links"), lambda: RuntimeError("Symlink loop")):
+        target_calls = 0
+
+        def _mock_target_resolve(
+            self: Path, strict: bool = False, _make_exc: object = exc_factory
+        ) -> Path:
+            nonlocal target_calls
+            if self == escaping_traversal:
+                target_calls += 1
+                assert callable(_make_exc)
+                raise _make_exc()  # type: ignore[misc]
+            return orig_resolve(self, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", _mock_target_resolve)
+        assert is_safe_subpath(escaping_traversal, base) is False
+        assert target_calls == 1
+        with pytest.raises(SecurityTraversalError):
+            validate_safe_path(escaping_traversal, base)
+        assert target_calls == 2
+        # Direct normalize_path() still preserves its fallback on error
+        assert normalize_path(escaping_traversal) == escaping_traversal
+        monkeypatch.undo()
+
+    # 6. Base Path.resolve() raising OSError or RuntimeError also fails closed
+    for exc_factory in (lambda: OSError("EACCES: permission denied"), lambda: RuntimeError("Base loop")):
+        base_calls = 0
+
+        def _mock_base_resolve(
+            self: Path, strict: bool = False, _make_exc: object = exc_factory
+        ) -> Path:
+            nonlocal base_calls
+            if self == base:
+                base_calls += 1
+                assert callable(_make_exc)
+                raise _make_exc()  # type: ignore[misc]
+            return orig_resolve(self, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", _mock_base_resolve)
+        assert is_safe_subpath(inside, base) is False
+        assert base_calls == 1
+        with pytest.raises(SecurityTraversalError):
+            validate_safe_path(inside, base)
+        assert base_calls == 2
+        monkeypatch.undo()
+
