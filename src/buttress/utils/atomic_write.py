@@ -101,6 +101,15 @@ def _get_thread_held_locks() -> dict[str, int]:
     return depths
 
 
+def _get_thread_toml_buffers() -> dict[str, dict[str, Any]]:
+    """Return per-thread active TOML transaction buffers keyed by canonical path."""
+    buffers: dict[str, dict[str, Any]] | None = getattr(_HELD_LOCK_DEPTHS, "toml_buffers", None)
+    if buffers is None:
+        buffers = {}
+        _HELD_LOCK_DEPTHS.toml_buffers = buffers
+    return buffers
+
+
 def _get_path_lock(path: Path) -> threading.RLock:
     """Obtain or create a re-entrant thread lock for a canonical file path."""
     canonical_key = _canonical_lock_key(path)
@@ -229,8 +238,17 @@ def update_toml_transaction(
     4. Safe lock file handling.
     """
     target = config_path.resolve()
+    canonical_key = _canonical_lock_key(target)
 
     with locked_file_transaction(target, timeout=timeout):
+        active_buffers = _get_thread_toml_buffers()
+        if canonical_key in active_buffers:
+            # Nested inside an outer update_toml_transaction() on the same thread and file:
+            # mutate the live outer buffer so neither inner nor outer updates are overwritten.
+            live_data = active_buffers[canonical_key]
+            modifier(live_data)
+            return live_data
+
         # 1. Read latest raw data from disk
         if target.is_file() and target.stat().st_size > 0:
             raw_bytes = target.read_bytes()
@@ -238,9 +256,14 @@ def update_toml_transaction(
         else:
             raw_data = {}
 
-        # 2. Apply modifications in place
+        # 2. Apply modifications in place (tracking active buffer for any nested TOML updates)
         before_data = copy.deepcopy(raw_data) if skip_if_unchanged else None
-        modifier(raw_data)
+        active_buffers[canonical_key] = raw_data
+        try:
+            modifier(raw_data)
+        finally:
+            active_buffers.pop(canonical_key, None)
+
         if skip_if_unchanged and raw_data == before_data:
             return raw_data
 

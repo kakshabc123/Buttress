@@ -1720,38 +1720,47 @@ def test_update_toml_transaction_nested_inside_locked_file_transaction_reuses_os
 
                 def _inner_mod(inner_data: dict[str, Any]) -> None:
                     observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
-                    inner_data["nested"] = True
+                    inner_data["inner_only"] = True
 
                 aw_mod.update_toml_transaction(alias_cfg, _inner_mod, timeout=0.5)
                 observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
-                data["nested"] = True
+                data["outer_only"] = True
                 data["z"] = 3
 
-            aw_mod.update_toml_transaction(alias_cfg, _outer_mod, timeout=0.5)
+            nested_res = aw_mod.update_toml_transaction(alias_cfg, _outer_mod, timeout=0.5)
+            assert nested_res["inner_only"] is True
+            assert nested_res["outer_only"] is True
             observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
         observed_depths.append(aw_mod._get_thread_held_locks()[canonical_key])
 
     assert observed_depths == [1, 2, 3, 4, 3, 2, 1]
     assert canonical_key not in aw_mod._get_thread_held_locks()
+    assert canonical_key not in aw_mod._get_thread_toml_buffers()
     # Only 1 additional OS lock acquisition and fd open for the entire 4-level nested block
     assert os_lock_acquisitions == 2
     assert fd_opens == 2
     disk_text = cfg.read_text(encoding="utf-8")
-    assert "nested = true" in disk_text
+    assert "inner_only = true" in disk_text
+    assert "outer_only = true" in disk_text
     assert "z = 3" in disk_text
 
-    # 5-6. Modifier raising an exception restores depth and allows subsequent transactions
+    # 5-6. Modifier raising an exception after inner update rolls back atomically, restores depth, and cleans buffers
     with pytest.raises(RuntimeError, match="modifier boom"):
         with aw_mod.locked_file_transaction(cfg, timeout=1.0):
             assert aw_mod._get_thread_held_locks()[canonical_key] == 1
 
             def _failing_mod(_data: dict[str, Any]) -> None:
                 assert aw_mod._get_thread_held_locks()[canonical_key] == 2
+                aw_mod.update_toml_transaction(
+                    cfg, lambda inner: inner.update({"uncommitted_inner": True}), timeout=0.5
+                )
                 raise RuntimeError("modifier boom")
 
             aw_mod.update_toml_transaction(cfg, _failing_mod, timeout=0.5)
 
     assert canonical_key not in aw_mod._get_thread_held_locks()
+    assert canonical_key not in aw_mod._get_thread_toml_buffers()
+    assert "uncommitted_inner" not in cfg.read_text(encoding="utf-8")
     assert os_lock_acquisitions == 3
     after_err = aw_mod.update_toml_transaction(cfg, lambda d: d.update({"recovered": True}), timeout=1.0)
     assert after_err["recovered"] is True
