@@ -1,6 +1,6 @@
 # GitHub Issues Review (`#104`–`#124`)
 
-All 21 issues created in `v3ravani/buttress` (`bug` label) were reviewed against `main` (`249bd4538b0467257289509573c1d55e943cdfbb`), closed issues (`#16`, `#22`, etc.), and `audit/evidence/verify_candidates.py`.
+All 21 issues created in `v3ravani/buttress` (`bug` label) were reviewed against `main` (`249bd4538b0467257289509573c1d55e943cdfbb`), closed issues (`#16`, `#22`, etc.), and `audit/evidence/verify_candidates.py` (**20 Confirmed**: `0` P1, `13` P2, `7` P3; **1 Needs More Evidence**: `#105` P2):
 
 | Issue | Final Classification | Severity | Verification Method & Next Action |
 | --- | --- | --- | --- |
@@ -9,7 +9,7 @@ All 21 issues created in `v3ravani/buttress` (`bug` label) were reviewed against
 | [#106](https://github.com/v3ravani/buttress/issues/106) | **Confirmed** | P2 | Dynamically reproduced: nested `update_toml_transaction()` inside `locked_file_transaction()` raises `TimeoutError`. Ready for fix. |
 | [#107](https://github.com/v3ravani/buttress/issues/107) | **Confirmed** *(source inspection)* | P2 | Source inspection confirms `add_or_update_contract`, `delete_contract`, `save_contracts`, and `sync` mutate `self.config` without `self._lock`, and `scan(force=True)` does not reload plugins when `plugins` changes on disk (note: `cache_dir` *is* updated by `AnalysisService.scan_project()`, which triggers #108). Ready for fix. |
 | [#108](https://github.com/v3ravani/buttress/issues/108) | **Confirmed** | P2 | Dynamically reproduced: reusing `AnalysisService` across `c1` and `c2` writes `c1/metadata.sqlite3` and never creates `c2/metadata.sqlite3`. Ready for fix. |
-| [#109](https://github.com/v3ravani/buttress/issues/109) | **Confirmed** | P2 | Dynamically reproduced with `SimpleNamespace(project_root=t)`: `RemoveUnusedForbiddenImportRule` emits `AUTOMATIC [(1, 0, 11, '')]` deleting `import os; ` on `import os; import forbidden_mod`. Distinct from closed #22 (which fixed `; x = 1` syntax corruption). Ready for fix. |
+| [#109](https://github.com/v3ravani/buttress/issues/109) | **Confirmed** | P2 | Dynamically reproduced for all three rules with `SimpleNamespace(project_root=t)`: `RemoveUnusedForbiddenImportRule` emits `AUTOMATIC [(1, 0, 11, '')]` deleting `import os; `, while `WrapTypeCheckingGuardRule` and `LazyImportWrapperRule` both inspect `'os'` (`MANUAL`) instead of the target import. Distinct from closed #22 (which fixed `; x = 1` syntax corruption). Ready for fix. |
 | [#110](https://github.com/v3ravani/buttress/issues/110) | **Confirmed** | P2 | Dynamically reproduced: `analyze_symbol_usage()` returns `total_references == 0` for `forbidden_mod.attr: int = 1`. Ready for fix. |
 | [#111](https://github.com/v3ravani/buttress/issues/111) | **Confirmed** | P2 | Dynamically reproduced: `wrap_in_type_checking()` raises `SourceTransformationError` (`unexpected indent`) on `if TYPE_CHECKING: import typing_only`. Ready for fix. |
 | [#112](https://github.com/v3ravani/buttress/issues/112) | **Confirmed** | P2 | Dynamically reproduced: `buttress check -f json` after `baseline create` exits `0` with `total_findings: 0` but `passed: false`, `failed_contracts: 1`. Ready for fix. |

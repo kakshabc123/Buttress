@@ -10,7 +10,7 @@ from pathlib import Path
 
 ISSUES = [
     {
-        "title": "[Bug][P1] validate_host() accepts userinfo (@) and path/query/fragment suffixes in HTTP Host header",
+        "title": "[Bug][P2] validate_host() accepts userinfo (@) and path/query/fragment suffixes in HTTP Host header",
         "body": """**Problem**
 `validate_host()` parses `f"http://{host_header.strip()}"` with `urllib.parse.urlparse()` and only validates `parsed.hostname` and `parsed.port`, without rejecting `parsed.username`, `parsed.password`, `parsed.path`, `parsed.query`, `parsed.fragment`, or whitespace/control characters.
 
@@ -213,7 +213,7 @@ Data loss / broken code: unrelated imports on semicolon-separated lines are dele
 Windows (`win32`), Python `3.14.6`, `buttress 0.2.2` (`249bd45`).
 
 **Verification**
-Reproduced via `RemoveUnusedForbiddenImportRule().evaluate(...)` (`FixabilityStatus.AUTOMATIC [(1, 0, 11, '')]`).
+Reproduced via `RemoveUnusedForbiddenImportRule().evaluate(...)` (`FixabilityStatus.AUTOMATIC [(1, 0, 11, '')]`), `WrapTypeCheckingGuardRule().evaluate(...)` (`FixabilityStatus.MANUAL` on `'os'`), and `LazyImportWrapperRule().evaluate(...)` (`FixabilityStatus.MANUAL` on `'os'`).
 
 **Suggested direction**
 Pass `symbol` (or column span / `target_module`) to `find_import_node_at_line()` so it selects the matching import node on semicolon-separated lines.""",
