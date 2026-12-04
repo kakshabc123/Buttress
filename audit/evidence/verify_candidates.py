@@ -49,7 +49,7 @@ def main() -> None:
         res = CliRunner().invoke(cli, ["--root", str(t), "show"])
         record("show_wrong_exit_code_on_security_error", res.exit_code == 3, {"exit_code": res.exit_code, "output": res.output.strip()})
 
-    # 3. deadcode scan -o double stdout
+    # 3. deadcode scan -o double stdout (Issue #119)
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "src" / "pkg").mkdir(parents=True)
@@ -57,9 +57,21 @@ def main() -> None:
         (t / "src" / "pkg" / "unused.py").write_text("def foo(): return 1\n", encoding="utf-8")
         (t / "buttress.toml").write_text('source_roots = ["src"]\n', encoding="utf-8")
         out_f = t / "dead.txt"
-        res = CliRunner().invoke(cli, ["--root", str(t), "deadcode", "scan", "-o", str(out_f)])
-        count_hdr = res.output.count("Dead Code")
-        record("deadcode_double_stdout", count_hdr >= 2, {"header_count": count_hdr, "exit_code": res.exit_code})
+        res_with_out = CliRunner().invoke(cli, ["--root", str(t), "deadcode", "scan", "-o", str(out_f)])
+        res_no_out = CliRunner().invoke(cli, ["--root", str(t), "deadcode", "scan"])
+        file_text = out_f.read_text(encoding="utf-8")
+        count_with_out = res_with_out.output.count("Buttress Dead-Code Candidate Scan")
+        count_no_out = res_no_out.output.count("Buttress Dead-Code Candidate Scan")
+        record(
+            "deadcode_double_stdout",
+            count_with_out == 2 and count_no_out == 1 and "Buttress Dead-Code Candidate Scan" in file_text,
+            {
+                "with_out_header_count": count_with_out,
+                "without_out_header_count": count_no_out,
+                "file_len": len(file_text),
+                "exit_code": res_with_out.exit_code,
+            },
+        )
 
     # 4. buttress check -f json with baseline
     with tempfile.TemporaryDirectory() as tmp:
@@ -81,12 +93,16 @@ def main() -> None:
             {"exit_code": res.exit_code, "passed": data.get("passed"), "failed_contracts": data.get("failed_contracts"), "total_findings": data.get("total_findings")},
         )
 
-    # 5. buttress init --non-interactive --yes still prompts
+    # 5. buttress init --non-interactive --yes still prompts (Issue #120)
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "buttress.toml").write_text('source_roots = ["."]\n', encoding="utf-8")
         res = CliRunner().invoke(cli, ["--root", str(t), "init", "--non-interactive", "--yes"])
-        record("init_noninteractive_yes_prompts", "Overwrite existing" in res.output, {"exit_code": res.exit_code, "output": res.output.strip()})
+        record(
+            "init_noninteractive_yes_prompts",
+            "already exists. Overwrite? [y/N]" in res.output and res.exit_code == 1,
+            {"exit_code": res.exit_code, "output": res.output.strip()},
+        )
 
     # 6. buttress mod delete <missing> rewrites config
     with tempfile.TemporaryDirectory() as tmp:
@@ -124,7 +140,8 @@ def main() -> None:
         txt = (t / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         record("pre_commit_force_duplicates", txt.count("id: buttress") > 1, {"count": txt.count("id: buttress")})
 
-    # 9. Remediation semicolon-separated import targeting
+    # 9. Remediation semicolon-separated import targeting (Issue #109)
+    from types import SimpleNamespace
     from buttress.domain.finding import Finding, Severity
     from buttress.domain.module import SourceLocation
     from buttress.remediation.rules.builtin.remove_unused_forbidden_import import RemoveUnusedForbiddenImportRule
@@ -141,11 +158,12 @@ def main() -> None:
             location=SourceLocation(Path("a.py"), 1, 11),
             import_chain=("a", "forbidden_mod"),
         )
-        prop = RemoveUnusedForbiddenImportRule().evaluate(f_semi, {"project_root": t})
+        prop = RemoveUnusedForbiddenImportRule().evaluate(f_semi, SimpleNamespace(project_root=t))
+        edits = [(e.start_line, e.start_col, e.end_col, e.replacement) for e in prop.edits] if prop else []
         record(
             "remediation_semicolon_wrong_import",
-            prop is not None and prop.fixability.value == "automatic",
-            {"fixability": prop.fixability.value if prop else None, "edits": [(e.start_line, e.start_col, e.end_col, e.replacement) for e in prop.edits] if prop else []},
+            prop is not None and prop.fixability.value == "automatic" and edits == [(1, 0, 11, "")],
+            {"fixability": prop.fixability.value if prop else None, "edits": edits},
         )
 
     # 10. SemanticImportTransformer.transform deletes co-located statement
@@ -179,17 +197,75 @@ def main() -> None:
     except Exception as exc:
         record("wrap_type_checking_single_line_if", True, {"exc": f"{type(exc).__name__}: {exc}"})
 
-    # 13. validate_host accepts userinfo and path/query
+    # 13. validate_host accepts userinfo and path/query + real HTTP request test (Issue #104)
+    import http.client
+    from buttress.api import Project
     from buttress.server.security import validate_host
+    from buttress.server.server import ButtressServer
+
+    http_statuses: dict[str, int] = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        (t / "src" / "pkg").mkdir(parents=True)
+        (t / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (t / "buttress.toml").write_text('source_roots = ["src"]\n', encoding="utf-8")
+        proj = Project.open(t)
+        srv = ButtressServer(proj, host="127.0.0.1", port=0)
+        srv.start_background()
+        try:
+            for label, host_hdr in [
+                ("userinfo", f"evil.com@127.0.0.1:{srv.actual_port}"),
+                ("path", f"127.0.0.1:{srv.actual_port}/evil"),
+            ]:
+                conn = http.client.HTTPConnection("127.0.0.1", srv.actual_port, timeout=5)
+                conn.putrequest("GET", "/api/v1/project", skip_host=True)
+                conn.putheader("Host", host_hdr)
+                conn.endheaders()
+                resp = conn.getresponse()
+                resp.read()
+                http_statuses[label] = resp.status
+                conn.close()
+        finally:
+            srv.stop()
 
     record(
         "validate_host_userinfo_path_bypass",
-        validate_host("evil.com@127.0.0.1:8765", 8765) and validate_host("127.0.0.1:8765/evil", 8765),
+        validate_host("evil.com@127.0.0.1:8765", 8765)
+        and validate_host("127.0.0.1:8765/evil", 8765)
+        and http_statuses.get("userinfo") == 200
+        and http_statuses.get("path") == 200,
         {
-            "userinfo": validate_host("evil.com@127.0.0.1:8765", 8765),
-            "path": validate_host("127.0.0.1:8765/evil", 8765),
+            "userinfo_unit": validate_host("evil.com@127.0.0.1:8765", 8765),
+            "path_unit": validate_host("127.0.0.1:8765/evil", 8765),
+            "http_statuses": http_statuses,
         },
     )
+
+    # 13b. path_utils.is_safe_subpath fallback on resolve() OSError (Issue #105)
+    from unittest.mock import patch
+    from buttress.utils.path_utils import is_safe_subpath
+
+    base = Path("C:/safe_base")
+    with patch.object(Path, "resolve", side_effect=OSError("ELOOP")):
+        bypassed = is_safe_subpath(base / ".." / "outside.py", base)
+    record("path_utils_resolve_oserror_bypass", bypassed is True, {"is_safe_subpath": bypassed})
+
+    # 13c. Project.scan(force=True) stale cache_dir after buttress.toml edit (Issue #107)
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        (t / "src" / "pkg").mkdir(parents=True)
+        (t / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (t / "buttress.toml").write_text('source_roots = ["src"]\ncache_dir = ".cache_a"\n', encoding="utf-8")
+        proj = Project.open(t)
+        proj.scan()
+        (t / "buttress.toml").write_text('source_roots = ["src"]\ncache_dir = ".cache_b"\n', encoding="utf-8")
+        proj.scan(force=True)
+        cm = proj._analysis_service.scanner.cache_manager
+        record(
+            "project_scan_force_stale_cache_dir",
+            cm is not None and cm.cache_dir != (t / ".cache_b"),
+            {"expected": str(t / ".cache_b"), "actual": str(cm.cache_dir) if cm else None},
+        )
 
     # 14. update_toml_transaction nested inside locked_file_transaction deadlocks
     from buttress.utils.atomic_write import locked_file_transaction, update_toml_transaction

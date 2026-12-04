@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 ISSUES = [
@@ -740,9 +742,53 @@ Add `if (isStale() || seq !== selectSeq) return;` at the start of the `catch (er
 ]
 
 
+def _validate_candidates_before_create(verified_path: Path) -> dict[str, dict[str, object]]:
+    if not verified_path.is_file():
+        raise SystemExit(f"Verification evidence file missing: {verified_path}")
+    data = json.loads(verified_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit("verified_candidates.json must be a JSON object.")
+    return data
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Create verified GitHub issues from audit evidence.")
+    parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="Required flag to prevent accidental duplicate issue creation.",
+    )
+    args = parser.parse_args()
+    if not args.confirm:
+        raise SystemExit("Refusing to create GitHub issues without --confirm.")
+
+    evidence_dir = Path(__file__).resolve().parent
+    verified = _validate_candidates_before_create(evidence_dir / "verified_candidates.json")
+
+    for item in ISSUES:
+        key = item.get("candidate_key")
+        if key:
+            entry = verified.get(key)
+            if not isinstance(entry, dict) or entry.get("reproduced") is not True:
+                raise SystemExit(
+                    f"Cannot create issue for '{item['title']}': candidate '{key}' is not reproduced=true."
+                )
+        elif "**Verification**" not in item.get("body", "") or "**Evidence**" not in item.get("body", ""):
+            raise SystemExit(f"Cannot create issue without Verification/Evidence sections: {item['title']}")
+
+    existing_raw = subprocess.run(
+        ["gh", "issue", "list", "--state", "all", "--limit", "200", "--json", "title"],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout
+    existing_titles = {row["title"] for row in json.loads(existing_raw)}
+
     created: list[dict[str, str]] = []
     for item in ISSUES:
+        if item["title"] in existing_titles:
+            print(f"Skipping duplicate title: {item['title']}", file=sys.stderr)
+            continue
         proc = subprocess.run(
             ["gh", "issue", "create", "--label", "bug", "--title", item["title"], "--body-file", "-"],
             input=item["body"],
@@ -755,7 +801,7 @@ def main() -> None:
         created.append({"number": num, "title": item["title"], "url": url, "labels": "bug"})
         print(f"Created #{num}: {url}")
 
-    out_json = Path(__file__).resolve().parent / "created_issues.json"
+    out_json = evidence_dir / "created_issues.json"
     out_json.write_text(json.dumps(created, indent=2), encoding="utf-8")
 
 

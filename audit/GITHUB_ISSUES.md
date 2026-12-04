@@ -1,27 +1,27 @@
-# Created GitHub Issues (`#104`–`#124`)
+# GitHub Issues Review (`#104`–`#124`)
 
-All 21 issues were created in `v3ravani/buttress` with label `bug` after independent verification against `main` (`249bd4538b0467257289509573c1d55e943cdfbb`):
+All 21 issues created in `v3ravani/buttress` (`bug` label) were reviewed against `main` (`249bd4538b0467257289509573c1d55e943cdfbb`), closed issues (`#16`, `#22`, etc.), and `audit/evidence/verify_candidates.py`.
 
-| # | Priority | Title | URL |
+| Issue | Final Classification | Severity | Verification Method & Next Action |
 | --- | --- | --- | --- |
-| #104 | P1 | `validate_host()` accepts userinfo (`@`) and path/query/fragment suffixes in HTTP `Host` header | https://github.com/v3ravani/buttress/issues/104 |
-| #105 | P2 | `path_utils.normalize_path()` returns un-normalized `..` paths on `resolve()` failure, bypassing `is_safe_subpath()` | https://github.com/v3ravani/buttress/issues/105 |
-| #106 | P2 | `update_toml_transaction()` self-deadlocks when nested inside `locked_file_transaction()` on the same thread | https://github.com/v3ravani/buttress/issues/106 |
-| #107 | P2 | `Project`: unsynchronized `self.config` mutations and stale plugin/cache state after `scan(force=True)` | https://github.com/v3ravani/buttress/issues/107 |
-| #108 | P2 | `AnalysisService.scan_project()` reuses stale `SqliteCacheStore` when `cache_dir` changes | https://github.com/v3ravani/buttress/issues/108 |
-| #109 | P2 | Built-in remediation rules target the wrong import on semicolon-separated lines | https://github.com/v3ravani/buttress/issues/109 |
-| #110 | P2 | `SymbolUsageVisitor.visit_AnnAssign()` ignores `node.target`, causing false-positive import removal | https://github.com/v3ravani/buttress/issues/110 |
-| #111 | P2 | `SourceCodeTransformer.wrap_in_type_checking()` produces invalid indentation on single-line or indented `if TYPE_CHECKING` blocks | https://github.com/v3ravani/buttress/issues/111 |
-| #112 | P2 | `buttress check -f json` reports `passed: false` and `failed_contracts > 0` when all findings are baselined | https://github.com/v3ravani/buttress/issues/112 |
-| #113 | P2 | `extract_buttress_section()` raises unhandled `AttributeError` when `[tool.buttress]` in `pyproject.toml` is not a table | https://github.com/v3ravani/buttress/issues/113 |
-| #114 | P2 | `ButtressConfig.normalize_contracts_list()` silently drops malformed dict-style `contracts` entries | https://github.com/v3ravani/buttress/issues/114 |
-| #115 | P2 | `ignore_imports` advertised for `public_interface` and `module_policy` is silently dropped by `ContractRegistry.create_contract()` | https://github.com/v3ravani/buttress/issues/115 |
-| #116 | P2 | `ModulePolicyContract._find_matching_policy()` skips `*` and `**` wildcards in target-side `visibility` and `is_unchecked` lookups | https://github.com/v3ravani/buttress/issues/116 |
-| #117 | P2 | `extract_public_interface()` ignores PEP 526 annotated `__all__` declarations (`ast.AnnAssign`) | https://github.com/v3ravani/buttress/issues/117 |
-| #118 | P3 | `buttress show` hardcodes exit code 3 (`Configuration Error`) for `SecurityTraversalError` and `PluginLoadError` | https://github.com/v3ravani/buttress/issues/118 |
-| #119 | P3 | `buttress deadcode scan -o <file>` prints the report twice to stdout | https://github.com/v3ravani/buttress/issues/119 |
-| #120 | P3 | `buttress init --non-interactive --yes` still prompts via `click.confirm()` and aborts | https://github.com/v3ravani/buttress/issues/120 |
-| #121 | P3 | `buttress mod delete <missing>` unconditionally rewrites TOML config and strips comments | https://github.com/v3ravani/buttress/issues/121 |
-| #122 | P3 | `PluginLoader.load_file()` leaks `_buttress_plugin_*` entries in `sys.modules` when `exec_module()` fails | https://github.com/v3ravani/buttress/issues/122 |
-| #123 | P3 | `install_pre_commit_hook(..., force=True)` appends duplicate `id: buttress` hook entries | https://github.com/v3ravani/buttress/issues/123 |
-| #124 | P3 | `inspector.js`: `selectModule()` `catch` block overwrites newer module details after a slow failing request | https://github.com/v3ravani/buttress/issues/124 |
+| [#104](https://github.com/v3ravani/buttress/issues/104) | **Confirmed** | **P2** *(reassessed from P1)* | Dynamically reproduced via `validate_host()` and real HTTP `ButtressServer` requests (`HTTP 200` on `evil.com@127.0.0.1` and `/evil`). Reassessed to P2 (no browser exploit demonstrated). Ready for fix. |
+| [#105](https://github.com/v3ravani/buttress/issues/105) | **Needs More Evidence** *(source + mocked `OSError`)* | P2 | Source inspection + mocked `Path.resolve` `OSError("ELOOP")` confirm `is_safe_subpath()` returns `True` for `base/../outside.py`; real OS `ELOOP` caller exploit not reproduced on Windows. |
+| [#106](https://github.com/v3ravani/buttress/issues/106) | **Confirmed** | P2 | Dynamically reproduced: nested `update_toml_transaction()` inside `locked_file_transaction()` raises `TimeoutError`. Ready for fix. |
+| [#107](https://github.com/v3ravani/buttress/issues/107) | **Confirmed** *(source inspection)* | P2 | Source inspection confirms `add_or_update_contract`, `delete_contract`, `save_contracts`, and `sync` mutate `self.config` without `self._lock`, and `scan(force=True)` does not reload plugins when `plugins` changes on disk (note: `cache_dir` *is* updated by `AnalysisService.scan_project()`, which triggers #108). Ready for fix. |
+| [#108](https://github.com/v3ravani/buttress/issues/108) | **Confirmed** | P2 | Dynamically reproduced: reusing `AnalysisService` across `c1` and `c2` writes `c1/metadata.sqlite3` and never creates `c2/metadata.sqlite3`. Ready for fix. |
+| [#109](https://github.com/v3ravani/buttress/issues/109) | **Confirmed** | P2 | Dynamically reproduced with `SimpleNamespace(project_root=t)`: `RemoveUnusedForbiddenImportRule` emits `AUTOMATIC [(1, 0, 11, '')]` deleting `import os; ` on `import os; import forbidden_mod`. Distinct from closed #22 (which fixed `; x = 1` syntax corruption). Ready for fix. |
+| [#110](https://github.com/v3ravani/buttress/issues/110) | **Confirmed** | P2 | Dynamically reproduced: `analyze_symbol_usage()` returns `total_references == 0` for `forbidden_mod.attr: int = 1`. Ready for fix. |
+| [#111](https://github.com/v3ravani/buttress/issues/111) | **Confirmed** | P2 | Dynamically reproduced: `wrap_in_type_checking()` raises `SourceTransformationError` (`unexpected indent`) on `if TYPE_CHECKING: import typing_only`. Ready for fix. |
+| [#112](https://github.com/v3ravani/buttress/issues/112) | **Confirmed** | P2 | Dynamically reproduced: `buttress check -f json` after `baseline create` exits `0` with `total_findings: 0` but `passed: false`, `failed_contracts: 1`. Ready for fix. |
+| [#113](https://github.com/v3ravani/buttress/issues/113) | **Confirmed** | P2 | Dynamically reproduced: `load_config()` raises `AttributeError` when `[tool.buttress]` is a list. Ready for fix. |
+| [#114](https://github.com/v3ravani/buttress/issues/114) | **Confirmed** | P2 | Dynamically reproduced: `ButtressConfig(contracts={"layers": ["invalid_entry"], "forbidden": 123}).contracts == []`. Ready for fix. |
+| [#115](https://github.com/v3ravani/buttress/issues/115) | **Confirmed** | P2 | Dynamically reproduced: `ContractRegistry.create_contract()` drops `ignore_imports` on `public_interface` and `module_policy`. Ready for fix. |
+| [#116](https://github.com/v3ravani/buttress/issues/116) | **Confirmed** | P2 | Dynamically reproduced: `ModulePolicyContract._find_matching_policy()` returns `None` for `path="*"`. Distinct from #16 (which addressed global `[[deprecated_dependencies]]` `*` duplication/internal false positives, leaving explicit `*` `visibility`/`unchecked` unreachable). Ready for fix. |
+| [#117](https://github.com/v3ravani/buttress/issues/117) | **Confirmed** | P2 | Dynamically reproduced: `extract_public_interface()` ignores `__all__: list[str] = [...]` (`ast.AnnAssign`). Ready for fix. |
+| [#118](https://github.com/v3ravani/buttress/issues/118) | **Confirmed** | P3 | Dynamically reproduced: `buttress show` exits `3` instead of `5` on `SecurityTraversalError`. Ready for fix. |
+| [#119](https://github.com/v3ravani/buttress/issues/119) | **Confirmed** | P3 | Dynamically reproduced: `deadcode scan -o dead.txt` prints `"Buttress Dead-Code Candidate Scan"` twice (`with_out_header_count: 2`, `without_out_header_count: 1`). Ready for fix. |
+| [#120](https://github.com/v3ravani/buttress/issues/120) | **Confirmed** | P3 | Dynamically reproduced: `buttress init --non-interactive --yes` prompts `already exists. Overwrite? [y/N]:Aborted!` and exits `1`. Ready for fix. |
+| [#121](https://github.com/v3ravani/buttress/issues/121) | **Confirmed** | P3 | Dynamically reproduced: `buttress mod delete missing.mod` rewrites `buttress.toml` and strips comments. Ready for fix. |
+| [#122](https://github.com/v3ravani/buttress/issues/122) | **Confirmed** | P3 | Dynamically reproduced: failed `PluginLoader.load_file()` leaves `_buttress_plugin_*` in `sys.modules`. Ready for fix. |
+| [#123](https://github.com/v3ravani/buttress/issues/123) | **Confirmed** | P3 | Dynamically reproduced: `install_pre_commit_hook(..., force=True)` appends duplicate `id: buttress`. Ready for fix. |
+| [#124](https://github.com/v3ravani/buttress/issues/124) | **Confirmed** *(source inspection)* | P3 | Source inspection of `src/buttress/server/static/js/views/inspector.js:66-80, 207-209` confirms `catch (err)` omits `if (isStale() || seq !== selectSeq) return;`. Needs browser test when fixing. |

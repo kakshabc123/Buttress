@@ -10,13 +10,15 @@
     "reproduced": true,
     "detail": {
       "exit_code": 3,
-      "output": "Configuration Error: [INF_SECURITY_TRAVERSAL] Path traversal breach: path \n'../outside.py' escapes base directory \n'C:\\Users\\ravan\\AppData\\Local\\Temp\\tmplja1wnjp': Plugin file path \n'../outside.py' resolves outside project root \n'C:\\Users\\ravan\\AppData\\Local\\Temp\\tmplja1wnjp'.\nRemediation: Ensure all referenced file paths reside strictly within the \nproject boundary."
+      "output": "Configuration Error: [INF_SECURITY_TRAVERSAL] Path traversal breach: path \n'../outside.py' escapes base directory \n'C:\\Users\\ravan\\AppData\\Local\\Temp\\tmp9l7kk2jc': Plugin file path \n'../outside.py' resolves outside project root \n'C:\\Users\\ravan\\AppData\\Local\\Temp\\tmp9l7kk2jc'.\nRemediation: Ensure all referenced file paths reside strictly within the \nproject boundary."
     }
   },
   "deadcode_double_stdout": {
-    "reproduced": false,
+    "reproduced": true,
     "detail": {
-      "header_count": 0,
+      "with_out_header_count": 2,
+      "without_out_header_count": 1,
+      "file_len": 444,
       "exit_code": 0
     }
   },
@@ -30,10 +32,10 @@
     }
   },
   "init_noninteractive_yes_prompts": {
-    "reproduced": false,
+    "reproduced": true,
     "detail": {
       "exit_code": 1,
-      "output": "Configuration file C:\\Users\\ravan\\AppData\\Local\\Temp\\tmpodb3xf21\\buttress.toml already exists. Overwrite? [y/N]:Aborted!"
+      "output": "Configuration file C:\\Users\\ravan\\AppData\\Local\\Temp\\tmp03txvqwg\\buttress.toml already exists. Overwrite? [y/N]:Aborted!"
     }
   },
   "mod_delete_missing_rewrites_toml": {
@@ -47,7 +49,7 @@
     "reproduced": true,
     "detail": {
       "leaked": [
-        "_buttress_plugin_broken_plug_fb5dceb07c88"
+        "_buttress_plugin_broken_plug_029fab6b4459"
       ]
     }
   },
@@ -58,10 +60,17 @@
     }
   },
   "remediation_semicolon_wrong_import": {
-    "reproduced": false,
+    "reproduced": true,
     "detail": {
-      "fixability": "blocked",
-      "edits": []
+      "fixability": "automatic",
+      "edits": [
+        [
+          1,
+          0,
+          11,
+          ""
+        ]
+      ]
     }
   },
   "semantic_transformer_deletes_colocated_stmt": {
@@ -85,14 +94,31 @@
   "validate_host_userinfo_path_bypass": {
     "reproduced": true,
     "detail": {
-      "userinfo": true,
-      "path": true
+      "userinfo_unit": true,
+      "path_unit": true,
+      "http_statuses": {
+        "userinfo": 200,
+        "path": 200
+      }
+    }
+  },
+  "path_utils_resolve_oserror_bypass": {
+    "reproduced": true,
+    "detail": {
+      "is_safe_subpath": true
+    }
+  },
+  "project_scan_force_stale_cache_dir": {
+    "reproduced": false,
+    "detail": {
+      "expected": "C:\\Users\\ravan\\AppData\\Local\\Temp\\tmpi4fte032\\.cache_b",
+      "actual": "C:\\Users\\ravan\\AppData\\Local\\Temp\\tmpi4fte032\\.cache_b"
     }
   },
   "update_toml_tx_nested_deadlock": {
     "reproduced": true,
     "detail": {
-      "exc": "TimeoutError: Timed out acquiring interprocess lock on C:\\Users\\ravan\\AppData\\Local\\Temp\\tmpvixo02fi\\buttress.toml.lock"
+      "exc": "TimeoutError: Timed out acquiring interprocess lock on C:\\Users\\ravan\\AppData\\Local\\Temp\\tmpgkngiwtb\\buttress.toml.lock"
     }
   },
   "module_policy_ancestor_false_positive": {

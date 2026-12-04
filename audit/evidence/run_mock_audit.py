@@ -15,6 +15,12 @@ from buttress.server.server import ButtressServer
 
 def main() -> None:
     mock_root = Path(__file__).resolve().parents[1] / "mock_codebase"
+    if not mock_root.is_dir():
+        raise SystemExit(
+            f"Local-only mock fixture not found at '{mock_root}'. "
+            "audit/mock_codebase/ is intentionally excluded from Git and PyPI distributions; "
+            "see audit/MOCK_CODEBASE_SPEC.md to recreate or supply it locally before running this harness."
+        )
     out_dir = Path(__file__).resolve().parent / "api"
     out_dir.mkdir(parents=True, exist_ok=True)
 

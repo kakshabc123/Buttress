@@ -1,13 +1,15 @@
 # Feature Coverage Checklist
 
-| Area | Tested Via | Status | Notes |
+| Area | Verification Scope | Status | Notes |
 | --- | --- | --- | --- |
-| Dependency Graph & Scanner | Mock codebase (`scan`, `Project.scan`), Unit suite | Pass | Nodes, edges, relative/wildcard/alias/dynamic/`TYPE_CHECKING` imports, cycles, unresolved imports |
-| Contracts (`layers`, `forbidden`, `protected`, `acyclic_siblings`, `public_interface`, `module_policy`) | Mock codebase (`check`), Unit + Parity suites | Pass | All expected violations detected; `includes` (`base_rules.toml`) and `[profiles.ci]` resolved |
-| External Manifests | Mock codebase (`check-external`, `--strict`), Unit suite | Pass | `pyproject.toml` + PEP 735 `[dependency-groups]` parsed; `tomli` flagged |
-| Contract Audit & Stale Ignores | Mock codebase (`contracts audit`), E2E | Pass | Detected `# buttress: ignore[NonExistentRule]` |
-| Remediation & Rollback | Mock codebase disposable copy (`fix --preview`, `apply`, `rollback`), Unit + E2E | Pass | Conflicts detected; apply + rollback verified |
-| Cache & SQLite Recovery | Unit suite (`test_caching.py`) + mock codebase (`cache status`) | Pass | Deferred Windows handle recovery verified in baseline |
-| CLI Commands & Exit Codes | Mock codebase CLI probes + Unit suite | Pass | Exit codes 0, 1, 2, 3, 4 observed |
-| REST API & Web UI | Mock codebase REST probes + Playwright E2E (20 tests) | Pass | 18 endpoints + 11 UI views verified |
-| Source Code / Security / Perf Deep Audit | 3 parallel read-only subagent audits + manual verification | In Progress | Awaiting subagent findings & independent reproduction |
+| Dependency Graph & Scanner | Mock codebase (`scan`, `Project.scan`) + Unit suite | Passed | Nodes, edges, relative/wildcard/alias/dynamic/`TYPE_CHECKING` imports, cycles, unresolved imports |
+| Contracts (`layers`, `forbidden`, `protected`, `acyclic_siblings`, `public_interface`, `module_policy`) | Mock codebase (`check`) + Unit + Parity suites | Passed | Expected violations detected; `includes` and `[profiles.ci]` resolved (note #115/#116 edge-case gaps) |
+| External Manifests | Mock codebase (`check-external`, `--strict`) + Unit suite | Passed | `pyproject.toml` + PEP 735 `[dependency-groups]` parsed; `tomli` flagged |
+| Contract Audit & Stale Ignores | Mock codebase (`contracts audit`) + E2E | Passed | Detected `# buttress: ignore[NonExistentRule]` |
+| Remediation & Rollback (Mock Codebase) | Disposable copy of `mock_codebase/` (`fix --preview`, `apply`, `rollback`) | Partial | Safe fixes applied (`verification_status: "partial"` due to remaining intentional violations); rollback succeeded (`rollback_verification: "success"`) |
+| Cache & SQLite Recovery | Unit suite (`test_caching.py`) + mock `cache status` | Passed | Deferred Windows recovery verified in baseline; stale `AnalysisService` `cache_dir` reuse filed as #108 |
+| CLI Commands & Exit Codes | Mock CLI probes + `verify_candidates.py` + Unit suite | Partial | Core commands tested; 4 CLI defects filed (#112, #118, #119, #120, #121) |
+| REST API (Mock Codebase) | 18 `GET` endpoint probes (`run_mock_audit.py`) | Partial | Read-only `GET` smoke tests passed (16x `200`, 2x `404`); mutating `POST`/`PUT`/`DELETE` workflows on `mock_codebase/` were **Not Tested** |
+| Web UI (Baseline Playwright E2E) | `tests/e2e/test_browser_audit.py` | Passed | All 20 baseline Playwright tests passed across 11 UI views on E2E fixtures |
+| Web UI (Mock Codebase) | Live browser against `mock_codebase/` | Not Tested | `mock_codebase/` was exercised via REST `GET` probes, not Playwright |
+| POSIX `os.fork()` Lock Tests | `test_remediation_transaction_safety.py` | Not Tested | 3 POSIX `fork` tests skipped on Windows |
