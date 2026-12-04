@@ -715,6 +715,80 @@ def test_resolve_import_target_import_from_package_precision(tmp_path: Path) -> 
     assert sym5 is None
 
 
+def test_resolve_import_target_single_import_from_package_precision(tmp_path: Path) -> None:
+    import ast
+    from types import SimpleNamespace
+
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    # 1. Single ImportFrom from wrong package targeting pkg.forbidden_mod -> fails safely
+    tree_wrong = ast.parse("from unrelated_package import forbidden_mod\n")
+    node_wrong, sym_wrong = SourceCodeTransformer.resolve_import_target(
+        tree_wrong, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node_wrong is None
+    assert sym_wrong is None
+
+    # All three affected rules must return MANUAL with no edits and agree in can_remediate()
+    p_wrong = tmp_path / "single_wrong_pkg.py"
+    p_wrong.write_text(
+        "from unrelated_package import forbidden_mod\n\n"
+        "def run(x: 'forbidden_mod.T'):\n"
+        "    return forbidden_mod.val\n",
+        encoding="utf-8",
+    )
+    f_wrong = Finding(
+        id="f_single_wrong",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of pkg.forbidden_mod",
+        location=SourceLocation(file_path=Path("single_wrong_pkg.py"), line=1, column=0),
+        import_chain=("single_wrong_pkg", "pkg.forbidden_mod"),
+    )
+    ctx = SimpleNamespace(project_root=tmp_path)
+    for rule in (
+        RemoveUnusedForbiddenImportRule(),
+        WrapTypeCheckingGuardRule(),
+        LazyImportWrapperRule(),
+    ):
+        assert rule.can_remediate(f_wrong, ctx) is False
+        proposal = rule.evaluate(f_wrong, ctx)
+        assert proposal.fixability == FixabilityStatus.MANUAL
+        assert not proposal.edits
+
+    # 2. Single ImportFrom from matching package -> matches
+    tree_ok = ast.parse("from pkg import forbidden_mod\n")
+    node_ok, sym_ok = SourceCodeTransformer.resolve_import_target(
+        tree_ok, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node_ok, ast.ImportFrom)
+    assert node_ok.module == "pkg"
+    assert sym_ok == "forbidden_mod"
+
+    # 3. Single ImportFrom aliased from matching package -> returns fm
+    tree_alias = ast.parse("from pkg import forbidden_mod as fm\n")
+    node_alias, sym_alias = SourceCodeTransformer.resolve_import_target(
+        tree_alias, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node_alias, ast.ImportFrom)
+    assert node_alias.module == "pkg"
+    assert sym_alias == "fm"
+
+    # 4. Single ImportFrom without qualified package info & relative import continue working
+    tree_unqualified = ast.parse("from custom_pkg import helper\n")
+    node_unq, sym_unq = SourceCodeTransformer.resolve_import_target(tree_unqualified, 1)
+    assert isinstance(node_unq, ast.ImportFrom)
+    assert sym_unq == "helper"
+
+    tree_rel = ast.parse("from . import forbidden_mod as fm\n")
+    node_rel, sym_rel = SourceCodeTransformer.resolve_import_target(
+        tree_rel, 1, target_module="pkg.forbidden_mod"
+    )
+    assert isinstance(node_rel, ast.ImportFrom)
+    assert sym_rel == "fm"
+
+
 def test_remove_unused_forbidden_import_semicolon_line_cases(tmp_path: Path) -> None:
     import ast
     from types import SimpleNamespace

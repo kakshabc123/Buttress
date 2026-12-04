@@ -767,6 +767,25 @@ class SourceCodeTransformer:
         return None
 
     @staticmethod
+    def _is_import_from_compatible_with_target(
+        node: ast.ImportFrom,
+        target_module: str,
+    ) -> bool:
+        """Return True if an ImportFrom node's module path is compatible with `target_module`."""
+        if node.module is None:
+            return True
+        if node.module == target_module:
+            return True
+        if any(f"{node.module}.{a.name}" == target_module for a in node.names):
+            return True
+        if node.level > 0 and (
+            target_module.endswith("." + node.module)
+            or any(target_module.endswith(f".{node.module}.{a.name}") for a in node.names)
+        ):
+            return True
+        return False
+
+    @staticmethod
     def resolve_import_target(
         tree: ast.AST,
         target_line: int,
@@ -776,7 +795,8 @@ class SourceCodeTransformer:
     ) -> tuple[Optional[ast.Import | ast.ImportFrom], Optional[str]]:
         """Resolve the unique `(import_node, local_symbol)` matching a finding on `target_line`.
 
-        When a single import node exists on `target_line`, preserves `extract_imported_symbol()`
+        When a single import node exists on `target_line`, validates `ImportFrom` package paths
+        against qualified `target_module` values before preserving `extract_imported_symbol()`
         resolution. When multiple import statements share `target_line` (e.g. semicolon-separated),
         selects the node and symbol only if they uniquely match the target; returns `(None, None)`
         when no candidate matches or when the match is ambiguous.
@@ -786,6 +806,14 @@ class SourceCodeTransformer:
             return None, None
         if len(candidates) == 1:
             node = candidates[0]
+            if (
+                isinstance(node, ast.ImportFrom)
+                and target_module
+                and not SourceCodeTransformer._is_import_from_compatible_with_target(
+                    node, target_module
+                )
+            ):
+                return None, None
             sym = extract_imported_symbol(
                 node,
                 target_line,
