@@ -82,7 +82,7 @@ _HOSTNAME_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?
 
 def _parse_valid_port(port_str: str) -> Optional[int]:
     """Parse an ASCII decimal port string in the valid TCP/UDP range 1..65535."""
-    if not port_str or not port_str.isascii() or not port_str.isdigit():
+    if not port_str or len(port_str) > 5 or not port_str.isascii() or not port_str.isdigit():
         return None
     port = int(port_str)
     if not 1 <= port <= 65535:

@@ -113,6 +113,12 @@ class TestHostAndCorsSecurity:
     def test_validate_host_rejects_malformed_authorities(self, malformed_host: str) -> None:
         assert validate_host(malformed_host, 8765) is False
 
+    def test_validate_host_rejects_overlong_port_strings_without_raising(self) -> None:
+        assert validate_host("127.0.0.1:100000", 8765) is False
+        assert validate_host("[::1]:100000", 8765) is False
+        assert validate_host(f"127.0.0.1:{'1' * 4305}", 8765) is False
+        assert validate_host(f"[::1]:{'9' * 4305}", 8765) is False
+
     def test_validate_origin_matches_configured_http_authority(self) -> None:
         assert validate_origin(None, "127.0.0.1", 8765) is True
         assert validate_origin("http://127.0.0.1:8765", "127.0.0.1", 8765) is True
