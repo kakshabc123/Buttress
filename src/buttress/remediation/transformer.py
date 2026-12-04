@@ -742,6 +742,7 @@ class SourceCodeTransformer:
                     )
                     or (
                         node.module is None
+                        and "." not in target_module
                         and leaf is not None
                         and (alias.asname == leaf or alias.name == leaf)
                     )
@@ -773,7 +774,7 @@ class SourceCodeTransformer:
     ) -> bool:
         """Return True if an ImportFrom node's module path is compatible with `target_module`."""
         if node.module is None:
-            return True
+            return "." not in target_module
         if node.module == target_module:
             return True
         if any(f"{node.module}.{a.name}" == target_module for a in node.names):

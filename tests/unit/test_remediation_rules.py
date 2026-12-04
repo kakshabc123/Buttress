@@ -775,18 +775,59 @@ def test_resolve_import_target_single_import_from_package_precision(tmp_path: Pa
     assert node_alias.module == "pkg"
     assert sym_alias == "fm"
 
-    # 4. Single ImportFrom without qualified package info & relative import continue working
+    # 4. Single ImportFrom without qualified package info & unqualified relative import continue working
     tree_unqualified = ast.parse("from custom_pkg import helper\n")
     node_unq, sym_unq = SourceCodeTransformer.resolve_import_target(tree_unqualified, 1)
     assert isinstance(node_unq, ast.ImportFrom)
     assert sym_unq == "helper"
 
-    tree_rel = ast.parse("from . import forbidden_mod as fm\n")
-    node_rel, sym_rel = SourceCodeTransformer.resolve_import_target(
-        tree_rel, 1, target_module="pkg.forbidden_mod"
+    tree_rel_unqualified = ast.parse("from . import forbidden_mod as fm\n")
+    node_rel_unq, sym_rel_unq = SourceCodeTransformer.resolve_import_target(
+        tree_rel_unqualified, 1, target_module="forbidden_mod"
     )
-    assert isinstance(node_rel, ast.ImportFrom)
-    assert sym_rel == "fm"
+    assert isinstance(node_rel_unq, ast.ImportFrom)
+    assert sym_rel_unq == "fm"
+
+    # 5. Unresolvable relative ImportFrom (node.module is None) against qualified target fails safely
+    tree_rel_qual = ast.parse("from . import forbidden_mod\n")
+    node_rel_qual, sym_rel_qual = SourceCodeTransformer.resolve_import_target(
+        tree_rel_qual, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node_rel_qual is None
+    assert sym_rel_qual is None
+
+    tree_rel_multi = ast.parse("import os; from . import forbidden_mod\n")
+    node_rel_multi, sym_rel_multi = SourceCodeTransformer.resolve_import_target(
+        tree_rel_multi, 1, target_module="pkg.forbidden_mod"
+    )
+    assert node_rel_multi is None
+    assert sym_rel_multi is None
+
+    p_rel = tmp_path / "relative_unresolvable.py"
+    p_rel.write_text(
+        "from . import forbidden_mod\n\n"
+        "def run(x: 'forbidden_mod.T'):\n"
+        "    return forbidden_mod.val\n",
+        encoding="utf-8",
+    )
+    f_rel = Finding(
+        id="f_rel_unresolvable",
+        rule_name="forbidden",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of pkg.forbidden_mod",
+        location=SourceLocation(file_path=Path("relative_unresolvable.py"), line=1, column=0),
+        import_chain=("relative_unresolvable", "pkg.forbidden_mod"),
+    )
+    for rule in (
+        RemoveUnusedForbiddenImportRule(),
+        WrapTypeCheckingGuardRule(),
+        LazyImportWrapperRule(),
+    ):
+        assert rule.can_remediate(f_rel, ctx) is False
+        proposal = rule.evaluate(f_rel, ctx)
+        assert proposal.fixability == FixabilityStatus.MANUAL
+        assert not proposal.edits
 
 
 def test_remove_unused_forbidden_import_semicolon_line_cases(tmp_path: Path) -> None:
