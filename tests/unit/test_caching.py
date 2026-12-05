@@ -763,3 +763,313 @@ class TestCacheCorruptionRecovery:
         assert stats_results[0]["enabled"] is True
         assert stats_results[0]["file_count"] == 1
         assert not db_path.exists()
+
+
+class TestAnalysisServiceCacheSwitching:
+    """Issue #108: AnalysisService.scan_project() and CacheManager handle cache_dir switches safely."""
+
+    @staticmethod
+    def _make_repo(root: Path, pkg_name: str, body: str) -> None:
+        pkg = root / "src" / pkg_name
+        pkg.mkdir(parents=True, exist_ok=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "mod.py").write_text(body, encoding="utf-8")
+
+    def test_scan_project_switches_cache_dirs_back_and_forth_and_preserves_same_dir(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.application.analysis_service import AnalysisService
+        from buttress.application.context import ApplicationContext
+        from buttress.configuration.models import ButtressConfig
+
+        proj_a = tmp_path / "proj_a"
+        proj_b = tmp_path / "proj_b"
+        self._make_repo(proj_a, "pkg_a", "A = 1\n")
+        self._make_repo(proj_b, "pkg_b", "B = 2\n")
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+        cfg = ButtressConfig(source_roots=["src"])
+
+        svc = AnalysisService()
+
+        # 1-2. Scan A (initializes store_a), then repeat A (must reuse same CacheManager & store)
+        res_a1 = svc.scan_project(
+            ApplicationContext(project_root=proj_a, cache_dir=cache_a, cache_enabled=True),
+            cfg,
+        )
+        assert res_a1.graph.has_node("pkg_a.mod")
+        mgr_a = svc.scanner.cache_manager
+        assert mgr_a is not None
+        store_a = mgr_a.store
+        assert store_a.db_path == cache_a / "metadata.sqlite3"
+        assert (cache_a / "metadata.sqlite3").is_file()
+        assert mgr_a.get_stats()["file_count"] == 2
+
+        svc.scan_project(
+            ApplicationContext(project_root=proj_a, cache_dir=cache_a, cache_enabled=True),
+            cfg,
+        )
+        assert svc.scanner.cache_manager is mgr_a
+        assert svc.scanner.cache_manager.store is store_a
+
+        # 3. Switch to B -> creates new CacheManager and writes to cache_b, leaving cache_a untouched
+        res_b = svc.scan_project(
+            ApplicationContext(project_root=proj_b, cache_dir=cache_b, cache_enabled=True),
+            cfg,
+        )
+        assert res_b.graph.has_node("pkg_b.mod")
+        mgr_b = svc.scanner.cache_manager
+        assert mgr_b is not None and mgr_b is not mgr_a
+        assert mgr_b.store is not store_a
+        assert mgr_b.store.db_path == cache_b / "metadata.sqlite3"
+        assert (cache_b / "metadata.sqlite3").is_file()
+        assert mgr_b.get_stats()["file_count"] == 2
+        # Cache A still exists and only has its 2 pkg_a files
+        assert (cache_a / "metadata.sqlite3").is_file()
+        assert mgr_a.get_stats()["file_count"] == 2
+
+        # 4. Switch back A -> B -> A and verify each DB remains isolated and accurate
+        res_a2 = svc.scan_project(
+            ApplicationContext(project_root=proj_a, cache_dir=cache_a, cache_enabled=True),
+            cfg,
+        )
+        assert res_a2.graph.has_node("pkg_a.mod")
+        assert svc.scanner.cache_manager is not None
+        assert svc.scanner.cache_manager.store.db_path == cache_a / "metadata.sqlite3"
+        assert svc.scanner.cache_manager.get_stats()["file_count"] == 2
+
+    def test_scan_project_cache_disabled_force_refresh_and_injected_scanner(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.application.analysis_service import AnalysisService
+        from buttress.application.context import ApplicationContext
+        from buttress.configuration.models import ButtressConfig
+
+        proj = tmp_path / "proj"
+        self._make_repo(proj, "pkg", "X = 1\n")
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+        cache_c = tmp_path / "cache_c"
+        cfg = ButtressConfig(source_roots=["src"])
+
+        # Injected scanner pre-bound to cache_a
+        injected_mgr = CacheManager(cache_dir=cache_a, enabled=True)
+        _ = injected_mgr.store  # initialize store on cache_a eagerly
+        svc = AnalysisService(scanner=ProjectScanner(cache_manager=injected_mgr))
+
+        # Disable caching -> does not create cache_b
+        svc.scan_project(
+            ApplicationContext(project_root=proj, cache_dir=cache_b, cache_enabled=False),
+            cfg,
+        )
+        assert injected_mgr.enabled is False
+        assert not (cache_b / "metadata.sqlite3").exists()
+
+        # Re-enable with cache_b -> switches away from injected cache_a store
+        svc.scan_project(
+            ApplicationContext(
+                project_root=proj,
+                cache_dir=cache_b,
+                cache_enabled=True,
+                force_refresh=True,
+            ),
+            cfg,
+        )
+        assert svc.scanner.cache_manager is not None
+        assert svc.scanner.cache_manager.force_refresh is True
+        assert svc.scanner.cache_manager.store.db_path == cache_b / "metadata.sqlite3"
+        assert (cache_b / "metadata.sqlite3").is_file()
+        assert not (cache_a / "metadata.sqlite3").exists()
+
+        # Direct CacheManager.cache_dir mutation also refreshes CacheManager.store safely
+        direct_mgr = CacheManager(cache_dir=cache_b, enabled=True)
+        assert direct_mgr.store.db_path == cache_b / "metadata.sqlite3"
+        direct_mgr.cache_dir = cache_c
+        assert direct_mgr.store.db_path == cache_c / "metadata.sqlite3"
+
+    def test_active_cache_session_remains_isolated_when_scan_switches_cache_dir(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.application.analysis_service import AnalysisService
+        from buttress.application.context import ApplicationContext
+        from buttress.configuration.models import ButtressConfig
+
+        proj_a = tmp_path / "proj_a"
+        proj_b = tmp_path / "proj_b"
+        self._make_repo(proj_a, "pkg_a", "A = 1\n")
+        self._make_repo(proj_b, "pkg_b", "B = 2\n")
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+        cfg = ButtressConfig(source_roots=["src"])
+
+        svc = AnalysisService()
+        svc.scan_project(
+            ApplicationContext(project_root=proj_a, cache_dir=cache_a, cache_enabled=True),
+            cfg,
+        )
+        mgr_a = svc.scanner.cache_manager
+        assert mgr_a is not None
+        store_a = mgr_a.store
+
+        session_entered = threading.Event()
+        allow_session_exit = threading.Event()
+        session_errors: list[BaseException] = []
+
+        def _hold_session() -> None:
+            try:
+                with mgr_a.session():
+                    session_entered.set()
+                    assert allow_session_exit.wait(timeout=5.0)
+                    mgr_a.put_cached_file(Path("src/extra.py"), "hextra", 1.0, 10, [], [])
+            except BaseException as exc:  # pragma: no cover
+                session_errors.append(exc)
+
+        t_sess = threading.Thread(target=_hold_session, name="active-cache-a-session")
+        t_sess.start()
+        try:
+            assert session_entered.wait(timeout=5.0)
+            # Switching AnalysisService to cache_b while mgr_a session is active must not disturb store_a
+            svc.scan_project(
+                ApplicationContext(project_root=proj_b, cache_dir=cache_b, cache_enabled=True),
+                cfg,
+            )
+            assert store_a.has_active_sessions is True
+            assert svc.scanner.cache_manager is not None
+            assert svc.scanner.cache_manager.store.db_path == cache_b / "metadata.sqlite3"
+            assert (cache_b / "metadata.sqlite3").is_file()
+            allow_session_exit.set()
+            t_sess.join(timeout=5.0)
+        finally:
+            allow_session_exit.set()
+            if t_sess.is_alive():
+                t_sess.join(timeout=5.0)
+
+        assert not session_errors
+        assert store_a.has_active_sessions is False
+        assert mgr_a.get_cached_file(Path("src/extra.py"), "hextra") is not None
+        assert svc.scanner.cache_manager.get_cached_file(Path("src/extra.py"), "hextra") is None
+
+    def test_direct_cache_dir_change_defers_store_switch_until_session_exits(
+        self, tmp_path: Path
+    ) -> None:
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+        mgr = CacheManager(cache_dir=cache_a, enabled=True)
+        mgr.put_cached_file(Path("src/a0.py"), "ha0", 1.0, 5, [], [])
+        mgr.put_cached_graph("g_a", '{"nodes":[]}', 0, 0)
+        store_a = mgr.store
+
+        in_session = threading.Event()
+        dir_changed = threading.Event()
+        mutator_errors: list[BaseException] = []
+
+        def _mutate_cache_dir() -> None:
+            try:
+                assert in_session.wait(timeout=5.0)
+                mgr.cache_dir = cache_b
+                dir_changed.set()
+            except BaseException as exc:  # pragma: no cover
+                mutator_errors.append(exc)
+
+        t_mut = threading.Thread(target=_mutate_cache_dir, name="cache-dir-mutator")
+        t_mut.start()
+        try:
+            with mgr.session():
+                mgr.put_cached_file(Path("src/a1.py"), "ha1", 1.0, 10, [], [])
+                in_session.set()
+                assert dir_changed.wait(timeout=5.0)
+
+                # Store must not be replaced while session is active; reads/writes stay on cache_a
+                assert mgr.store is store_a
+                assert mgr.get_cached_file(Path("src/a0.py"), "ha0") is not None
+                assert mgr.get_cached_graph("g_a") == '{"nodes":[]}'
+                mgr.put_cached_file(Path("src/a2.py"), "ha2", 1.0, 20, [], [])
+                assert not (cache_b / "metadata.sqlite3").exists()
+        finally:
+            t_mut.join(timeout=5.0)
+            assert not t_mut.is_alive()
+
+        assert not mutator_errors
+        assert store_a.has_active_sessions is False
+        assert mgr._get_thread_session_stores() == []
+
+        # After session exits, operations transition cleanly to cache_b
+        store_b = mgr.store
+        assert store_b is not store_a
+        assert store_b.db_path == cache_b / "metadata.sqlite3"
+        with mgr.session():
+            mgr.put_cached_file(Path("src/b1.py"), "hb1", 2.0, 30, [], [])
+            assert mgr.get_cached_file(Path("src/a0.py"), "ha0") is None
+            assert mgr.get_cached_file(Path("src/a1.py"), "ha1") is None
+            assert mgr.get_cached_graph("g_a") is None
+
+        assert store_b.has_active_sessions is False
+        assert mgr.verify() is True
+        assert mgr.get_stats()["file_count"] == 1
+        assert mgr.get_cached_file(Path("src/b1.py"), "hb1") is not None
+
+        # Verify cache_a remains intact, uncorrupted, and contains only A's entries
+        check_a = CacheManager(cache_dir=cache_a, enabled=True)
+        assert check_a.verify() is True
+        assert check_a.get_stats()["file_count"] == 3
+        assert check_a.get_cached_file(Path("src/a0.py"), "ha0") is not None
+        assert check_a.get_cached_file(Path("src/a1.py"), "ha1") is not None
+        assert check_a.get_cached_file(Path("src/a2.py"), "ha2") is not None
+        assert check_a.get_cached_graph("g_a") == '{"nodes":[]}'
+        assert check_a.get_cached_file(Path("src/b1.py"), "hb1") is None
+
+    def test_deferred_recovery_targets_old_store_and_preserves_new_cache_after_dir_switch(
+        self, tmp_path: Path
+    ) -> None:
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+
+        # Seed valid cache B with entries and sidecar files before switching
+        seed_b = CacheManager(cache_dir=cache_b, enabled=True)
+        seed_b.put_cached_file(Path("src/b_keep.py"), "hb_keep", 1.0, 25, [], [])
+        db_b = cache_b / "metadata.sqlite3"
+        sidecars_b = [
+            db_b.with_name(f"{db_b.name}-wal"),
+            db_b.with_name(f"{db_b.name}-shm"),
+            db_b.with_name(f"{db_b.name}-journal"),
+        ]
+        for sc in sidecars_b:
+            sc.write_bytes(b"keep-sidecar")
+
+        # Initialize manager with cache A and populate valid entries
+        mgr = CacheManager(cache_dir=cache_a, enabled=True)
+        mgr.put_cached_file(Path("src/a_old.py"), "ha_old", 1.0, 15, [], [])
+        db_a = cache_a / "metadata.sqlite3"
+        assert db_a.is_file()
+        store_a = mgr.store
+
+        # Scenario 1 & 2: Active session on A, switch cache_dir to B, trigger recovery for A
+        with mgr.session():
+            mgr.cache_dir = cache_b
+            mgr._recover_corrupt_cache()
+
+            assert mgr._is_recovery_pending() is True
+            assert mgr._recovery_pending_store is store_a
+            assert db_a.exists()
+            assert db_b.is_file()
+            for sc in sidecars_b:
+                assert sc.is_file()
+
+        # Scenario 3: Active session drained -> A is cleaned up, B and its sidecars remain intact
+        assert store_a.has_active_sessions is False
+        assert mgr._is_recovery_pending() is False
+        assert mgr._recovery_pending_store is None
+        assert mgr._get_thread_session_stores() == []
+        assert not db_a.exists()
+
+        assert db_b.is_file()
+        for sc in sidecars_b:
+            assert sc.is_file()
+            assert sc.read_bytes() == b"keep-sidecar"
+
+        # Subsequent operations use B cleanly
+        assert mgr.store.db_path == db_b
+        assert mgr.verify() is True
+        assert mgr.get_stats()["file_count"] == 1
+        assert mgr.get_cached_file(Path("src/b_keep.py"), "hb_keep") is not None
+        assert mgr.get_cached_file(Path("src/a_old.py"), "ha_old") is None

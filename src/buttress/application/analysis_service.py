@@ -64,7 +64,10 @@ class AnalysisService:
     ) -> ScanResult:
         """Scan project repository and return complete ScanResult domain container."""
         if context.cache_enabled:
-            if self.scanner.cache_manager is None:
+            if (
+                self.scanner.cache_manager is None
+                or self.scanner.cache_manager.cache_dir.resolve() != context.cache_dir.resolve()
+            ):
                 from buttress.infrastructure.cache.manager import CacheManager
                 self.scanner.cache_manager = CacheManager(
                     cache_dir=context.cache_dir,
@@ -72,7 +75,6 @@ class AnalysisService:
                     force_refresh=context.force_refresh,
                 )
             else:
-                self.scanner.cache_manager.cache_dir = context.cache_dir
                 self.scanner.cache_manager.enabled = True
                 self.scanner.cache_manager.force_refresh = context.force_refresh
         elif self.scanner.cache_manager is not None:
