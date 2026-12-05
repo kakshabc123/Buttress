@@ -28,12 +28,31 @@ class CacheManager:
         self._lock = threading.RLock()
         self._store: Optional[SqliteCacheStore] = None
         self._recovery_pending_store: Optional[SqliteCacheStore] = None
+        self._local = threading.local()
+
+    def _get_thread_session_stores(self) -> list[SqliteCacheStore]:
+        """Return the active CacheManager.session() store stack for the current thread."""
+        stores: Optional[list[SqliteCacheStore]] = getattr(self._local, "session_stores", None)
+        if stores is None:
+            stores = []
+            self._local.session_stores = stores
+        return stores
+
+    def _active_store(self) -> SqliteCacheStore:
+        """Return the current thread's active session store, or self.store outside a session."""
+        with self._lock:
+            stores = self._get_thread_session_stores()
+            if stores:
+                return stores[-1]
+            return self.store
 
     @property
     def store(self) -> SqliteCacheStore:
         with self._lock:
             db_path = self.cache_dir / "metadata.sqlite3"
-            if self._store is None or self._store.db_path != db_path:
+            if self._store is None:
+                self._store = SqliteCacheStore(db_path)
+            elif self._store.db_path != db_path and not self._store.has_active_sessions:
                 self._store = SqliteCacheStore(db_path)
             return self._store
 
@@ -108,7 +127,7 @@ class CacheManager:
             if not self.enabled or self.force_refresh or self._recovery_pending_store is not None:
                 return None
             try:
-                return self.store.get_file(
+                return self._active_store().get_file(
                     file_path.as_posix(),
                     content_hash,
                     source_module=source_module,
@@ -147,7 +166,7 @@ class CacheManager:
                     source_module=source_module,
                     relative_path=relative_path,
                 )
-                self.store.put_file(analysis)
+                self._active_store().put_file(analysis)
             except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
                 self._recover_corrupt_cache()
 
@@ -157,7 +176,7 @@ class CacheManager:
             if not self.enabled or self.force_refresh or self._recovery_pending_store is not None:
                 return None
             try:
-                return self.store.get_graph(key)
+                return self._active_store().get_graph(key)
             except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
                 self._recover_corrupt_cache()
                 return None
@@ -168,7 +187,7 @@ class CacheManager:
             if not self.enabled or self._recovery_pending_store is not None:
                 return
             try:
-                self.store.put_graph(key, graph_json, node_count, edge_count)
+                self._active_store().put_graph(key, graph_json, node_count, edge_count)
             except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
                 self._recover_corrupt_cache()
 
@@ -181,9 +200,11 @@ class CacheManager:
             return
 
         store, reserved = acquired
+        active_store: Optional[SqliteCacheStore] = None
         stack = ExitStack()
         try:
             stack.enter_context(store.session(reserved=reserved))
+            active_store = store
         except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
             self._recover_corrupt_cache()
             retry_acquired = self._acquire_session_store()
@@ -193,15 +214,24 @@ class CacheManager:
                 retry_store, retry_reserved = retry_acquired
                 try:
                     stack.enter_context(retry_store.session(reserved=retry_reserved))
+                    active_store = retry_store
                 except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
                     # Allow scan to proceed uncached if SQLite session cannot initialize
                     stack = ExitStack()
+
+        session_stack: Optional[list[SqliteCacheStore]] = None
+        if active_store is not None:
+            session_stack = self._get_thread_session_stores()
+            session_stack.append(active_store)
 
         with stack:
             try:
                 yield
             except (CacheCorruptionError, CacheError, sqlite3.DatabaseError):
                 self._recover_corrupt_cache()
+            finally:
+                if session_stack is not None:
+                    session_stack.pop()
 
     def clear(self) -> None:
         """Purge all stored cache entries."""

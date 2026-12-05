@@ -948,3 +948,72 @@ class TestAnalysisServiceCacheSwitching:
         assert store_a.has_active_sessions is False
         assert mgr_a.get_cached_file(Path("src/extra.py"), "hextra") is not None
         assert svc.scanner.cache_manager.get_cached_file(Path("src/extra.py"), "hextra") is None
+
+    def test_direct_cache_dir_change_defers_store_switch_until_session_exits(
+        self, tmp_path: Path
+    ) -> None:
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+        mgr = CacheManager(cache_dir=cache_a, enabled=True)
+        mgr.put_cached_file(Path("src/a0.py"), "ha0", 1.0, 5, [], [])
+        mgr.put_cached_graph("g_a", '{"nodes":[]}', 0, 0)
+        store_a = mgr.store
+
+        in_session = threading.Event()
+        dir_changed = threading.Event()
+        mutator_errors: list[BaseException] = []
+
+        def _mutate_cache_dir() -> None:
+            try:
+                assert in_session.wait(timeout=5.0)
+                mgr.cache_dir = cache_b
+                dir_changed.set()
+            except BaseException as exc:  # pragma: no cover
+                mutator_errors.append(exc)
+
+        t_mut = threading.Thread(target=_mutate_cache_dir, name="cache-dir-mutator")
+        t_mut.start()
+        try:
+            with mgr.session():
+                mgr.put_cached_file(Path("src/a1.py"), "ha1", 1.0, 10, [], [])
+                in_session.set()
+                assert dir_changed.wait(timeout=5.0)
+
+                # Store must not be replaced while session is active; reads/writes stay on cache_a
+                assert mgr.store is store_a
+                assert mgr.get_cached_file(Path("src/a0.py"), "ha0") is not None
+                assert mgr.get_cached_graph("g_a") == '{"nodes":[]}'
+                mgr.put_cached_file(Path("src/a2.py"), "ha2", 1.0, 20, [], [])
+                assert not (cache_b / "metadata.sqlite3").exists()
+        finally:
+            t_mut.join(timeout=5.0)
+            assert not t_mut.is_alive()
+
+        assert not mutator_errors
+        assert store_a.has_active_sessions is False
+        assert mgr._get_thread_session_stores() == []
+
+        # After session exits, operations transition cleanly to cache_b
+        store_b = mgr.store
+        assert store_b is not store_a
+        assert store_b.db_path == cache_b / "metadata.sqlite3"
+        with mgr.session():
+            mgr.put_cached_file(Path("src/b1.py"), "hb1", 2.0, 30, [], [])
+            assert mgr.get_cached_file(Path("src/a0.py"), "ha0") is None
+            assert mgr.get_cached_file(Path("src/a1.py"), "ha1") is None
+            assert mgr.get_cached_graph("g_a") is None
+
+        assert store_b.has_active_sessions is False
+        assert mgr.verify() is True
+        assert mgr.get_stats()["file_count"] == 1
+        assert mgr.get_cached_file(Path("src/b1.py"), "hb1") is not None
+
+        # Verify cache_a remains intact, uncorrupted, and contains only A's entries
+        check_a = CacheManager(cache_dir=cache_a, enabled=True)
+        assert check_a.verify() is True
+        assert check_a.get_stats()["file_count"] == 3
+        assert check_a.get_cached_file(Path("src/a0.py"), "ha0") is not None
+        assert check_a.get_cached_file(Path("src/a1.py"), "ha1") is not None
+        assert check_a.get_cached_file(Path("src/a2.py"), "ha2") is not None
+        assert check_a.get_cached_graph("g_a") == '{"nodes":[]}'
+        assert check_a.get_cached_file(Path("src/b1.py"), "hb1") is None
