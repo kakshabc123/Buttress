@@ -32,8 +32,8 @@ class CacheManager:
     @property
     def store(self) -> SqliteCacheStore:
         with self._lock:
-            if self._store is None:
-                db_path = self.cache_dir / "metadata.sqlite3"
+            db_path = self.cache_dir / "metadata.sqlite3"
+            if self._store is None or self._store.db_path != db_path:
                 self._store = SqliteCacheStore(db_path)
             return self._store
 

@@ -763,3 +763,188 @@ class TestCacheCorruptionRecovery:
         assert stats_results[0]["enabled"] is True
         assert stats_results[0]["file_count"] == 1
         assert not db_path.exists()
+
+
+class TestAnalysisServiceCacheSwitching:
+    """Issue #108: AnalysisService.scan_project() and CacheManager handle cache_dir switches safely."""
+
+    @staticmethod
+    def _make_repo(root: Path, pkg_name: str, body: str) -> None:
+        pkg = root / "src" / pkg_name
+        pkg.mkdir(parents=True, exist_ok=True)
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        (pkg / "mod.py").write_text(body, encoding="utf-8")
+
+    def test_scan_project_switches_cache_dirs_back_and_forth_and_preserves_same_dir(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.application.analysis_service import AnalysisService
+        from buttress.application.context import ApplicationContext
+        from buttress.configuration.models import ButtressConfig
+
+        proj_a = tmp_path / "proj_a"
+        proj_b = tmp_path / "proj_b"
+        self._make_repo(proj_a, "pkg_a", "A = 1\n")
+        self._make_repo(proj_b, "pkg_b", "B = 2\n")
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+        cfg = ButtressConfig(source_roots=["src"])
+
+        svc = AnalysisService()
+
+        # 1-2. Scan A (initializes store_a), then repeat A (must reuse same CacheManager & store)
+        res_a1 = svc.scan_project(
+            ApplicationContext(project_root=proj_a, cache_dir=cache_a, cache_enabled=True),
+            cfg,
+        )
+        assert res_a1.graph.has_node("pkg_a.mod")
+        mgr_a = svc.scanner.cache_manager
+        assert mgr_a is not None
+        store_a = mgr_a.store
+        assert store_a.db_path == cache_a / "metadata.sqlite3"
+        assert (cache_a / "metadata.sqlite3").is_file()
+        assert mgr_a.get_stats()["file_count"] == 2
+
+        svc.scan_project(
+            ApplicationContext(project_root=proj_a, cache_dir=cache_a, cache_enabled=True),
+            cfg,
+        )
+        assert svc.scanner.cache_manager is mgr_a
+        assert svc.scanner.cache_manager.store is store_a
+
+        # 3. Switch to B -> creates new CacheManager and writes to cache_b, leaving cache_a untouched
+        res_b = svc.scan_project(
+            ApplicationContext(project_root=proj_b, cache_dir=cache_b, cache_enabled=True),
+            cfg,
+        )
+        assert res_b.graph.has_node("pkg_b.mod")
+        mgr_b = svc.scanner.cache_manager
+        assert mgr_b is not None and mgr_b is not mgr_a
+        assert mgr_b.store is not store_a
+        assert mgr_b.store.db_path == cache_b / "metadata.sqlite3"
+        assert (cache_b / "metadata.sqlite3").is_file()
+        assert mgr_b.get_stats()["file_count"] == 2
+        # Cache A still exists and only has its 2 pkg_a files
+        assert (cache_a / "metadata.sqlite3").is_file()
+        assert mgr_a.get_stats()["file_count"] == 2
+
+        # 4. Switch back A -> B -> A and verify each DB remains isolated and accurate
+        res_a2 = svc.scan_project(
+            ApplicationContext(project_root=proj_a, cache_dir=cache_a, cache_enabled=True),
+            cfg,
+        )
+        assert res_a2.graph.has_node("pkg_a.mod")
+        assert svc.scanner.cache_manager is not None
+        assert svc.scanner.cache_manager.store.db_path == cache_a / "metadata.sqlite3"
+        assert svc.scanner.cache_manager.get_stats()["file_count"] == 2
+
+    def test_scan_project_cache_disabled_force_refresh_and_injected_scanner(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.application.analysis_service import AnalysisService
+        from buttress.application.context import ApplicationContext
+        from buttress.configuration.models import ButtressConfig
+
+        proj = tmp_path / "proj"
+        self._make_repo(proj, "pkg", "X = 1\n")
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+        cache_c = tmp_path / "cache_c"
+        cfg = ButtressConfig(source_roots=["src"])
+
+        # Injected scanner pre-bound to cache_a
+        injected_mgr = CacheManager(cache_dir=cache_a, enabled=True)
+        _ = injected_mgr.store  # initialize store on cache_a eagerly
+        svc = AnalysisService(scanner=ProjectScanner(cache_manager=injected_mgr))
+
+        # Disable caching -> does not create cache_b
+        svc.scan_project(
+            ApplicationContext(project_root=proj, cache_dir=cache_b, cache_enabled=False),
+            cfg,
+        )
+        assert injected_mgr.enabled is False
+        assert not (cache_b / "metadata.sqlite3").exists()
+
+        # Re-enable with cache_b -> switches away from injected cache_a store
+        svc.scan_project(
+            ApplicationContext(
+                project_root=proj,
+                cache_dir=cache_b,
+                cache_enabled=True,
+                force_refresh=True,
+            ),
+            cfg,
+        )
+        assert svc.scanner.cache_manager is not None
+        assert svc.scanner.cache_manager.force_refresh is True
+        assert svc.scanner.cache_manager.store.db_path == cache_b / "metadata.sqlite3"
+        assert (cache_b / "metadata.sqlite3").is_file()
+        assert not (cache_a / "metadata.sqlite3").exists()
+
+        # Direct CacheManager.cache_dir mutation also refreshes CacheManager.store safely
+        direct_mgr = CacheManager(cache_dir=cache_b, enabled=True)
+        assert direct_mgr.store.db_path == cache_b / "metadata.sqlite3"
+        direct_mgr.cache_dir = cache_c
+        assert direct_mgr.store.db_path == cache_c / "metadata.sqlite3"
+
+    def test_active_cache_session_remains_isolated_when_scan_switches_cache_dir(
+        self, tmp_path: Path
+    ) -> None:
+        from buttress.application.analysis_service import AnalysisService
+        from buttress.application.context import ApplicationContext
+        from buttress.configuration.models import ButtressConfig
+
+        proj_a = tmp_path / "proj_a"
+        proj_b = tmp_path / "proj_b"
+        self._make_repo(proj_a, "pkg_a", "A = 1\n")
+        self._make_repo(proj_b, "pkg_b", "B = 2\n")
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+        cfg = ButtressConfig(source_roots=["src"])
+
+        svc = AnalysisService()
+        svc.scan_project(
+            ApplicationContext(project_root=proj_a, cache_dir=cache_a, cache_enabled=True),
+            cfg,
+        )
+        mgr_a = svc.scanner.cache_manager
+        assert mgr_a is not None
+        store_a = mgr_a.store
+
+        session_entered = threading.Event()
+        allow_session_exit = threading.Event()
+        session_errors: list[BaseException] = []
+
+        def _hold_session() -> None:
+            try:
+                with mgr_a.session():
+                    session_entered.set()
+                    assert allow_session_exit.wait(timeout=5.0)
+                    mgr_a.put_cached_file(Path("src/extra.py"), "hextra", 1.0, 10, [], [])
+            except BaseException as exc:  # pragma: no cover
+                session_errors.append(exc)
+
+        t_sess = threading.Thread(target=_hold_session, name="active-cache-a-session")
+        t_sess.start()
+        try:
+            assert session_entered.wait(timeout=5.0)
+            # Switching AnalysisService to cache_b while mgr_a session is active must not disturb store_a
+            svc.scan_project(
+                ApplicationContext(project_root=proj_b, cache_dir=cache_b, cache_enabled=True),
+                cfg,
+            )
+            assert store_a.has_active_sessions is True
+            assert svc.scanner.cache_manager is not None
+            assert svc.scanner.cache_manager.store.db_path == cache_b / "metadata.sqlite3"
+            assert (cache_b / "metadata.sqlite3").is_file()
+            allow_session_exit.set()
+            t_sess.join(timeout=5.0)
+        finally:
+            allow_session_exit.set()
+            if t_sess.is_alive():
+                t_sess.join(timeout=5.0)
+
+        assert not session_errors
+        assert store_a.has_active_sessions is False
+        assert mgr_a.get_cached_file(Path("src/extra.py"), "hextra") is not None
+        assert svc.scanner.cache_manager.get_cached_file(Path("src/extra.py"), "hextra") is None
