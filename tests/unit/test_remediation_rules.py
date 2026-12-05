@@ -1114,3 +1114,116 @@ def test_lazy_import_wrapper_semicolon_line_cases(tmp_path: Path) -> None:
     ast.parse(res3)
     assert "import os\n" in res3
     assert "    from pkg import make_item\n" in res3
+
+
+def test_analyze_symbol_usage_counts_annassign_targets() -> None:
+    attr_with_value = ast.parse("import forbidden_mod\nforbidden_mod.attr: int = 1\n")
+    v_attr = analyze_symbol_usage(attr_with_value, "forbidden_mod")
+    assert v_attr.total_references == 1
+    assert v_attr.runtime_references == 1
+    assert v_attr.annotation_references == 0
+
+    attr_without_value = ast.parse("import forbidden_mod\nforbidden_mod.attr: int\n")
+    v_attr_no_val = analyze_symbol_usage(attr_without_value, "forbidden_mod")
+    assert v_attr_no_val.total_references == 1
+    assert v_attr_no_val.runtime_references == 1
+    assert v_attr_no_val.annotation_references == 0
+
+    subscript_with_value = ast.parse("import forbidden_mod\nforbidden_mod[0]: int = 1\n")
+    v_sub = analyze_symbol_usage(subscript_with_value, "forbidden_mod")
+    assert v_sub.total_references == 1
+    assert v_sub.runtime_references == 1
+    assert v_sub.annotation_references == 0
+
+    unrelated_name = ast.parse("import forbidden_mod\nother_var: int = 1\n")
+    v_unrelated = analyze_symbol_usage(unrelated_name, "forbidden_mod")
+    assert v_unrelated.total_references == 0
+    assert v_unrelated.runtime_references == 0
+    assert v_unrelated.annotation_references == 0
+
+    plain_rebind = ast.parse("import forbidden_mod\nforbidden_mod: int = 1\n")
+    v_rebind = analyze_symbol_usage(plain_rebind, "forbidden_mod")
+    assert v_rebind.total_references == 0
+    assert v_rebind.runtime_references == 0
+    assert v_rebind.annotation_references == 0
+
+    unrelated_with_string_ann = ast.parse(
+        'import forbidden_mod\nother_var: "forbidden_mod.T" = 1\n'
+    )
+    v_str_ann = analyze_symbol_usage(unrelated_with_string_ann, "forbidden_mod")
+    assert v_str_ann.total_references == 1
+    assert v_str_ann.runtime_references == 0
+    assert v_str_ann.annotation_references == 1
+
+    value_ref = ast.parse("import forbidden_mod\nx: int = forbidden_mod.val\n")
+    v_val = analyze_symbol_usage(value_ref, "forbidden_mod")
+    assert v_val.total_references == 1
+    assert v_val.runtime_references == 1
+    assert v_val.annotation_references == 0
+
+    ann_only = ast.parse("import forbidden_mod\nx: forbidden_mod.T\n")
+    v_ann_only = analyze_symbol_usage(ann_only, "forbidden_mod")
+    assert v_ann_only.total_references == 1
+    assert v_ann_only.runtime_references == 0
+    assert v_ann_only.annotation_references == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import forbidden_mod\nforbidden_mod.attr: int = 1\n",
+        "import forbidden_mod\nforbidden_mod[0]: int = 1\n",
+    ],
+)
+def test_remove_unused_forbidden_import_skips_annassign_target_usage(
+    mock_context, source: str
+) -> None:
+    file_path = mock_context.project_root / "ann_target_mod.py"
+    file_path.write_text(source, encoding="utf-8")
+
+    finding = Finding(
+        id="f_ann_target",
+        rule_name="forbidden_import",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of forbidden_mod",
+        location=SourceLocation(file_path=Path("ann_target_mod.py"), line=1, column=0),
+        import_chain=("ann_target_mod", "forbidden_mod"),
+    )
+
+    rule = RemoveUnusedForbiddenImportRule()
+    assert not rule.can_remediate(finding, mock_context)
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.MANUAL
+    assert not proposal.edits
+
+
+def test_remove_unused_forbidden_import_allows_plain_annassign_reassignment(
+    mock_context,
+) -> None:
+    from buttress.remediation.transformer import SourceCodeTransformer
+
+    source = "import forbidden_mod\nforbidden_mod: int = 1\n"
+    file_path = mock_context.project_root / "ann_rebind_mod.py"
+    file_path.write_text(source, encoding="utf-8")
+
+    finding = Finding(
+        id="f_ann_rebind",
+        rule_name="forbidden_import",
+        contract_type="forbidden",
+        severity=Severity.ERROR,
+        message="Forbidden import of forbidden_mod",
+        location=SourceLocation(file_path=Path("ann_rebind_mod.py"), line=1, column=0),
+        import_chain=("ann_rebind_mod", "forbidden_mod"),
+    )
+
+    rule = RemoveUnusedForbiddenImportRule()
+    assert rule.can_remediate(finding, mock_context)
+    proposal = rule.evaluate(finding, mock_context)
+    assert proposal.fixability == FixabilityStatus.AUTOMATIC
+    assert proposal.edits
+
+    updated = SourceCodeTransformer.apply_edits(source, proposal.edits)
+    ast.parse(updated)
+    assert "import forbidden_mod" not in updated
+    assert "forbidden_mod: int = 1" in updated

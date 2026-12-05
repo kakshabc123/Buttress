@@ -18,6 +18,8 @@ class SymbolUsageVisitor(ast.NodeVisitor):
         self._in_annotation = False
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if not isinstance(node.target, ast.Name):
+            self.visit(node.target)
         if node.value:
             self.visit(node.value)
         self._in_annotation = True
