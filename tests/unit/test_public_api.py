@@ -845,4 +845,498 @@ forbidden_modules = ["b"]
         assert "contracts" not in raw_after
         assert [c["name"] for c in raw_after["profiles"]["ci"]["contracts"]] == ["ContendedRule"]
 
+    def test_project_config_mutations_serialize_under_project_lock(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #107: sync, add_or_update_contract, delete_contract, save_contracts, and scan serialize on _lock."""
+        import threading
+
+        (tmp_path / "src" / "app").mkdir(parents=True)
+        (tmp_path / "src" / "app" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "app" / "core.py").write_text("import app.helper\n", encoding="utf-8")
+        (tmp_path / "src" / "app" / "helper.py").write_text("VAL = 1\n", encoding="utf-8")
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["src"]\nproject_packages = ["app"]\n\n'
+            '[[contracts]]\nname = "Initial"\ntype = "forbidden"\n'
+            'source_modules = ["app.helper"]\nforbidden_modules = ["app.core"]\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        scan_entered = threading.Event()
+        release_scan = threading.Event()
+        orig_scan_project = proj._analysis_service.scan_project
+
+        def blocking_scan_project(ctx: Any, config: Any, workspace: Any = None) -> Any:
+            scan_entered.set()
+            assert release_scan.wait(timeout=5.0)
+            return orig_scan_project(ctx, config, workspace=workspace)
+
+        monkeypatch.setattr(proj._analysis_service, "scan_project", blocking_scan_project)
+
+        mutation_finished = threading.Event()
+        mutation_errors: list[BaseException] = []
+
+        def _run_add() -> None:
+            try:
+                proj.add_or_update_contract(
+                    {
+                        "name": "AddedRule",
+                        "type": "forbidden",
+                        "source_modules": ["app.core"],
+                        "forbidden_modules": ["app.helper"],
+                    }
+                )
+            except BaseException as exc:  # pragma: no cover - asserted empty
+                mutation_errors.append(exc)
+            finally:
+                mutation_finished.set()
+
+        scan_errors: list[BaseException] = []
+
+        def _run_scan() -> None:
+            try:
+                proj.scan(force=True)
+            except BaseException as exc:  # pragma: no cover - asserted empty
+                scan_errors.append(exc)
+
+        t_scan = threading.Thread(target=_run_scan)
+        t_add = threading.Thread(target=_run_add)
+
+        t_scan.start()
+        try:
+            assert scan_entered.wait(timeout=5.0)
+            t_add.start()
+            # add_or_update_contract must block on proj._lock while scan(force=True) holds it
+            assert not mutation_finished.wait(timeout=0.1)
+            release_scan.set()
+            t_scan.join(timeout=5.0)
+            t_add.join(timeout=5.0)
+        finally:
+            release_scan.set()
+            if t_scan.is_alive():
+                t_scan.join(timeout=5.0)
+            if t_add.is_alive():
+                t_add.join(timeout=5.0)
+
+        assert not scan_errors
+        assert not mutation_errors
+        assert {c["name"] for c in proj.contracts} == {"Initial", "AddedRule"}
+
+        # Concurrent save_contracts, delete_contract, and sync(dry_run=False) also succeed safely
+        monkeypatch.undo()
+        barrier = threading.Barrier(3)
+        concurrent_errors: list[BaseException] = []
+
+        def _do_save() -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                proj.save_contracts(
+                    [
+                        {
+                            "name": "SavedRule",
+                            "type": "forbidden",
+                            "source_modules": ["app.helper"],
+                            "forbidden_modules": ["app.core"],
+                        }
+                    ]
+                )
+            except BaseException as exc:  # pragma: no cover
+                concurrent_errors.append(exc)
+
+        def _do_delete() -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                proj.delete_contract("AddedRule")
+            except BaseException as exc:  # pragma: no cover
+                concurrent_errors.append(exc)
+
+        def _do_sync() -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                proj.sync(dry_run=False)
+            except BaseException as exc:  # pragma: no cover
+                concurrent_errors.append(exc)
+
+        threads = [threading.Thread(target=fn) for fn in (_do_save, _do_delete, _do_sync)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+            assert not t.is_alive()
+
+        assert not concurrent_errors
+        # Lock is released cleanly even after an exception in add_or_update_contract
+        with pytest.raises(ConfigurationError):
+            proj.add_or_update_contract({"name": "", "type": "forbidden"})
+        assert proj.sync(dry_run=True) is not None
+
+    def test_scan_force_refreshes_plugins_and_cache_dir_without_unnecessary_recreation(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #107: scan(force=True) reloads plugins and cache_dir only when changed."""
+        (tmp_path / "src" / "pkg").mkdir(parents=True)
+        (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+
+        (tmp_path / "plugin_a.py").write_text(
+            "from buttress.domain.contract import BaseContract, ContractResult\n"
+            "from buttress.remediation.rules.base import BaseRemediationRule\n"
+            "from buttress.remediation.models import FixabilityStatus, RemediationProposal\n\n"
+            "class AlphaContract(BaseContract):\n"
+            "    contract_type = 'custom_alpha'\n"
+            "    def evaluate(self, graph):\n"
+            "        return ContractResult(contract_name=self.name, contract_type=self.contract_type, passed=True)\n\n"
+            "class AlphaRemediation(BaseRemediationRule):\n"
+            "    rule_id = 'rem_alpha'\n"
+            "    name = 'Alpha Remediation'\n"
+            "    description = 'Alpha'\n"
+            "    def can_remediate(self, finding, context=None): return False\n"
+            "    def evaluate(self, finding, context=None):\n"
+            "        return RemediationProposal(proposal_id='p', finding_id=finding.id, rule_id=self.rule_id, rule_name=self.name, fixability=FixabilityStatus.MANUAL, explanation='a')\n\n"
+            "def register(registry):\n"
+            "    registry.register('custom_alpha', AlphaContract)\n\n"
+            "def register_remediations(registry):\n"
+            "    registry.register(AlphaRemediation())\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "plugin_b.py").write_text(
+            "from buttress.domain.contract import BaseContract, ContractResult\n"
+            "from buttress.remediation.rules.base import BaseRemediationRule\n"
+            "from buttress.remediation.models import FixabilityStatus, RemediationProposal\n\n"
+            "class BetaContract(BaseContract):\n"
+            "    contract_type = 'custom_beta'\n"
+            "    def evaluate(self, graph):\n"
+            "        return ContractResult(contract_name=self.name, contract_type=self.contract_type, passed=True)\n\n"
+            "class BetaRemediation(BaseRemediationRule):\n"
+            "    rule_id = 'rem_beta'\n"
+            "    name = 'Beta Remediation'\n"
+            "    description = 'Beta'\n"
+            "    def can_remediate(self, finding, context=None): return False\n"
+            "    def evaluate(self, finding, context=None):\n"
+            "        return RemediationProposal(proposal_id='p', finding_id=finding.id, rule_id=self.rule_id, rule_name=self.name, fixability=FixabilityStatus.MANUAL, explanation='b')\n\n"
+            "def register(registry):\n"
+            "    registry.register('custom_beta', BetaContract)\n\n"
+            "def register_remediations(registry):\n"
+            "    registry.register(BetaRemediation())\n",
+            encoding="utf-8",
+        )
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["src"]\n'
+            'project_packages = ["pkg"]\n'
+            'cache_dir = ".cache_a"\n'
+            'plugins = ["plugin_a.py"]\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        proj.scan()
+        assert proj._contract_service.registry.is_registered("custom_alpha")
+        assert not proj._contract_service.registry.is_registered("custom_beta")
+        assert any(r.rule_id == "rem_alpha" for r in proj._remediation_service.registry.list_rules())
+        assert (tmp_path / ".cache_a" / "metadata.sqlite3").is_file()
+        cache_mgr_a = proj._analysis_service.scanner.cache_manager
+        assert cache_mgr_a is not None
+        assert cache_mgr_a.store.db_path == (tmp_path / ".cache_a" / "metadata.sqlite3").resolve()
+
+        # Unchanged plugins and cache_dir -> services and cache_manager are NOT recreated
+        orig_contract_svc = proj._contract_service
+        orig_remediation_svc = proj._remediation_service
+        proj.scan(force=True)
+        assert proj._contract_service is orig_contract_svc
+        assert proj._remediation_service is orig_remediation_svc
+        assert proj._analysis_service.scanner.cache_manager is cache_mgr_a
+
+        # Change both plugins and cache_dir on disk, then scan(force=True)
+        cfg.write_text(
+            'source_roots = ["src"]\n'
+            'project_packages = ["pkg"]\n'
+            'cache_dir = ".cache_b"\n'
+            'plugins = ["plugin_b.py"]\n',
+            encoding="utf-8",
+        )
+        proj.scan(force=True)
+        assert proj._contract_service is not orig_contract_svc
+        assert proj._remediation_service is not orig_remediation_svc
+        assert proj._contract_service.registry.is_registered("custom_beta")
+        assert not proj._contract_service.registry.is_registered("custom_alpha")
+        rem_ids = {r.rule_id for r in proj._remediation_service.registry.list_rules()}
+        assert "rem_beta" in rem_ids
+        assert "rem_alpha" not in rem_ids
+
+        cache_mgr_b = proj._analysis_service.scanner.cache_manager
+        assert cache_mgr_b is not None
+        assert cache_mgr_b is not cache_mgr_a
+        assert (tmp_path / ".cache_b" / "metadata.sqlite3").is_file()
+        assert cache_mgr_b.store.db_path == (tmp_path / ".cache_b" / "metadata.sqlite3").resolve()
+
+        # Normal repeated scan continues to work with new cache_dir
+        res_repeat = proj.scan()
+        assert res_repeat.graph.has_node("pkg.mod")
+
+        # Removing all plugins clears custom registrations
+        cfg.write_text(
+            'source_roots = ["src"]\n'
+            'project_packages = ["pkg"]\n'
+            'cache_dir = ".cache_b"\n'
+            'plugins = []\n',
+            encoding="utf-8",
+        )
+        proj.scan(force=True)
+        assert not proj._contract_service.registry.is_registered("custom_beta")
+        assert all(r.rule_id != "rem_beta" for r in proj._remediation_service.registry.list_rules())
+
+    def test_analyze_test_impact_and_check_external_dependencies_snapshot_safely(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #107: analyze_test_impact() and check_external_dependencies() use consistent locked snapshots."""
+        import threading
+
+        (tmp_path / "src" / "pkg").mkdir(parents=True)
+        (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text('source_roots = ["src"]\nproject_packages = ["pkg"]\n', encoding="utf-8")
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\ndependencies = []\n', encoding="utf-8")
+
+        proj = Project.open(tmp_path)
+
+        # 1. analyze_test_impact captures consistent (config_path, config) and releases _lock before running
+        captured: dict[str, Any] = {}
+        impact_entered = threading.Event()
+        release_impact = threading.Event()
+
+        def fake_run_impact(context: Any, config: Any, base_ref: str = "HEAD~1") -> str:
+            captured["config_path"] = context.config_path
+            captured["config"] = config
+            impact_entered.set()
+            assert release_impact.wait(timeout=5.0)
+            return "impact-ok"
+
+        monkeypatch.setattr(proj._test_impact_service, "run_test_impact_analysis", fake_run_impact)
+
+        update_done = threading.Event()
+        t_impact = threading.Thread(target=lambda: captured.setdefault("result", proj.analyze_test_impact()))
+        t_impact.start()
+        try:
+            assert impact_entered.wait(timeout=5.0)
+            # Concurrent update_settings() must NOT deadlock on proj._lock while impact analysis runs
+            proj.update_settings({"strict": False})
+            update_done.set()
+            release_impact.set()
+            t_impact.join(timeout=5.0)
+        finally:
+            release_impact.set()
+            if t_impact.is_alive():
+                t_impact.join(timeout=5.0)
+
+        assert update_done.is_set()
+        assert captured["result"] == "impact-ok"
+        assert captured["config_path"] == cfg.resolve()
+        assert captured["config"].strict is True
+
+        # 2. check_external_dependencies passes local scan_result even if _cached_scan is cleared concurrently
+        orig_check_ext = proj._analysis_service.check_external_dependencies
+        ext_results: list[Any] = []
+        ext_errors: list[BaseException] = []
+
+        def instrumented_check_ext(*args: Any, **kwargs: Any) -> Any:
+            # Simulate concurrent _cached_scan invalidation after scan() returned
+            proj._cached_scan = None
+            return orig_check_ext(*args, **kwargs)
+
+        monkeypatch.setattr(proj._analysis_service, "check_external_dependencies", instrumented_check_ext)
+        try:
+            ext_results.append(proj.check_external_dependencies())
+        except BaseException as exc:  # pragma: no cover
+            ext_errors.append(exc)
+
+        assert not ext_errors
+        assert len(ext_results) == 1
+        assert ext_results[0].to_dict()["status"] == "pass"
+
+    def test_analyze_test_impact_deep_snapshot_isolated_from_save_contracts_and_sync(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #107: analyze_test_impact() deep-copies config so concurrent save_contracts()/sync() cannot mutate it."""
+        import threading
+
+        (tmp_path / "src" / "pkg").mkdir(parents=True)
+        (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "a.py").write_text("import pkg.b\n", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "b.py").write_text("VAL = 1\n", encoding="utf-8")
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["src"]\n'
+            'project_packages = ["pkg"]\n\n'
+            '[[contracts]]\n'
+            'name = "OrigRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["pkg.b"]\n'
+            'forbidden_modules = ["pkg.a"]\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        assert [c["name"] for c in proj.config.contracts] == ["OrigRule"]
+        assert proj.config.modules == []
+
+        captured: dict[str, Any] = {}
+        impact_entered = threading.Event()
+        release_impact = threading.Event()
+
+        def fake_run_impact(context: Any, config: Any, base_ref: str = "HEAD~1") -> str:
+            captured["config"] = config
+            captured["contracts_before"] = [c["name"] for c in config.contracts]
+            captured["modules_before"] = [m.path for m in config.modules]
+            impact_entered.set()
+            assert release_impact.wait(timeout=5.0)
+            captured["contracts_after"] = [c["name"] for c in config.contracts]
+            captured["modules_after"] = [m.path for m in config.modules]
+            return "ok"
+
+        monkeypatch.setattr(proj._test_impact_service, "run_test_impact_analysis", fake_run_impact)
+
+        t_impact = threading.Thread(target=lambda: captured.setdefault("result", proj.analyze_test_impact()))
+        t_impact.start()
+        try:
+            assert impact_entered.wait(timeout=5.0)
+            # In-place mutations in save_contracts() and sync() must not deadlock AND must not mutate captured config
+            proj.save_contracts(
+                [
+                    {
+                        "name": "MutatedRule",
+                        "type": "forbidden",
+                        "source_modules": ["pkg.a"],
+                        "forbidden_modules": ["pkg.b"],
+                    }
+                ]
+            )
+            _, changed = proj.sync(dry_run=False)
+            assert changed is True
+            release_impact.set()
+            t_impact.join(timeout=5.0)
+        finally:
+            release_impact.set()
+            if t_impact.is_alive():
+                t_impact.join(timeout=5.0)
+
+        assert captured["result"] == "ok"
+        assert captured["config"] is not proj.config
+        assert captured["contracts_before"] == ["OrigRule"]
+        assert captured["contracts_after"] == ["OrigRule"]
+        assert captured["modules_before"] == []
+        assert captured["modules_after"] == []
+        assert [c["name"] for c in proj.contracts] == ["MutatedRule"]
+        assert "pkg.a" in proj.modules
+
+        # Lock is released cleanly if run_test_impact_analysis raises an exception
+        def raising_impact(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("impact boom")
+
+        monkeypatch.setattr(proj._test_impact_service, "run_test_impact_analysis", raising_impact)
+        with pytest.raises(RuntimeError, match="impact boom"):
+            proj.analyze_test_impact()
+        assert proj.scan() is not None
+
+    def test_remediation_operations_reflect_plugin_refresh_and_apply_rollback_safely(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #107: remediation methods see refreshed plugin registry and apply/rollback without deadlocks."""
+        import threading
+
+        (tmp_path / "src" / "pkg").mkdir(parents=True)
+        (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "bad.py").write_text("SECRET = 1\n", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "caller.py").write_text("import pkg.bad\n", encoding="utf-8")
+
+        (tmp_path / "rem_plugin.py").write_text(
+            "from buttress.domain.contract import BaseContract, ContractResult\n"
+            "from buttress.remediation.rules.base import BaseRemediationRule\n"
+            "from buttress.remediation.models import FixabilityStatus, RemediationProposal\n\n"
+            "class CustomContract(BaseContract):\n"
+            "    contract_type = 'custom_rem_contract'\n"
+            "    def evaluate(self, graph):\n"
+            "        return ContractResult(contract_name=self.name, contract_type=self.contract_type, passed=True)\n\n"
+            "class CustomRemRule(BaseRemediationRule):\n"
+            "    rule_id = 'custom_rem_rule'\n"
+            "    name = 'Custom Rem Rule'\n"
+            "    description = 'Custom remediation rule'\n"
+            "    def can_remediate(self, finding, context=None): return False\n"
+            "    def evaluate(self, finding, context=None):\n"
+            "        return RemediationProposal(proposal_id='p', finding_id=finding.id, rule_id=self.rule_id, rule_name=self.name, fixability=FixabilityStatus.MANUAL, explanation='custom')\n\n"
+            "def register(registry):\n"
+            "    registry.register('custom_rem_contract', CustomContract)\n\n"
+            "def register_remediations(registry):\n"
+            "    registry.register(CustomRemRule())\n",
+            encoding="utf-8",
+        )
+
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["src"]\n'
+            'project_packages = ["pkg"]\n\n'
+            '[[contracts]]\n'
+            'name = "NoBad"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["pkg.caller"]\n'
+            'forbidden_modules = ["pkg.bad"]\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        assert all(r["rule_id"] != "custom_rem_rule" for r in proj.get_remediation_rules())
+
+        # Refresh plugins via update_settings() -> get_remediation_rules() & evaluate_remediations() see new registry
+        proj.update_settings({"plugins": ["rem_plugin.py"]})
+        assert any(r["rule_id"] == "custom_rem_rule" for r in proj.get_remediation_rules())
+
+        # Concurrent get_remediation_rules() during plugin toggle remains consistent
+        errors: list[BaseException] = []
+        observed_valid: list[bool] = []
+        barrier = threading.Barrier(2)
+
+        def _toggle_plugins() -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                proj.update_settings({"plugins": []})
+            except BaseException as exc:  # pragma: no cover
+                errors.append(exc)
+
+        def _read_rules() -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                rules = proj.get_remediation_rules()
+                observed_valid.append(any(r["rule_id"] == "remove_unused_forbidden_import" for r in rules))
+            except BaseException as exc:  # pragma: no cover
+                errors.append(exc)
+
+        t1 = threading.Thread(target=_toggle_plugins)
+        t2 = threading.Thread(target=_read_rules)
+        t1.start()
+        t2.start()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+        assert not errors
+        assert observed_valid == [True]
+        assert all(r["rule_id"] != "custom_rem_rule" for r in proj.get_remediation_rules())
+
+        # Full remediation evaluate -> preview -> apply -> rollback works without deadlocking on nested scan/check
+        plan = proj.evaluate_remediations()
+        assert len(plan.eligible_proposals) == 1
+        finding_id = plan.proposals[0].finding_id
+        preview = proj.preview_remediation(finding_id)
+        assert preview is not None
+        tx_rec, ver_res = proj.apply_remediations(finding_id=finding_id)
+        assert tx_rec.tx_id
+        assert ver_res.passed is True
+        assert "import pkg.bad" not in (tmp_path / "src" / "pkg" / "caller.py").read_text(encoding="utf-8")
+
+        rb_rec, _ = proj.rollback_remediation(tx_rec.tx_id)
+        assert rb_rec.rolled_back is True
+        assert "import pkg.bad" in (tmp_path / "src" / "pkg" / "caller.py").read_text(encoding="utf-8")
+
 
