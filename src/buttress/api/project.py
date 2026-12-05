@@ -259,10 +259,13 @@ class Project:
 
     def analyze_test_impact(self, base_ref: str = "HEAD~1") -> TestImpactResult:
         """Analyze test impact against Git base revision."""
-        ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
+        with self._lock:
+            cfg = self.config
+            cfg_path = self.config_path
+        ctx = ApplicationContext(project_root=self.root, config_path=cfg_path)
         return self._test_impact_service.run_test_impact_analysis(
             context=ctx,
-            config=self.config,
+            config=cfg,
             base_ref=base_ref,
         )
 
@@ -497,12 +500,14 @@ class Project:
         include_stale_suppressions: bool = False,
     ) -> RemediationPlan:
         """Evaluate architectural findings and compute remediation plan."""
-        active_violations, _, _ = self.check()
-        candidate_findings = list(active_violations)
-        if include_stale_suppressions:
-            candidate_findings.extend(self.get_stale_suppression_findings())
+        with self._lock:
+            active_violations, _, _ = self.check()
+            candidate_findings = list(active_violations)
+            if include_stale_suppressions:
+                candidate_findings.extend(self.get_stale_suppression_findings())
+            remediation_service = self._remediation_service
         rem_scope = RemediationScope(scope) if scope in RemediationScope._value2member_map_ else RemediationScope.PROJECT
-        return self._remediation_service.create_plan(
+        return remediation_service.create_plan(
             findings=candidate_findings,
             project=self,
             scope=rem_scope,
@@ -513,13 +518,15 @@ class Project:
 
     def preview_remediation(self, finding_id: str) -> Optional[RemediationProposal]:
         """Generate diff preview for a specific finding."""
-        active_violations, _, _ = self.check()
-        matched = next((f for f in active_violations if f.id == finding_id), None)
-        if not matched:
-            matched = next((f for f in self.get_stale_suppression_findings() if f.id == finding_id), None)
-        if not matched:
-            return None
-        return self._remediation_service.evaluate_finding(matched, self)
+        with self._lock:
+            active_violations, _, _ = self.check()
+            matched = next((f for f in active_violations if f.id == finding_id), None)
+            if not matched:
+                matched = next((f for f in self.get_stale_suppression_findings() if f.id == finding_id), None)
+            if not matched:
+                return None
+            remediation_service = self._remediation_service
+        return remediation_service.evaluate_finding(matched, self)
 
     def apply_remediations(
         self,
@@ -530,22 +537,27 @@ class Project:
     ) -> tuple[TransactionRecord, VerificationResult]:
         """Apply approved remediation plan or individual finding fix with post-fix verification."""
         if plan is None:
-            active_violations, _, _ = self.check()
-            candidate_findings = list(active_violations)
-            if finding_id:
-                matched = [f for f in candidate_findings if f.id == finding_id]
-                if not matched:
-                    matched = [f for f in self.get_stale_suppression_findings() if f.id == finding_id]
-                candidate_findings = matched
-            elif include_stale_suppressions:
-                candidate_findings.extend(self.get_stale_suppression_findings())
-            plan = self._remediation_service.create_plan(
+            with self._lock:
+                active_violations, _, _ = self.check()
+                candidate_findings = list(active_violations)
+                if finding_id:
+                    matched = [f for f in candidate_findings if f.id == finding_id]
+                    if not matched:
+                        matched = [f for f in self.get_stale_suppression_findings() if f.id == finding_id]
+                    candidate_findings = matched
+                elif include_stale_suppressions:
+                    candidate_findings.extend(self.get_stale_suppression_findings())
+                remediation_service = self._remediation_service
+            plan = remediation_service.create_plan(
                 findings=candidate_findings,
                 project=self,
                 scope=RemediationScope.VIOLATION if finding_id else RemediationScope.PROJECT,
             )
+        else:
+            with self._lock:
+                remediation_service = self._remediation_service
 
-        return self._remediation_service.apply_plan(
+        return remediation_service.apply_plan(
             plan=plan,
             project=self,
             selected_proposal_ids=proposal_ids,
@@ -553,15 +565,20 @@ class Project:
 
     def rollback_remediation(self, tx_id: str) -> tuple[TransactionRecord, VerificationResult]:
         """Rollback an applied transaction by transaction ID."""
-        return self._remediation_service.rollback(tx_id, self)
+        with self._lock:
+            remediation_service = self._remediation_service
+        return remediation_service.rollback(tx_id, self)
 
     def get_remediation_history(self) -> list[TransactionRecord]:
         """Retrieve persistent remediation transaction history."""
-        return self._remediation_service.get_history()
+        with self._lock:
+            remediation_service = self._remediation_service
+        return remediation_service.get_history()
 
     def get_remediation_rules(self) -> list[dict[str, Any]]:
         """List metadata for all active remediation rules."""
-        rules = self._remediation_service.registry.list_rules()
+        with self._lock:
+            rules = self._remediation_service.registry.list_rules()
         return [
             {
                 "rule_id": r.rule_id,
@@ -671,9 +688,7 @@ class Project:
         strict_conditional: bool = False,
     ) -> ExternalCheckResult:
         """Analyze third-party module imports against declared project requirements."""
-        if self._cached_scan is None:
-            self.scan()
-        assert self._cached_scan is not None
+        scan_result = self.scan()
 
         declared_deps: Optional[DeclaredDependencies] = None
         if manifest_path:
@@ -691,7 +706,7 @@ class Project:
             declared_deps = parser.parse_file(m_path)
 
         return self._analysis_service.check_external_dependencies(
-            scan_result=self._cached_scan,
+            scan_result=scan_result,
             declared_dependencies=declared_deps,
             workspace_root=self.root,
             include_optional=include_optional,
