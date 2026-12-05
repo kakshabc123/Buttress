@@ -96,17 +96,48 @@ class Project:
     @property
     def source_roots(self) -> list[str]:
         """Configured source roots."""
-        return list(self.config.source_roots)
+        with self._lock:
+            return list(self.config.source_roots)
 
     @property
     def modules(self) -> list[str]:
         """Configured module paths."""
-        return [m.path for m in self.config.modules]
+        with self._lock:
+            return [m.path for m in self.config.modules]
 
     @property
     def contracts(self) -> list[dict[str, Any]]:
         """Configured contract declarations."""
-        return list(self.config.contracts)
+        with self._lock:
+            return list(self.config.contracts)
+
+    def _apply_reloaded_config(
+        self,
+        reloaded_cfg: ButtressConfig,
+        resolved_cfg_path: Optional[Path] = None,
+    ) -> None:
+        """Apply a reloaded configuration and refresh runtime services when plugins or cache_dir change."""
+        plugins_changed = list(self.config.plugins) != list(reloaded_cfg.plugins)
+        cache_dir_changed = self.config.cache_dir != reloaded_cfg.cache_dir
+
+        if plugins_changed:
+            new_contract_service = ContractService()
+            new_remediation_service = RemediationService(project_root=self.root)
+            if reloaded_cfg.plugins:
+                new_contract_service.load_plugins(
+                    reloaded_cfg.plugins,
+                    project_root=self.root,
+                    remediation_registry=new_remediation_service.registry,
+                )
+            self._contract_service = new_contract_service
+            self._remediation_service = new_remediation_service
+
+        if cache_dir_changed:
+            self._analysis_service.scanner.cache_manager = None
+
+        self.config = reloaded_cfg
+        if resolved_cfg_path is not None:
+            self.config_path = resolved_cfg_path
 
     def scan(self, force: bool = False) -> ScanResult:
         """Scan project source code and construct the dependency graph."""
@@ -117,8 +148,7 @@ class Project:
                     reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
                         reload_ctx, profile=self._profile
                     )
-                    self.config = reloaded_cfg
-                    self.config_path = resolved_cfg_path
+                    self._apply_reloaded_config(reloaded_cfg, resolved_cfg_path)
                 cache_dir = (
                     self._safe_project_subpath(self.config.cache_dir, "cache_dir")
                     if self.config.cache_dir
@@ -140,38 +170,40 @@ class Project:
         strict: Optional[bool] = None,
     ) -> tuple[list[Finding], list[Finding], EvaluationSummary]:
         """Execute configured architectural contracts against the project dependency graph."""
-        scan_res = self.scan()
-        self._analysis_service.enforce_strict_analysis(scan_res, self.config, strict_override=strict)
-        contracts = self._contract_service.build_contracts(
-            contract_dicts=self.config.contracts,
-            module_policies=self.config.modules,
-            deprecated_dependencies=self.config.deprecated_dependencies,
-            contract_filter=contract_filter,
-        )
-        return self._contract_service.evaluate_all(
-            graph=scan_res.graph,
-            contracts=contracts,
-            suppressions=scan_res.suppressions,
-        )
+        with self._lock:
+            scan_res = self.scan()
+            self._analysis_service.enforce_strict_analysis(scan_res, self.config, strict_override=strict)
+            contracts = self._contract_service.build_contracts(
+                contract_dicts=self.config.contracts,
+                module_policies=self.config.modules,
+                deprecated_dependencies=self.config.deprecated_dependencies,
+                contract_filter=contract_filter,
+            )
+            return self._contract_service.evaluate_all(
+                graph=scan_res.graph,
+                contracts=contracts,
+                suppressions=scan_res.suppressions,
+            )
 
     def sync(self, dry_run: bool = True) -> tuple[dict[str, list[str]], bool]:
         """Synchronize declared module dependencies with actual imports."""
-        if not self.config_path:
-            return {}, False
-        scan_res = self.scan()
-        proposals = self._sync_service.compute_sync_proposals(
-            project=scan_res.project,
-            graph=scan_res.graph,
-            config=self.config,
-        )
-        applied_proposals, changed = self._sync_service.apply_sync(
-            self.config_path, proposals, dry_run=dry_run
-        )
-        if changed and not dry_run and self.config_path.is_file():
-            reload_ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
-            reloaded_cfg, _ = resolve_project_configuration(reload_ctx, profile=self._profile)
-            self.config.modules = list(reloaded_cfg.modules)
-        return applied_proposals, changed
+        with self._lock:
+            if not self.config_path:
+                return {}, False
+            scan_res = self.scan()
+            proposals = self._sync_service.compute_sync_proposals(
+                project=scan_res.project,
+                graph=scan_res.graph,
+                config=self.config,
+            )
+            applied_proposals, changed = self._sync_service.apply_sync(
+                self.config_path, proposals, dry_run=dry_run
+            )
+            if changed and not dry_run and self.config_path.is_file():
+                reload_ctx = ApplicationContext(project_root=self.root, config_path=self.config_path)
+                reloaded_cfg, _ = resolve_project_configuration(reload_ctx, profile=self._profile)
+                self.config.modules = list(reloaded_cfg.modules)
+            return applied_proposals, changed
 
     @property
     def project_root(self) -> Path:
@@ -181,23 +213,26 @@ class Project:
     @property
     def graph(self) -> Optional[DependencyGraph]:
         """The scanned dependency graph."""
-        if self._cached_scan is None:
-            self.scan()
-        return self._cached_scan.graph if self._cached_scan else None
+        with self._lock:
+            if self._cached_scan is None:
+                self.scan()
+            return self._cached_scan.graph if self._cached_scan else None
 
     @property
     def _scan_result(self) -> Optional[ScanResult]:
         """Internal cached scan result."""
-        return self._cached_scan
+        with self._lock:
+            return self._cached_scan
 
     @property
     def baseline_path(self) -> Path:
         """Resolved path to the project baseline file."""
-        return resolve_configured_baseline_path(
-            self.root,
-            baseline_file=getattr(self.config, "baseline_file", None),
-            baseline=getattr(self.config, "baseline", None),
-        )
+        with self._lock:
+            return resolve_configured_baseline_path(
+                self.root,
+                baseline_file=getattr(self.config, "baseline_file", None),
+                baseline=getattr(self.config, "baseline", None),
+            )
 
     @property
     def baseline(self) -> Optional[Baseline]:
@@ -277,9 +312,9 @@ class Project:
         replace_name: Optional[str] = None,
     ) -> None:
         """Validate and atomically add or update an individual contract without lost updates."""
+        from buttress.configuration.validator import validate_configuration_semantics
         from buttress.utils.atomic_write import update_toml_transaction
 
-        cfg_file = self.config_path or (self.root / "buttress.toml")
         contract_name = contract.get("name")
         if not contract_name or not isinstance(contract_name, str) or not contract_name.strip():
             raise ConfigurationError("Contract 'name' must be a non-empty string.")
@@ -293,129 +328,129 @@ class Project:
         if severity not in ("error", "warning", "info", "hint"):
             raise ConfigurationError(f"Invalid contract severity '{severity}'.")
 
-        from buttress.configuration.validator import validate_configuration_semantics
+        with self._lock:
+            cfg_file = self.config_path or (self.root / "buttress.toml")
+            candidate_contract = dict(contract)
+            candidate_cfg = ButtressConfig(
+                contracts=[candidate_contract],
+                plugins=list(self.config.plugins),
+            )
+            validate_configuration_semantics(
+                candidate_cfg,
+                config_path=cfg_file if cfg_file.is_file() else None,
+                registry=self._contract_service.registry,
+            )
+            try:
+                self._contract_service.registry.create_contract(candidate_contract)
+            except ConfigurationError:
+                raise
+            except (TypeError, ValueError) as exc:
+                raise ConfigurationError(f"Invalid contract configuration '{contract_name}': {exc}") from exc
 
-        candidate_contract = dict(contract)
-        candidate_cfg = ButtressConfig(
-            contracts=[candidate_contract],
-            plugins=list(self.config.plugins),
-        )
-        validate_configuration_semantics(
-            candidate_cfg,
-            config_path=cfg_file if cfg_file.is_file() else None,
-            registry=self._contract_service.registry,
-        )
-        try:
-            self._contract_service.registry.create_contract(candidate_contract)
-        except ConfigurationError:
-            raise
-        except (TypeError, ValueError) as exc:
-            raise ConfigurationError(f"Invalid contract configuration '{contract_name}': {exc}") from exc
+            if not cfg_file.is_file():
+                cfg_file.parent.mkdir(parents=True, exist_ok=True)
+                cfg_file.write_text("", encoding="utf-8")
 
-        if not cfg_file.is_file():
-            cfg_file.parent.mkdir(parents=True, exist_ok=True)
-            cfg_file.write_text("", encoding="utf-8")
+            def _modify(raw: dict[str, Any]) -> None:
+                is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
+                if self._profile and (cfg_file.name != "pyproject.toml" or is_pyproject):
+                    from buttress.configuration.loader import _load_merged_toml_dict
 
-        def _modify(raw: dict[str, Any]) -> None:
-            is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
-            if self._profile and (cfg_file.name != "pyproject.toml" or is_pyproject):
-                from buttress.configuration.loader import _load_merged_toml_dict
+                    merged_data = _load_merged_toml_dict(
+                        cfg_file.resolve(),
+                        set(),
+                        raw_override=raw,
+                    )
+                    profiles = merged_data.get("profiles", {})
+                    profile_override = profiles.get(self._profile) if isinstance(profiles, dict) else None
+                    if isinstance(profile_override, dict):
+                        profile_contracts = self._normalize_contracts_raw(profile_override.get("contracts", []))
+                        profile_contract_names = {
+                            c["name"] for c in profile_contracts if isinstance(c.get("name"), str)
+                        }
+                        if contract_name in profile_contract_names or old_key in profile_contract_names:
+                            colliding = old_key if old_key in profile_contract_names else contract_name
+                            raise ConfigurationError(
+                                f"Contract '{colliding}' is defined or overridden by active profile "
+                                f"'{self._profile}' and cannot be modified through root-only contract CRUD. "
+                                f"Edit [profiles.{self._profile}] in the profile configuration instead.",
+                                resource=str(cfg_file),
+                            )
 
-                merged_data = _load_merged_toml_dict(
-                    cfg_file.resolve(),
-                    set(),
-                    raw_override=raw,
-                )
-                profiles = merged_data.get("profiles", {})
-                profile_override = profiles.get(self._profile) if isinstance(profiles, dict) else None
-                if isinstance(profile_override, dict):
-                    profile_contracts = self._normalize_contracts_raw(profile_override.get("contracts", []))
-                    profile_contract_names = {
-                        c["name"] for c in profile_contracts if isinstance(c.get("name"), str)
-                    }
-                    if contract_name in profile_contract_names or old_key in profile_contract_names:
-                        colliding = old_key if old_key in profile_contract_names else contract_name
-                        raise ConfigurationError(
-                            f"Contract '{colliding}' is defined or overridden by active profile "
-                            f"'{self._profile}' and cannot be modified through root-only contract CRUD. "
-                            f"Edit [profiles.{self._profile}] in the profile configuration instead.",
-                            resource=str(cfg_file),
-                        )
+                target_dict = raw["tool"]["buttress"] if is_pyproject else raw
+                contracts_raw = target_dict.setdefault("contracts", [])
+                contracts_list = self._normalize_contracts_raw(contracts_raw)
 
-            target_dict = raw["tool"]["buttress"] if is_pyproject else raw
-            contracts_raw = target_dict.setdefault("contracts", [])
-            contracts_list = self._normalize_contracts_raw(contracts_raw)
+                new_list = [
+                    c for c in contracts_list
+                    if c.get("name") not in (contract_name, old_key)
+                ]
+                new_list.append(dict(contract))
+                target_dict["contracts"] = new_list
 
-            new_list = [
-                c for c in contracts_list
-                if c.get("name") not in (contract_name, old_key)
-            ]
-            new_list.append(dict(contract))
-            target_dict["contracts"] = new_list
-
-        update_toml_transaction(cfg_file, _modify)
-        reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
-        reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
-            reload_ctx,
-            profile=self._profile,
-        )
-        self.config = reloaded_cfg
-        self.config_path = resolved_cfg_path
+            update_toml_transaction(cfg_file, _modify)
+            reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
+            reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
+                reload_ctx,
+                profile=self._profile,
+            )
+            self._apply_reloaded_config(reloaded_cfg, resolved_cfg_path)
 
     def delete_contract(self, contract_name: str) -> bool:
         """Remove a contract by name atomically across processes without lost updates."""
         from buttress.utils.atomic_write import update_toml_transaction
 
-        cfg_file = self.config_path or (self.root / "buttress.toml")
-        if not cfg_file.is_file():
-            return False
+        with self._lock:
+            cfg_file = self.config_path or (self.root / "buttress.toml")
+            if not cfg_file.is_file():
+                return False
 
-        found = [False]
+            found = [False]
 
-        def _modify(raw: dict[str, Any]) -> None:
-            is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
-            target_dict = raw["tool"]["buttress"] if is_pyproject else raw
-            contracts_raw = target_dict.get("contracts", [])
-            contracts_list = self._normalize_contracts_raw(contracts_raw)
+            def _modify(raw: dict[str, Any]) -> None:
+                is_pyproject = "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]
+                target_dict = raw["tool"]["buttress"] if is_pyproject else raw
+                contracts_raw = target_dict.get("contracts", [])
+                contracts_list = self._normalize_contracts_raw(contracts_raw)
 
-            initial_len = len(contracts_list)
-            new_list = [c for c in contracts_list if c.get("name") != contract_name]
-            if len(new_list) < initial_len:
-                found[0] = True
-                target_dict["contracts"] = new_list
+                initial_len = len(contracts_list)
+                new_list = [c for c in contracts_list if c.get("name") != contract_name]
+                if len(new_list) < initial_len:
+                    found[0] = True
+                    target_dict["contracts"] = new_list
 
-        update_toml_transaction(cfg_file, _modify, skip_if_unchanged=True)
-        reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
-        reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
-            reload_ctx,
-            profile=self._profile,
-        )
-        self.config = reloaded_cfg
-        self.config_path = resolved_cfg_path
-        return found[0]
+            update_toml_transaction(cfg_file, _modify, skip_if_unchanged=True)
+            reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
+            reloaded_cfg, resolved_cfg_path = resolve_project_configuration(
+                reload_ctx,
+                profile=self._profile,
+            )
+            self._apply_reloaded_config(reloaded_cfg, resolved_cfg_path)
+            return found[0]
 
     def save_contracts(self, contracts: list[dict[str, Any]]) -> None:
         """Update in-memory contracts and persist to buttress.toml or pyproject.toml atomically."""
         from buttress.utils.atomic_write import update_toml_transaction
 
-        cfg_file = self.config_path or (self.root / "buttress.toml")
-        if not cfg_file.is_file():
-            cfg_file = self.root / "buttress.toml"
-            cfg_file.parent.mkdir(parents=True, exist_ok=True)
-            if not cfg_file.exists():
-                cfg_file.write_text("", encoding="utf-8")
+        with self._lock:
+            cfg_file = self.config_path or (self.root / "buttress.toml")
+            if not cfg_file.is_file():
+                cfg_file = self.root / "buttress.toml"
+                cfg_file.parent.mkdir(parents=True, exist_ok=True)
+                if not cfg_file.exists():
+                    cfg_file.write_text("", encoding="utf-8")
 
-        def _modify(raw: dict[str, Any]) -> None:
-            if "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]:
-                raw["tool"]["buttress"]["contracts"] = list(contracts)
-            else:
-                raw["contracts"] = list(contracts)
+            def _modify(raw: dict[str, Any]) -> None:
+                if "tool" in raw and isinstance(raw.get("tool"), dict) and "buttress" in raw["tool"]:
+                    raw["tool"]["buttress"]["contracts"] = list(contracts)
+                else:
+                    raw["contracts"] = list(contracts)
 
-        update_toml_transaction(cfg_file, _modify)
+            update_toml_transaction(cfg_file, _modify)
 
-        # Mutate in-memory state after successful durability
-        self.config.contracts = list(contracts)
-        self.config_path = cfg_file
+            # Mutate in-memory state after successful durability
+            self.config.contracts = list(contracts)
+            self.config_path = cfg_file
 
     def get_stale_suppression_findings(self) -> list[Finding]:
         """Materialize stale or unmatched inline suppressions as remediable findings."""
@@ -540,92 +575,93 @@ class Project:
 
     def audit_contracts(self) -> dict[str, Any]:
         """Audit configured contracts for contradictions, conflicts, and ineffectiveness."""
-        if self._cached_scan is None:
-            self.scan()
-        assert self._cached_scan is not None
-        known_modules = set(self._cached_scan.graph.nodes) if self._cached_scan.graph else set()
+        with self._lock:
+            if self._cached_scan is None:
+                self.scan()
+            assert self._cached_scan is not None
+            known_modules = set(self._cached_scan.graph.nodes) if self._cached_scan.graph else set()
 
-        contracts = self._contract_service.build_contracts(
-            contract_dicts=self.config.contracts or [],
-            module_policies=self.config.modules,
-            deprecated_dependencies=self.config.deprecated_dependencies,
-        )
+            contracts = self._contract_service.build_contracts(
+                contract_dicts=self.config.contracts or [],
+                module_policies=self.config.modules,
+                deprecated_dependencies=self.config.deprecated_dependencies,
+            )
 
-        policies = []
-        if self.config.modules:
-            from buttress.domain.policy import ModulePolicy
+            policies = []
+            if self.config.modules:
+                from buttress.domain.policy import ModulePolicy
 
-            for m in self.config.modules:
-                policies.append(
-                    ModulePolicy(
-                        path=m.path,
-                        depends_on=tuple(m.depends_on),
-                        cannot_depend_on=tuple(m.cannot_depend_on),
-                        visibility=tuple(m.visibility),
-                        is_utility=m.is_utility,
-                        is_unchecked=m.is_unchecked,
-                        public_interface=tuple(m.public_interface) if m.public_interface else None,
-                        exclusive_interface=m.exclusive_interface,
-                        domain=m.domain,
+                for m in self.config.modules:
+                    policies.append(
+                        ModulePolicy(
+                            path=m.path,
+                            depends_on=tuple(m.depends_on),
+                            cannot_depend_on=tuple(m.cannot_depend_on),
+                            visibility=tuple(m.visibility),
+                            is_utility=m.is_utility,
+                            is_unchecked=m.is_unchecked,
+                            public_interface=tuple(m.public_interface) if m.public_interface else None,
+                            exclusive_interface=m.exclusive_interface,
+                            domain=m.domain,
+                        )
                     )
-                )
 
-        conflicts = self._contract_service.check_conflicts(contracts, module_policies=policies)
-        ineffective = self._contract_service.check_ineffective_contracts(contracts, known_modules=known_modules)
+            conflicts = self._contract_service.check_conflicts(contracts, module_policies=policies)
+            ineffective = self._contract_service.check_ineffective_contracts(contracts, known_modules=known_modules)
 
-        # Evaluate configured contracts to capture runtime failures and detect stale inline suppressions
-        raw_findings: list[Finding] = []
-        evaluation_errors: list[dict[str, str]] = []
-        failed_rule_identifiers: set[str] = set()
-        for c in contracts:
-            try:
-                raw_findings.extend(c.evaluate(self._cached_scan.graph).findings)
-            except Exception as exc:
-                c_name = getattr(c, "name", c.__class__.__name__)
-                c_type = str(getattr(c, "contract_type", "") or "")
-                logger.warning("Contract evaluation failed during audit for '%s' (%s): %s", c_name, c_type, exc)
-                evaluation_errors.append({
-                    "contract": str(c_name),
-                    "contract_type": c_type,
-                    "error": f"{type(exc).__name__}: {exc}",
-                })
-                if c_name:
-                    failed_rule_identifiers.add(str(c_name))
-                if c_type:
-                    failed_rule_identifiers.add(c_type)
+            # Evaluate configured contracts to capture runtime failures and detect stale inline suppressions
+            raw_findings: list[Finding] = []
+            evaluation_errors: list[dict[str, str]] = []
+            failed_rule_identifiers: set[str] = set()
+            for c in contracts:
+                try:
+                    raw_findings.extend(c.evaluate(self._cached_scan.graph).findings)
+                except Exception as exc:
+                    c_name = getattr(c, "name", c.__class__.__name__)
+                    c_type = str(getattr(c, "contract_type", "") or "")
+                    logger.warning("Contract evaluation failed during audit for '%s' (%s): %s", c_name, c_type, exc)
+                    evaluation_errors.append({
+                        "contract": str(c_name),
+                        "contract_type": c_type,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    })
+                    if c_name:
+                        failed_rule_identifiers.add(str(c_name))
+                    if c_type:
+                        failed_rule_identifiers.add(c_type)
 
-        stale_suppressions: list[dict[str, Any]] = []
-        if self._cached_scan.suppressions:
-            from buttress.domain.suppression import SuppressionManager
+            stale_suppressions: list[dict[str, Any]] = []
+            if self._cached_scan.suppressions:
+                from buttress.domain.suppression import SuppressionManager
 
-            supp_mgr = SuppressionManager(list(self._cached_scan.suppressions))
-            supp_mgr.filter_findings(raw_findings)
-            for s in supp_mgr.get_unmatched_suppressions():
-                # Avoid misclassifying active suppressions as stale when their target contract failed to evaluate
-                if evaluation_errors and (not s.rule_name or s.rule_name in failed_rule_identifiers):
-                    continue
-                stale_suppressions.append({
-                    "source_module": s.source_module,
-                    "rule_name": s.rule_name,
-                    "file": s.location.file_path.as_posix() if s.location else None,
-                    "line": s.location.line if s.location else None,
-                    "reason": s.reason,
-                    "expired": s.is_expired(),
-                })
+                supp_mgr = SuppressionManager(list(self._cached_scan.suppressions))
+                supp_mgr.filter_findings(raw_findings)
+                for s in supp_mgr.get_unmatched_suppressions():
+                    # Avoid misclassifying active suppressions as stale when their target contract failed to evaluate
+                    if evaluation_errors and (not s.rule_name or s.rule_name in failed_rule_identifiers):
+                        continue
+                    stale_suppressions.append({
+                        "source_module": s.source_module,
+                        "rule_name": s.rule_name,
+                        "file": s.location.file_path.as_posix() if s.location else None,
+                        "line": s.location.line if s.location else None,
+                        "reason": s.reason,
+                        "expired": s.is_expired(),
+                    })
 
-        return {
-            "conflicts": conflicts,
-            "ineffective": ineffective,
-            "stale_suppressions": stale_suppressions,
-            "evaluation_errors": evaluation_errors,
-            "total_contracts": len(contracts),
-            "healthy": (
-                len(conflicts) == 0
-                and len(ineffective) == 0
-                and len(stale_suppressions) == 0
-                and len(evaluation_errors) == 0
-            ),
-        }
+            return {
+                "conflicts": conflicts,
+                "ineffective": ineffective,
+                "stale_suppressions": stale_suppressions,
+                "evaluation_errors": evaluation_errors,
+                "total_contracts": len(contracts),
+                "healthy": (
+                    len(conflicts) == 0
+                    and len(ineffective) == 0
+                    and len(stale_suppressions) == 0
+                    and len(evaluation_errors) == 0
+                ),
+            }
 
     def check_external_dependencies(
         self,
@@ -722,63 +758,64 @@ class Project:
         """Return effective settings, TOML persisted values, env overrides, and read-only metadata."""
         from buttress.configuration.loader import extract_buttress_section, load_raw_toml
 
-        cfg_file = self.config_path or (self.root / "buttress.toml")
-        config_exists = cfg_file.is_file()
-        raw_section: dict[str, Any] = {}
-        if config_exists:
-            try:
-                raw_data = load_raw_toml(cfg_file)
-                raw_section = extract_buttress_section(raw_data, cfg_file)
-            except Exception:
-                raw_section = {}
+        with self._lock:
+            cfg_file = self.config_path or (self.root / "buttress.toml")
+            config_exists = cfg_file.is_file()
+            raw_section: dict[str, Any] = {}
+            if config_exists:
+                try:
+                    raw_data = load_raw_toml(cfg_file)
+                    raw_section = extract_buttress_section(raw_data, cfg_file)
+                except Exception:
+                    raw_section = {}
 
-        persisted_values = {
-            "source_roots": list(raw_section.get("source_roots", [])) if isinstance(raw_section.get("source_roots"), list) else [],
-            "project_packages": list(raw_section.get("project_packages", [])) if isinstance(raw_section.get("project_packages"), list) else [],
-            "exclude_patterns": list(raw_section.get("exclude_patterns", self.config.exclude_patterns)),
-            "include_type_checking": bool(raw_section.get("include_type_checking", True)),
-            "include_external": bool(raw_section.get("include_external", False)),
-            "strict": bool(raw_section.get("strict", True)),
-            "treat_warnings_as_errors": bool(raw_section.get("treat_warnings_as_errors", False)),
-            "cache_dir": raw_section.get("cache_dir"),
-            "baseline_file": raw_section.get("baseline_file"),
-            "includes": list(raw_section.get("includes", [])),
-            "plugins": list(raw_section.get("plugins", [])),
-        }
+            persisted_values = {
+                "source_roots": list(raw_section.get("source_roots", [])) if isinstance(raw_section.get("source_roots"), list) else [],
+                "project_packages": list(raw_section.get("project_packages", [])) if isinstance(raw_section.get("project_packages"), list) else [],
+                "exclude_patterns": list(raw_section.get("exclude_patterns", self.config.exclude_patterns)),
+                "include_type_checking": bool(raw_section.get("include_type_checking", True)),
+                "include_external": bool(raw_section.get("include_external", False)),
+                "strict": bool(raw_section.get("strict", True)),
+                "treat_warnings_as_errors": bool(raw_section.get("treat_warnings_as_errors", False)),
+                "cache_dir": raw_section.get("cache_dir"),
+                "baseline_file": raw_section.get("baseline_file"),
+                "includes": list(raw_section.get("includes", [])),
+                "plugins": list(raw_section.get("plugins", [])),
+            }
 
-        return {
-            "config_file": str(cfg_file),
-            "config_format": "pyproject.toml" if cfg_file.name == "pyproject.toml" else "buttress.toml",
-            "config_exists": config_exists,
-            "env_overrides": self._active_env_overrides(),
-            "values": {
-                "source_roots": list(self.config.source_roots),
-                "project_packages": list(self.config.project_packages),
-                "exclude_patterns": list(self.config.exclude_patterns),
-                "include_type_checking": bool(self.config.include_type_checking),
-                "include_external": bool(self.config.include_external),
-                "strict": bool(self.config.strict),
-                "treat_warnings_as_errors": bool(self.config.treat_warnings_as_errors),
-                "cache_dir": self.config.cache_dir,
-                "baseline_file": self.config.baseline_file,
-                "includes": list(self.config.includes),
-                "plugins": list(self.config.plugins),
-            },
-            "persisted_values": persisted_values,
-            "readonly": {
-                "project_name": self.name,
-                "project_root": str(self.root),
-                "source_roots_auto_discovered": not bool(raw_section.get("source_roots")),
-                "packages_auto_discovered": not bool(raw_section.get("project_packages")),
-                "cache_enabled": True,
-                "contracts_count": len(self.config.contracts or []),
-                "modules_count": len(self.config.modules or []),
-                "profiles": sorted(list((self.config.profiles or {}).keys())),
-                "analysis_engine": "AST + LibCST + Tarjan SCC",
-                "remediation_backup_dir": ".buttress/backups",
-                "remediation_history_file": ".buttress/remediation_history.json",
-            },
-        }
+            return {
+                "config_file": str(cfg_file),
+                "config_format": "pyproject.toml" if cfg_file.name == "pyproject.toml" else "buttress.toml",
+                "config_exists": config_exists,
+                "env_overrides": self._active_env_overrides(),
+                "values": {
+                    "source_roots": list(self.config.source_roots),
+                    "project_packages": list(self.config.project_packages),
+                    "exclude_patterns": list(self.config.exclude_patterns),
+                    "include_type_checking": bool(self.config.include_type_checking),
+                    "include_external": bool(self.config.include_external),
+                    "strict": bool(self.config.strict),
+                    "treat_warnings_as_errors": bool(self.config.treat_warnings_as_errors),
+                    "cache_dir": self.config.cache_dir,
+                    "baseline_file": self.config.baseline_file,
+                    "includes": list(self.config.includes),
+                    "plugins": list(self.config.plugins),
+                },
+                "persisted_values": persisted_values,
+                "readonly": {
+                    "project_name": self.name,
+                    "project_root": str(self.root),
+                    "source_roots_auto_discovered": not bool(raw_section.get("source_roots")),
+                    "packages_auto_discovered": not bool(raw_section.get("project_packages")),
+                    "cache_enabled": True,
+                    "contracts_count": len(self.config.contracts or []),
+                    "modules_count": len(self.config.modules or []),
+                    "profiles": sorted(list((self.config.profiles or {}).keys())),
+                    "analysis_engine": "AST + LibCST + Tarjan SCC",
+                    "remediation_backup_dir": ".buttress/backups",
+                    "remediation_history_file": ".buttress/remediation_history.json",
+                },
+            }
 
     def update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
         """Validate and persist editable Buttress configuration settings cleanly to TOML."""
@@ -896,21 +933,7 @@ class Project:
             reload_ctx = ApplicationContext(project_root=self.root, config_path=cfg_file)
             reloaded_cfg, cfg_file = resolve_project_configuration(reload_ctx, profile=self._profile)
 
-            self.config = reloaded_cfg
-            self.config_path = cfg_file
-
-            if "plugins" in changed_keys:
-                self._contract_service = ContractService()
-                self._remediation_service = RemediationService(project_root=self.root)
-                if self.config.plugins:
-                    self._contract_service.load_plugins(
-                        self.config.plugins,
-                        project_root=self.root,
-                        remediation_registry=self._remediation_service.registry,
-                    )
-
-            if "cache_dir" in changed_keys:
-                self._analysis_service.scanner.cache_manager = None
+            self._apply_reloaded_config(reloaded_cfg, cfg_file)
 
             if rescan_required or "cache_dir" in changed_keys:
                 self._cached_scan = None
