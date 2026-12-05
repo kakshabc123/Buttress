@@ -260,7 +260,7 @@ class Project:
     def analyze_test_impact(self, base_ref: str = "HEAD~1") -> TestImpactResult:
         """Analyze test impact against Git base revision."""
         with self._lock:
-            cfg = self.config
+            cfg = self.config.model_copy(deep=True)
             cfg_path = self.config_path
         ctx = ApplicationContext(project_root=self.root, config_path=cfg_path)
         return self._test_impact_service.run_test_impact_analysis(

@@ -1158,6 +1158,90 @@ forbidden_modules = ["b"]
         assert len(ext_results) == 1
         assert ext_results[0].to_dict()["status"] == "pass"
 
+    def test_analyze_test_impact_deep_snapshot_isolated_from_save_contracts_and_sync(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #107: analyze_test_impact() deep-copies config so concurrent save_contracts()/sync() cannot mutate it."""
+        import threading
+
+        (tmp_path / "src" / "pkg").mkdir(parents=True)
+        (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "a.py").write_text("import pkg.b\n", encoding="utf-8")
+        (tmp_path / "src" / "pkg" / "b.py").write_text("VAL = 1\n", encoding="utf-8")
+        cfg = tmp_path / "buttress.toml"
+        cfg.write_text(
+            'source_roots = ["src"]\n'
+            'project_packages = ["pkg"]\n\n'
+            '[[contracts]]\n'
+            'name = "OrigRule"\n'
+            'type = "forbidden"\n'
+            'source_modules = ["pkg.b"]\n'
+            'forbidden_modules = ["pkg.a"]\n',
+            encoding="utf-8",
+        )
+
+        proj = Project.open(tmp_path)
+        assert [c["name"] for c in proj.config.contracts] == ["OrigRule"]
+        assert proj.config.modules == []
+
+        captured: dict[str, Any] = {}
+        impact_entered = threading.Event()
+        release_impact = threading.Event()
+
+        def fake_run_impact(context: Any, config: Any, base_ref: str = "HEAD~1") -> str:
+            captured["config"] = config
+            captured["contracts_before"] = [c["name"] for c in config.contracts]
+            captured["modules_before"] = [m.path for m in config.modules]
+            impact_entered.set()
+            assert release_impact.wait(timeout=5.0)
+            captured["contracts_after"] = [c["name"] for c in config.contracts]
+            captured["modules_after"] = [m.path for m in config.modules]
+            return "ok"
+
+        monkeypatch.setattr(proj._test_impact_service, "run_test_impact_analysis", fake_run_impact)
+
+        t_impact = threading.Thread(target=lambda: captured.setdefault("result", proj.analyze_test_impact()))
+        t_impact.start()
+        try:
+            assert impact_entered.wait(timeout=5.0)
+            # In-place mutations in save_contracts() and sync() must not deadlock AND must not mutate captured config
+            proj.save_contracts(
+                [
+                    {
+                        "name": "MutatedRule",
+                        "type": "forbidden",
+                        "source_modules": ["pkg.a"],
+                        "forbidden_modules": ["pkg.b"],
+                    }
+                ]
+            )
+            _, changed = proj.sync(dry_run=False)
+            assert changed is True
+            release_impact.set()
+            t_impact.join(timeout=5.0)
+        finally:
+            release_impact.set()
+            if t_impact.is_alive():
+                t_impact.join(timeout=5.0)
+
+        assert captured["result"] == "ok"
+        assert captured["config"] is not proj.config
+        assert captured["contracts_before"] == ["OrigRule"]
+        assert captured["contracts_after"] == ["OrigRule"]
+        assert captured["modules_before"] == []
+        assert captured["modules_after"] == []
+        assert [c["name"] for c in proj.contracts] == ["MutatedRule"]
+        assert "pkg.a" in proj.modules
+
+        # Lock is released cleanly if run_test_impact_analysis raises an exception
+        def raising_impact(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("impact boom")
+
+        monkeypatch.setattr(proj._test_impact_service, "run_test_impact_analysis", raising_impact)
+        with pytest.raises(RuntimeError, match="impact boom"):
+            proj.analyze_test_impact()
+        assert proj.scan() is not None
+
     def test_remediation_operations_reflect_plugin_refresh_and_apply_rollback_safely(
         self, tmp_path: Path
     ) -> None:
