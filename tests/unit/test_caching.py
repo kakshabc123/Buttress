@@ -1017,3 +1017,59 @@ class TestAnalysisServiceCacheSwitching:
         assert check_a.get_cached_file(Path("src/a2.py"), "ha2") is not None
         assert check_a.get_cached_graph("g_a") == '{"nodes":[]}'
         assert check_a.get_cached_file(Path("src/b1.py"), "hb1") is None
+
+    def test_deferred_recovery_targets_old_store_and_preserves_new_cache_after_dir_switch(
+        self, tmp_path: Path
+    ) -> None:
+        cache_a = tmp_path / "cache_a"
+        cache_b = tmp_path / "cache_b"
+
+        # Seed valid cache B with entries and sidecar files before switching
+        seed_b = CacheManager(cache_dir=cache_b, enabled=True)
+        seed_b.put_cached_file(Path("src/b_keep.py"), "hb_keep", 1.0, 25, [], [])
+        db_b = cache_b / "metadata.sqlite3"
+        sidecars_b = [
+            db_b.with_name(f"{db_b.name}-wal"),
+            db_b.with_name(f"{db_b.name}-shm"),
+            db_b.with_name(f"{db_b.name}-journal"),
+        ]
+        for sc in sidecars_b:
+            sc.write_bytes(b"keep-sidecar")
+
+        # Initialize manager with cache A and populate valid entries
+        mgr = CacheManager(cache_dir=cache_a, enabled=True)
+        mgr.put_cached_file(Path("src/a_old.py"), "ha_old", 1.0, 15, [], [])
+        db_a = cache_a / "metadata.sqlite3"
+        assert db_a.is_file()
+        store_a = mgr.store
+
+        # Scenario 1 & 2: Active session on A, switch cache_dir to B, trigger recovery for A
+        with mgr.session():
+            mgr.cache_dir = cache_b
+            mgr._recover_corrupt_cache()
+
+            assert mgr._is_recovery_pending() is True
+            assert mgr._recovery_pending_store is store_a
+            assert db_a.exists()
+            assert db_b.is_file()
+            for sc in sidecars_b:
+                assert sc.is_file()
+
+        # Scenario 3: Active session drained -> A is cleaned up, B and its sidecars remain intact
+        assert store_a.has_active_sessions is False
+        assert mgr._is_recovery_pending() is False
+        assert mgr._recovery_pending_store is None
+        assert mgr._get_thread_session_stores() == []
+        assert not db_a.exists()
+
+        assert db_b.is_file()
+        for sc in sidecars_b:
+            assert sc.is_file()
+            assert sc.read_bytes() == b"keep-sidecar"
+
+        # Subsequent operations use B cleanly
+        assert mgr.store.db_path == db_b
+        assert mgr.verify() is True
+        assert mgr.get_stats()["file_count"] == 1
+        assert mgr.get_cached_file(Path("src/b_keep.py"), "hb_keep") is not None
+        assert mgr.get_cached_file(Path("src/a_old.py"), "ha_old") is None
